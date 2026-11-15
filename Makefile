@@ -1,0 +1,38 @@
+BINARY := sshtash
+BIN_DIR := bin
+PKG     := ./cmd/sshtash
+
+TOOLS_DIR     := tools
+GOLANGCI_LINT := $(TOOLS_DIR)/golangci-lint
+
+.PHONY: build local serve run test vet lint tools tidy clean
+
+build: ## Build the binary into bin/
+	go build -o $(BIN_DIR)/$(BINARY) $(PKG)
+
+local: build ## Build and run the local TUI
+	./$(BIN_DIR)/$(BINARY) local
+
+serve: build ## Build and run the SSH server
+	./$(BIN_DIR)/$(BINARY) serve
+
+run: ## Run without producing a binary (pass ARGS=...)
+	go run $(PKG) $(ARGS)
+
+test: ## Run tests
+	go test ./...
+
+vet: ## Run go vet
+	go vet ./...
+
+lint: $(GOLANGCI_LINT) ## Run golangci-lint
+	$(GOLANGCI_LINT) run ./...
+
+tools: ## Install dev tools
+	./$(TOOLS_DIR)/install.sh
+
+tidy: ## Tidy module dependencies
+	go mod tidy
+
+clean: ## Remove build output
+	rm -rf $(BIN_DIR) dist

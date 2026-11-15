@@ -1,0 +1,16 @@
+# Build output
+/bin/
+/dist/
+
+# Locally installed dev tool binaries
+/tools/*
+!/tools/install.sh
+
+# Go
+*.test
+*.out
+coverage.*
+
+# SSH host keys (generated at runtime)
+/.ssh/
+

@@ -1,0 +1,30 @@
+package main
+
+import (
+	"os"
+
+	"charm.land/log/v2"
+	"github.com/spf13/cobra"
+
+	"github.com/onee-only/sshtash/cmd/sshtash/local"
+	"github.com/onee-only/sshtash/cmd/sshtash/serve"
+)
+
+func newRootCmd() *cobra.Command {
+	root := &cobra.Command{
+		Use:          "sshtash",
+		SilenceUsage: true,
+	}
+
+	root.AddCommand(local.NewCmd())
+	root.AddCommand(serve.NewCmd())
+
+	return root
+}
+
+func main() {
+	if err := newRootCmd().Execute(); err != nil {
+		log.Error("sshtash failed", "error", err)
+		os.Exit(1)
+	}
+}
