@@ -32,6 +32,7 @@ func TestBoltPutGet(t *testing.T) {
 		Name:        "team/project",
 		Path:        "team/project.git",
 		Description: "the project",
+		Created:     time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC),
 		LastUpdate:  time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC),
 	}
 	if err := store.Put(ctx, want); err != nil {
@@ -47,6 +48,9 @@ func TestBoltPutGet(t *testing.T) {
 	}
 	if !got.LastUpdate.Equal(want.LastUpdate) {
 		t.Errorf("LastUpdate = %v, want %v", got.LastUpdate, want.LastUpdate)
+	}
+	if !got.Created.Equal(want.Created) {
+		t.Errorf("Created = %v, want %v", got.Created, want.Created)
 	}
 
 	if _, err := store.Get(ctx, "missing"); !errors.Is(err, ErrNotFound) {
@@ -69,18 +73,77 @@ func TestBoltListOrdersByUpdateDescending(t *testing.T) {
 	// A repo with no update time must sort last.
 	mustPut(t, store, Repo{Name: "never"})
 
-	repos, err := store.List(ctx)
+	repos, err := store.List(ctx, ListOptions{})
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
 
+	assertOrder(t, repos, "recent", "mid", "old", "never")
+}
+
+func TestBoltListOrdersByCreatedDescending(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+
+	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	mid := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	recent := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+
+	// Created and LastUpdate deliberately run in opposite directions so the
+	// created ordering cannot accidentally match the update ordering.
+	mustPut(t, store, Repo{Name: "old", Created: old, LastUpdate: recent})
+	mustPut(t, store, Repo{Name: "recent", Created: recent, LastUpdate: old})
+	mustPut(t, store, Repo{Name: "mid", Created: mid, LastUpdate: mid})
+	mustPut(t, store, Repo{Name: "never"})
+
+	byCreated, err := store.List(ctx, ListOptions{OrderBy: OrderByCreated})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	assertOrder(t, byCreated, "recent", "mid", "old", "never")
+
+	byUpdate, err := store.List(ctx, ListOptions{OrderBy: OrderByUpdate})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	assertOrder(t, byUpdate, "old", "mid", "recent", "never")
+}
+
+func TestBoltListOffsetLimit(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, name := range []string{"a", "b", "c", "d", "e"} {
+		// a is newest, e is oldest.
+		mustPut(t, store, Repo{Name: name, LastUpdate: base.AddDate(0, 0, 4-i)})
+	}
+
+	// Newest-first order is a,b,c,d,e; skip 1, take 2 -> b,c.
+	page, err := store.List(ctx, ListOptions{Offset: 1, Limit: 2})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	assertOrder(t, page, "b", "c")
+
+	// An offset past the end yields nothing, not an error.
+	empty, err := store.List(ctx, ListOptions{Offset: 10})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("got %d repos, want 0", len(empty))
+	}
+}
+
+func assertOrder(t *testing.T, repos []Repo, want ...string) {
+	t.Helper()
 	got := make([]string, len(repos))
 	for i, r := range repos {
 		got[i] = r.Name
 	}
-	want := []string{"recent", "mid", "old", "never"}
 	if len(got) != len(want) {
-		t.Fatalf("got %v, want %v", got, want)
+		t.Fatalf("order = %v, want %v", got, want)
 	}
 	for i := range want {
 		if got[i] != want[i] {
@@ -102,7 +165,7 @@ func TestBoltPutUpdatesIndex(t *testing.T) {
 	// b starts behind a; bump b to the newest time and it should move ahead.
 	mustPut(t, store, Repo{Name: "b", LastUpdate: t2.AddDate(0, 0, 1)})
 
-	repos, err := store.List(ctx)
+	repos, err := store.List(ctx, ListOptions{})
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -137,7 +200,7 @@ func TestBoltDelete(t *testing.T) {
 		t.Errorf("Get(a) after delete err = %v, want ErrNotFound", err)
 	}
 
-	repos, err := store.List(ctx)
+	repos, err := store.List(ctx, ListOptions{})
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}

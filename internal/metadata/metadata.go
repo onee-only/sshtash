@@ -22,6 +22,29 @@ import (
 // requested name exists.
 var ErrNotFound = errors.New("metadata: repository not found")
 
+// OrderBy selects the field a listing is ordered by. In every case the order
+// is descending (most recent first); repositories with a zero time sort last.
+type OrderBy int
+
+const (
+	// OrderByUpdate orders by LastUpdate, most-recently-updated first. It is
+	// the zero value, so an unset ListOptions.OrderBy means this.
+	OrderByUpdate OrderBy = iota
+	// OrderByCreated orders by Created, most-recently-created first.
+	OrderByCreated
+)
+
+// ListOptions controls how List enumerates the catalog.
+type ListOptions struct {
+	// OrderBy selects the index to walk. Defaults to OrderByUpdate.
+	OrderBy OrderBy
+	// Offset skips this many repositories from the start of the ordering.
+	Offset int
+	// Limit caps the number of repositories returned. A non-positive Limit
+	// means no limit.
+	Limit int
+}
+
 // Repo is the stored metadata for a single repository. It is the catalog
 // entry, not the git repository itself: Path tells callers where to open the
 // repository through internal/git.
@@ -34,6 +57,9 @@ type Repo struct {
 	Path string
 	// Description is a short human description managed outside of git.
 	Description string
+	// Created is when the repository was added to the catalog, if tracked.
+	// Zero when unknown.
+	Created time.Time
 	// LastUpdate is the repository's most recent activity, if tracked. Zero
 	// when unknown.
 	LastUpdate time.Time
@@ -44,9 +70,9 @@ type Repo struct {
 // only the interface is defined here. Implementations must be safe for
 // concurrent use.
 type Store interface {
-	// List returns every repository in the catalog. The ordering is defined
-	// by the implementation.
-	List(ctx context.Context) ([]Repo, error)
+	// List returns repositories from the catalog ordered and paginated
+	// according to opts.
+	List(ctx context.Context, opts ListOptions) ([]Repo, error)
 	// Get returns the repository with the given name, or ErrNotFound.
 	Get(ctx context.Context, name string) (Repo, error)
 	// Put inserts or updates a repository by its Name.
@@ -68,9 +94,9 @@ func NewService(store Store) *Service {
 	return &Service{store: store}
 }
 
-// List returns the catalog's repositories.
-func (s *Service) List(ctx context.Context) ([]Repo, error) {
-	return s.store.List(ctx)
+// List returns the catalog's repositories ordered and paginated per opts.
+func (s *Service) List(ctx context.Context, opts ListOptions) ([]Repo, error) {
+	return s.store.List(ctx, opts)
 }
 
 // Get returns a single repository's metadata by name, or ErrNotFound.

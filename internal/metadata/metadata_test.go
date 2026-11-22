@@ -6,7 +6,9 @@ package metadata
 import (
 	"context"
 	"errors"
+	"sort"
 	"testing"
+	"time"
 )
 
 // memStore is an in-memory Store used to exercise the Service's delegation
@@ -23,10 +25,37 @@ func newMemStore(repos ...Repo) *memStore {
 	return m
 }
 
-func (m *memStore) List(_ context.Context) ([]Repo, error) {
+func (m *memStore) List(_ context.Context, opts ListOptions) ([]Repo, error) {
 	out := make([]Repo, 0, len(m.repos))
 	for _, r := range m.repos {
 		out = append(out, r)
+	}
+
+	keyOf := func(r Repo) time.Time { return r.LastUpdate }
+	if opts.OrderBy == OrderByCreated {
+		keyOf = func(r Repo) time.Time { return r.Created }
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ti, tj := keyOf(out[i]), keyOf(out[j])
+		// Most recent first; zero times sort last; ties broken by name.
+		zi, zj := ti.IsZero(), tj.IsZero()
+		if zi != zj {
+			return zj
+		}
+		if !ti.Equal(tj) {
+			return ti.After(tj)
+		}
+		return out[i].Name < out[j].Name
+	})
+
+	if opts.Offset > 0 {
+		if opts.Offset >= len(out) {
+			return nil, nil
+		}
+		out = out[opts.Offset:]
+	}
+	if opts.Limit > 0 && opts.Limit < len(out) {
+		out = out[:opts.Limit]
 	}
 	return out, nil
 }
@@ -59,7 +88,7 @@ func TestServiceListDelegatesToStore(t *testing.T) {
 	)
 	svc := NewService(store)
 
-	repos, err := svc.List(context.Background())
+	repos, err := svc.List(context.Background(), ListOptions{})
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
