@@ -15,20 +15,27 @@ import (
 	"strings"
 
 	"charm.land/bubbles/v2/list"
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/internal/metadata"
 )
 
-// Loader returns the repositories to display, ordered as requested. It runs
-// inside a tea.Cmd, off the UI goroutine, so it may do blocking I/O.
-type Loader func(order metadata.OrderBy) ([]metadata.Repo, error)
+// Loader returns the repositories to display per the given options (ordering,
+// direction, and filter query). It runs inside a tea.Cmd, off the UI
+// goroutine, so it may do blocking I/O.
+type Loader func(opts metadata.ListOptions) ([]metadata.Repo, error)
 
 // maxListWidth caps how wide the repository list is allowed to grow. On wider
 // terminals the list block is centered within the available space rather than
 // stretching edge to edge, which keeps rows readable.
 const maxListWidth = 88
+
+// listIndent is the left padding the item delegate applies to each row's text
+// (see itemStyles.base). The search line and page indicator are indented by the
+// same amount so they line up with the list's text column.
+const listIndent = 2
 
 // reposLoadedMsg is emitted when the Loader finishes.
 type reposLoadedMsg struct {
@@ -50,7 +57,13 @@ type Model struct {
 	list    list.Model
 	loading bool
 	err     error
-	order   metadata.OrderBy
+
+	sort  sortMode
+	query string // the active filter query, empty when unfiltered
+
+	filtering    bool            // whether the inline search input is active
+	filter       textinput.Model // search query input, shown above the footer
+	helpExpanded bool            // whether the footer shows the full key map
 
 	width  int
 	height int
@@ -61,46 +74,45 @@ func New(loader Loader) Model {
 	st := defaultStyles()
 
 	l := list.New(nil, newDelegate(st), 0, 0)
-	// The title line is composed by Model (name on the left, sort indicator on
-	// the right), so the list's own title style is a passthrough and its left
-	// indent is dropped so the title sits flush with the content.
-	l.Styles.Title = lipgloss.NewStyle()
-	l.Styles.TitleBar = l.Styles.TitleBar.PaddingLeft(0)
+	// Model composes and draws the title line itself (heading left, sort
+	// indicator flush right) so the sort indicator can reach the edge, which
+	// the list's own title bar prevents by reserving a status-message gap.
+	l.SetShowTitle(false)
 	l.SetShowStatusBar(false)
-	l.SetShowHelp(true)
-	l.SetFilteringEnabled(true)
+	// The index screen draws its own footer (hints, help, and the inline search
+	// input) and its own page indicator, so the list's built-in help, "/"
+	// filter, and pagination display are disabled.
+	l.SetShowHelp(false)
+	l.SetShowPagination(false)
+	l.SetFilteringEnabled(false)
 	l.DisableQuitKeybindings() // the parent model owns quitting
 
-	m := Model{
+	ti := textinput.New()
+	ti.Prompt = ""
+	ti.CharLimit = 128
+	ti.SetWidth(24)
+
+	return Model{
 		loader:  loader,
 		styles:  st,
 		list:    l,
 		loading: true,
+		filter:  ti,
 	}
-	m.refreshTitle()
-	return m
 }
 
-// titleReserve is the width the bubbles list keeps for its (always hidden)
-// spinner and status-message gap on the title line. The composed title is kept
-// this many cells short of the list width so the list does not truncate the
-// right-aligned sort indicator.
-const titleReserve = 3
-
-// refreshTitle rebuilds the list's title line: the "Repositories" heading on
-// the left and the current sort indicator right-aligned to the list width.
-func (m *Model) refreshTitle() {
+// titleView builds the title line: the "Repositories" heading on the left and
+// the current sort indicator flush with the right edge of the list width.
+func (m Model) titleView() string {
 	heading := m.styles.title.Render("Repositories")
-	sortInfo := m.styles.sort.Render("sort: " + orderLabel(m.order))
+	sortInfo := m.styles.sort.Render("sort: " + m.sort.label())
 
-	width := m.listWidth() - titleReserve
-	gap := width - lipgloss.Width(heading) - lipgloss.Width(sortInfo)
+	gap := m.listWidth() - lipgloss.Width(heading) - lipgloss.Width(sortInfo)
 	if gap < 1 {
 		// Not enough room for the sort indicator; show the heading alone.
-		m.list.Title = heading
-		return
+		return heading
 	}
-	m.list.Title = heading + strings.Repeat(" ", gap) + sortInfo
+	return heading + strings.Repeat(" ", gap) + sortInfo
 }
 
 // Init kicks off the initial repository load.
@@ -108,29 +120,46 @@ func (m Model) Init() tea.Cmd {
 	return m.loadCmd()
 }
 
-// loadCmd runs the loader off the UI goroutine, loading in the current order.
+// loadCmd runs the loader off the UI goroutine using the current sort and
+// filter options.
 func (m Model) loadCmd() tea.Cmd {
 	loader := m.loader
-	order := m.order
+	opts := m.listOptions()
 	return func() tea.Msg {
-		repos, err := loader(order)
+		repos, err := loader(opts)
 		return reposLoadedMsg{repos: repos, err: err}
 	}
 }
 
-// IsFiltering reports whether the user is currently typing a filter query, in
-// which case the parent model should not treat keys like "q" as commands.
+// IsFiltering reports whether the inline search input is active, in which case
+// the parent model should not treat keys like "q" as commands.
 func (m Model) IsFiltering() bool {
-	return m.list.FilterState() == list.Filtering
+	return m.filtering
 }
 
-// SetSize resizes the screen and its inner list. The list itself is capped at
-// maxListWidth; any extra terminal width is used by View to center the list.
+// SetSize resizes the screen and its inner list. The screen owns its whole
+// height: the inner list gets what remains after the title line and the footer
+// (whose height varies with the search line and expanded help). The list is
+// capped at maxListWidth; any extra terminal width is used by View to center
+// the list.
 func (m *Model) SetSize(width, height int) {
 	m.width = width
 	m.height = height
-	m.list.SetSize(m.listWidth(), height)
-	m.refreshTitle()
+	m.list.SetSize(m.listWidth(), m.listHeight())
+}
+
+// titleHeight is the number of lines the title line occupies, including the
+// blank line separating it from the list.
+const titleHeight = 2
+
+// listHeight is the height available to the inner list: the full height minus
+// the title line and the footer.
+func (m Model) listHeight() int {
+	h := m.height - titleHeight - m.footerHeight()
+	if h < 1 {
+		return 1
+	}
+	return h
 }
 
 // listWidth is the width the inner list is laid out at: the available width,
@@ -162,22 +191,34 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
-		// Do not steal keys while the user is typing a filter.
-		if m.list.FilterState() != list.Filtering {
-			switch msg.String() {
-			case "enter":
-				if it, ok := m.list.SelectedItem().(item); ok {
-					return m, func() tea.Msg { return SelectedMsg{Repo: it.repo} }
-				}
-			case "r":
-				m.loading = true
-				return m, m.loadCmd()
-			case "o":
-				m.order = nextOrder(m.order)
-				m.refreshTitle()
-				m.loading = true
-				return m, m.loadCmd()
+		if m.filtering {
+			return m.updateFiltering(msg)
+		}
+		switch msg.String() {
+		case "enter":
+			if it, ok := m.list.SelectedItem().(item); ok {
+				return m, func() tea.Msg { return SelectedMsg{Repo: it.repo} }
 			}
+		case ":":
+			// Start an inline search above the footer, seeded with the active
+			// query so it can be refined rather than retyped. The search line
+			// changes the footer height, so re-lay out the list.
+			m.filtering = true
+			m.filter.SetValue(m.query)
+			m.relayout()
+			return m, m.filter.Focus()
+		case "?":
+			// Toggle the expanded key map, which changes the footer height.
+			m.helpExpanded = !m.helpExpanded
+			m.relayout()
+			return m, nil
+		case "r":
+			m.loading = true
+			return m, m.loadCmd()
+		case "o":
+			m.sort = m.sort.next()
+			m.loading = true
+			return m, m.loadCmd()
 		}
 	}
 
@@ -186,8 +227,42 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	return m, cmd
 }
 
-// View renders the list, or a loading/empty/error state. The rendered content
-// is always centered within the screen's full width.
+// relayout re-lays the inner list at the current size. It is called after
+// anything that changes the footer height (toggling search or expanded help),
+// since the screen owns its whole height.
+func (m *Model) relayout() {
+	m.list.SetSize(m.listWidth(), m.listHeight())
+}
+
+// updateFiltering handles keys while the inline search input is active: enter
+// commits the query and reloads, esc cancels, and anything else edits the
+// input. Both enter and esc dismiss the search line, so the list is re-laid
+// out; whether the line stays (an active query) is handled by footerHeight.
+func (m Model) updateFiltering(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	switch msg.String() {
+	case "enter":
+		m.filtering = false
+		m.filter.Blur()
+		m.query = strings.TrimSpace(m.filter.Value())
+		m.relayout()
+		m.loading = true
+		return m, m.loadCmd()
+	case "esc":
+		m.filtering = false
+		m.filter.Blur()
+		m.relayout()
+		return m, nil
+	}
+
+	var cmd tea.Cmd
+	m.filter, cmd = m.filter.Update(msg)
+	return m, cmd
+}
+
+// View renders the whole screen at its full size: the title line, the list (or
+// a loading/empty/error state), the optional search line, and the footer. The
+// list block is centered within the screen width; the title, search line, and
+// footer span the full width.
 func (m Model) View() string {
 	var body string
 	switch {
@@ -196,15 +271,182 @@ func (m Model) View() string {
 	case m.err != nil:
 		body = m.styles.empty.Render("Failed to load repositories:\n" + m.err.Error())
 	case len(m.list.Items()) == 0:
-		body = lipgloss.JoinVertical(
-			lipgloss.Left,
-			m.list.Title,
-			m.styles.empty.Render("No repositories found.\nPress r to refresh."),
-		)
+		body = m.styles.empty.Render(m.emptyMessage())
 	default:
-		body = m.list.View()
+		// The list pads itself to its full height; trim the trailing blank
+		// rows so the page indicator hugs the last repository row instead of
+		// the bottom of the list region.
+		body = trimTrailingBlank(m.list.View())
 	}
-	return m.center(body)
+
+	body = m.center(body)
+
+	// Layout, top to bottom: title, the list body, a blank line, then the page
+	// indicator just below the list. The footer is pinned to the bottom with
+	// the search line (when shown) a blank line above it. A flexible spacer
+	// takes up the slack between the indicator and the search/footer.
+	top := lipgloss.JoinVertical(
+		lipgloss.Left,
+		m.center(m.titleView()),
+		"", // blank line between title and list
+		body,
+		"", // blank line between the list and the page indicator
+		m.pageIndicator(),
+	)
+
+	var bottomParts []string
+	if line := m.searchLine(); line != "" {
+		bottomParts = append(bottomParts, line, "") // blank line below the search line
+	}
+	bottomParts = append(bottomParts, m.footerView())
+	bottom := lipgloss.JoinVertical(lipgloss.Left, bottomParts...)
+
+	// Fill the gap so bottom sits flush at m.height. One newline per line of
+	// slack; JoinVertical then stacks top, the blank lines, and bottom.
+	slack := m.height - lipgloss.Height(top) - lipgloss.Height(bottom)
+	parts := []string{top}
+	for i := 0; i < slack; i++ {
+		parts = append(parts, "")
+	}
+	parts = append(parts, bottom)
+	return lipgloss.JoinVertical(lipgloss.Left, parts...)
+}
+
+// emptyMessage is shown when the list has no rows, tailored to whether a filter
+// is active.
+func (m Model) emptyMessage() string {
+	if m.query != "" {
+		return "No repositories match \"" + m.query + "\".\nPress : to edit the filter, or r to refresh."
+	}
+	return "No repositories found.\nPress r to refresh."
+}
+
+// listColumn places content in the list's text column: left-aligned and
+// indented to match the item rows, within a listWidth-wide block that is
+// centered in the screen the same way the list is. This keeps the search line
+// and page indicator in the same column as the repository rows.
+func (m Model) listColumn(content string) string {
+	line := lipgloss.NewStyle().PaddingLeft(listIndent).Width(m.listWidth()).Render(content)
+	return m.center(line)
+}
+
+// searchLine is the line shown just above the page indicator while searching or
+// whenever a query is active. It is left-aligned in the list column with the
+// "search:" label highlighted and the query (or live input) borderless. It is
+// empty when there is nothing to show, in which case footerHeight omits its
+// line.
+func (m Model) searchLine() string {
+	label := m.styles.searchLabel.Render("search: ")
+	switch {
+	case m.filtering:
+		return m.listColumn(label + m.filter.View())
+	case m.query != "":
+		return m.listColumn(label + m.query)
+	default:
+		return ""
+	}
+}
+
+// pageIndicator is the line shown directly under the list: a left and right
+// arrow in the list column, left-aligned. Each arrow is white when that page
+// move is possible and dimmed when it is not, so the user can see at a glance
+// whether more pages exist in either direction.
+func (m Model) pageIndicator() string {
+	p := m.list.Paginator
+	left := m.styles.pageDisabled.Render("<")
+	if !p.OnFirstPage() {
+		left = m.styles.pageActive.Render("<")
+	}
+	right := m.styles.pageDisabled.Render(">")
+	if !p.OnLastPage() {
+		right = m.styles.pageActive.Render(">")
+	}
+	return m.listColumn(left + "  " + right)
+}
+
+// footerView renders the footer: a centered, condensed single-line hint by
+// default, or the full key map when help is expanded. The expanded map stacks
+// each context group into its own vertical column (movement, paging, actions),
+// laid side by side and left-aligned in the list column so it lines up with the
+// search line and page indicator above it.
+func (m Model) footerView() string {
+	if !m.helpExpanded {
+		hint := m.styles.footer.Render(strings.Join(shortHelp, " • "))
+		return lipgloss.PlaceHorizontal(m.width, lipgloss.Center, hint)
+	}
+
+	columns := make([]string, len(fullHelp))
+	for i, group := range fullHelp {
+		cells := make([]string, len(group))
+		for j, b := range group {
+			cells[j] = m.styles.footer.Render(b.key + "  " + b.desc)
+		}
+		col := lipgloss.JoinVertical(lipgloss.Left, cells...)
+		// A fixed-width column so groups line up and keep an even gutter.
+		columns[i] = lipgloss.NewStyle().Width(helpColWidth).Render(col)
+	}
+	block := lipgloss.JoinHorizontal(lipgloss.Top, columns...)
+	return m.listColumn(block)
+}
+
+// binding is one key/description pair in the expanded help.
+type binding struct{ key, desc string }
+
+// helpColWidth is the fixed width of each context column in the expanded help,
+// wide enough for the longest "key  desc" plus a gutter.
+const helpColWidth = 18
+
+// shortHelp is the condensed footer shown by default. fullHelp is the full key
+// map revealed by pressing "?", grouped by context: each inner slice is one
+// vertical column (navigation, actions, meta).
+var (
+	shortHelp = []string{"↑/↓ move", ": search", "o sort", "q quit", "? help"}
+	fullHelp  = [][]binding{
+		{
+			{"↑/k", "up"},
+			{"↓/j", "down"},
+			{"←/h", "prev page"},
+			{"→/l", "next page"},
+		},
+		{
+			{"o", "sort"},
+			{":", "search"},
+			{"r", "refresh"},
+			{"enter", "open"},
+		},
+		{
+			{"?", "help"},
+			{"q", "quit"},
+		},
+	}
+)
+
+// helpRowCount is the number of lines the expanded help occupies: the height of
+// its tallest context column.
+func helpRowCount() int {
+	n := 0
+	for _, group := range fullHelp {
+		if len(group) > n {
+			n = len(group)
+		}
+	}
+	return n
+}
+
+// footerHeight is the vertical space reserved below the list: the hint lines
+// (one when condensed, the tallest context column when expanded), the
+// page-indicator line and the blank line above it, plus the search line and its
+// blank spacer when it is shown.
+func (m Model) footerHeight() int {
+	h := 1 // condensed hint line
+	if m.helpExpanded {
+		h = helpRowCount()
+	}
+	h += 2 // blank line + page indicator
+	if m.filtering || m.query != "" {
+		h += 2 // search line + blank line
+	}
+	return h
 }
 
 // center horizontally centers body within the screen width. body is laid out at
@@ -216,18 +458,66 @@ func (m Model) center(body string) string {
 	return lipgloss.PlaceHorizontal(m.width, lipgloss.Center, body)
 }
 
-// nextOrder cycles to the next ordering. With two orderings it simply toggles.
-func nextOrder(o metadata.OrderBy) metadata.OrderBy {
-	if o == metadata.OrderByUpdate {
-		return metadata.OrderByCreated
+// trimTrailingBlank drops trailing lines that are empty or all spaces, so a
+// block padded to a fixed height collapses to its visible content.
+func trimTrailingBlank(s string) string {
+	lines := strings.Split(s, "\n")
+	end := len(lines)
+	for end > 0 && strings.TrimSpace(lines[end-1]) == "" {
+		end--
 	}
-	return metadata.OrderByUpdate
+	return strings.Join(lines[:end], "\n")
 }
 
-// orderLabel is the human label for an ordering.
-func orderLabel(o metadata.OrderBy) string {
-	if o == metadata.OrderByCreated {
-		return "created"
+// sortMode is a (field, direction) pair the "o" key cycles through. The cycle
+// is fixed and covers every combination the catalog supports.
+type sortMode struct {
+	order     metadata.OrderBy
+	direction metadata.Direction
+}
+
+// sortCycle is the order the "o" key steps through. Name starts ascending
+// (A→Z), which reads more naturally than Z→A.
+var sortCycle = []sortMode{
+	{metadata.OrderByUpdate, metadata.DirDesc},
+	{metadata.OrderByUpdate, metadata.DirAsc},
+	{metadata.OrderByCreated, metadata.DirDesc},
+	{metadata.OrderByCreated, metadata.DirAsc},
+	{metadata.OrderByName, metadata.DirAsc},
+	{metadata.OrderByName, metadata.DirDesc},
+}
+
+// next returns the following sort mode in the cycle, wrapping around.
+func (s sortMode) next() sortMode {
+	for i, c := range sortCycle {
+		if c == s {
+			return sortCycle[(i+1)%len(sortCycle)]
+		}
 	}
-	return "updated"
+	return sortCycle[0]
+}
+
+// label is the human sort label, e.g. "updated(desc)" or "name(asc)".
+func (s sortMode) label() string {
+	field := "updated"
+	switch s.order {
+	case metadata.OrderByCreated:
+		field = "created"
+	case metadata.OrderByName:
+		field = "name"
+	}
+	dir := "desc"
+	if s.direction == metadata.DirAsc {
+		dir = "asc"
+	}
+	return field + "(" + dir + ")"
+}
+
+// listOptions builds the ListOptions for the current sort and query.
+func (m Model) listOptions() metadata.ListOptions {
+	return metadata.ListOptions{
+		OrderBy:   m.sort.order,
+		Direction: m.sort.direction,
+		Query:     m.query,
+	}
 }

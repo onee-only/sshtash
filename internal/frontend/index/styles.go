@@ -20,6 +20,10 @@ type styles struct {
 	title        lipgloss.Style
 	sort         lipgloss.Style
 	empty        lipgloss.Style
+	footer       lipgloss.Style
+	searchLabel  lipgloss.Style
+	pageActive   lipgloss.Style
+	pageDisabled lipgloss.Style
 	itemNormal   itemStyles
 	itemSelected itemStyles
 }
@@ -61,6 +65,15 @@ func defaultStyles() styles {
 		empty: lipgloss.NewStyle().
 			Foreground(subtle).
 			Padding(1, 2),
+		footer: lipgloss.NewStyle().
+			Foreground(subtle),
+		searchLabel: lipgloss.NewStyle().
+			Foreground(accent).
+			Bold(true),
+		pageActive: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("15")), // white: this page move is possible
+		pageDisabled: lipgloss.NewStyle().
+			Foreground(subtle), // dimmed: no page in that direction
 		itemNormal:   normal,
 		itemSelected: selected,
 	}

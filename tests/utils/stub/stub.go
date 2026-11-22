@@ -30,9 +30,9 @@ import (
 // opened from (via internal/git using each Repo's Path); the Store is what the
 // frontend lists.
 //
-// Each repository's metadata is derived from its own HEAD: LastUpdate is the
-// HEAD committer time and Description is the HEAD subject, so the catalog looks
-// like one an indexer would have produced from the repositories themselves.
+// Each repository's LastUpdate is derived from its own HEAD committer time, so
+// the catalog looks like one an indexer would have produced from the
+// repositories themselves. Description and Created are fixed per fixture.
 func Build() (billy.Filesystem, metadata.Store, error) {
 	fs := memfs.New()
 	store := newMemStore()

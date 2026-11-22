@@ -22,22 +22,43 @@ import (
 // requested name exists.
 var ErrNotFound = errors.New("metadata: repository not found")
 
-// OrderBy selects the field a listing is ordered by. In every case the order
-// is descending (most recent first); repositories with a zero time sort last.
+// OrderBy selects the field a listing is ordered by. The direction (ascending
+// or descending) is chosen separately via Direction. Repositories with a zero
+// time always sort last when ordering by a time field, regardless of
+// direction.
 type OrderBy int
 
 const (
-	// OrderByUpdate orders by LastUpdate, most-recently-updated first. It is
-	// the zero value, so an unset ListOptions.OrderBy means this.
+	// OrderByUpdate orders by LastUpdate. It is the zero value, so an unset
+	// ListOptions.OrderBy means this.
 	OrderByUpdate OrderBy = iota
-	// OrderByCreated orders by Created, most-recently-created first.
+	// OrderByCreated orders by Created.
 	OrderByCreated
+	// OrderByName orders lexicographically by Name.
+	OrderByName
+)
+
+// Direction selects whether an ordering runs descending or ascending.
+type Direction int
+
+const (
+	// DirDesc orders descending: most-recent-first for time fields, Z→A for
+	// name. It is the zero value, so an unset ListOptions.Direction means
+	// this.
+	DirDesc Direction = iota
+	// DirAsc orders ascending: oldest-first for time fields, A→Z for name.
+	DirAsc
 )
 
 // ListOptions controls how List enumerates the catalog.
 type ListOptions struct {
-	// OrderBy selects the index to walk. Defaults to OrderByUpdate.
+	// OrderBy selects the field to order by. Defaults to OrderByUpdate.
 	OrderBy OrderBy
+	// Direction selects ascending or descending order. Defaults to DirDesc.
+	Direction Direction
+	// Query, when non-empty, keeps only repositories whose Name or
+	// Description contains it (case-insensitive substring match).
+	Query string
 	// Offset skips this many repositories from the start of the ordering.
 	Offset int
 	// Limit caps the number of repositories returned. A non-positive Limit

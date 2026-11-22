@@ -6,11 +6,24 @@ package stub
 import (
 	"context"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/onee-only/sshtash/internal/metadata"
 )
+
+// matchesQuery mirrors the real BoltStore's filter semantics: an empty query
+// matches everything, otherwise the query must be a case-insensitive substring
+// of the repository's name or description.
+func matchesQuery(r metadata.Repo, query string) bool {
+	if query == "" {
+		return true
+	}
+	q := strings.ToLower(query)
+	return strings.Contains(strings.ToLower(r.Name), q) ||
+		strings.Contains(strings.ToLower(r.Description), q)
+}
 
 // memStore is an in-memory metadata.Store used by the stub. It mirrors the
 // ordering and pagination semantics of the real BoltStore (most-recent-first,
@@ -34,26 +47,46 @@ func (m *memStore) List(ctx context.Context, opts metadata.ListOptions) ([]metad
 	m.mu.RLock()
 	out := make([]metadata.Repo, 0, len(m.repos))
 	for _, r := range m.repos {
-		out = append(out, r)
+		if matchesQuery(r, opts.Query) {
+			out = append(out, r)
+		}
 	}
 	m.mu.RUnlock()
 
-	keyOf := func(r metadata.Repo) time.Time { return r.LastUpdate }
-	if opts.OrderBy == metadata.OrderByCreated {
-		keyOf = func(r metadata.Repo) time.Time { return r.Created }
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		ti, tj := keyOf(out[i]), keyOf(out[j])
-		// Most recent first; zero times sort last; ties broken by name.
-		zi, zj := ti.IsZero(), tj.IsZero()
-		if zi != zj {
-			return zj
+	asc := opts.Direction == metadata.DirAsc
+
+	if opts.OrderBy == metadata.OrderByName {
+		sort.SliceStable(out, func(i, j int) bool {
+			if asc {
+				return out[i].Name < out[j].Name
+			}
+			return out[i].Name > out[j].Name
+		})
+	} else {
+		keyOf := func(r metadata.Repo) time.Time { return r.LastUpdate }
+		if opts.OrderBy == metadata.OrderByCreated {
+			keyOf = func(r metadata.Repo) time.Time { return r.Created }
 		}
-		if !ti.Equal(tj) {
+		sort.SliceStable(out, func(i, j int) bool {
+			ti, tj := keyOf(out[i]), keyOf(out[j])
+			// Zero times always sort last, regardless of direction.
+			zi, zj := ti.IsZero(), tj.IsZero()
+			if zi != zj {
+				return zj
+			}
+			if ti.Equal(tj) {
+				// Ties broken by name, following the chosen direction.
+				if asc {
+					return out[i].Name < out[j].Name
+				}
+				return out[i].Name > out[j].Name
+			}
+			if asc {
+				return ti.Before(tj)
+			}
 			return ti.After(tj)
-		}
-		return out[i].Name < out[j].Name
-	})
+		})
+	}
 
 	if opts.Offset > 0 {
 		if opts.Offset >= len(out) {

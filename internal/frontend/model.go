@@ -61,9 +61,7 @@ type Model struct {
 	hello  hello.Model
 	index  index.Model
 
-	footer     lipgloss.Style
-	tooSmall   lipgloss.Style
-	showFooter bool
+	tooSmall lipgloss.Style
 }
 
 // New builds the root model from the given options.
@@ -74,19 +72,17 @@ func New(opts Options) Model {
 	// index screen's simple Loader signature. It runs off the UI goroutine
 	// inside a tea.Cmd. A background context is used; cancellation on program
 	// exit is handled by the Bubble Tea program lifecycle.
-	loader := func(order metadata.OrderBy) ([]metadata.Repo, error) {
-		return svc.List(context.Background(), metadata.ListOptions{OrderBy: order})
+	loader := func(opts metadata.ListOptions) ([]metadata.Repo, error) {
+		return svc.List(context.Background(), opts)
 	}
 
 	return Model{
-		width:      opts.Width,
-		height:     opts.Height,
-		screen:     screenHello,
-		hello:      hello.New(opts.Term, opts.Width, opts.Height),
-		index:      index.New(loader),
-		footer:     lipgloss.NewStyle().Foreground(lipgloss.Color("8")).Padding(0, 1),
-		tooSmall:   lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Align(lipgloss.Center),
-		showFooter: true,
+		width:    opts.Width,
+		height:   opts.Height,
+		screen:   screenHello,
+		hello:    hello.New(opts.Term, opts.Width, opts.Height),
+		index:    index.New(loader),
+		tooSmall: lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Align(lipgloss.Center),
 	}
 }
 
@@ -114,7 +110,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case hello.DoneMsg:
 		// Advance to the repository index and kick off its initial load now.
 		m.screen = screenIndex
-		m.index.SetSize(m.width, m.contentHeight())
+		m.index.SetSize(m.width, m.height)
 		return m, m.index.Init()
 
 	case index.SelectedMsg:
@@ -131,16 +127,15 @@ func (m Model) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	m.width = msg.Width
 	m.height = msg.Height
 
-	inner := msg
-	inner.Height = m.contentHeight()
-
-	m.index.SetSize(inner.Width, inner.Height)
+	// Each screen owns its whole height; the root forwards the full size and
+	// does no footer reservation of its own.
+	m.index.SetSize(msg.Width, msg.Height)
 
 	var cmds []tea.Cmd
 	var cmd tea.Cmd
-	m.hello, cmd = m.hello.Update(inner)
+	m.hello, cmd = m.hello.Update(msg)
 	cmds = append(cmds, cmd)
-	m.index, cmd = m.index.Update(inner)
+	m.index, cmd = m.index.Update(msg)
 	cmds = append(cmds, cmd)
 	return m, tea.Batch(cmds...)
 }
@@ -164,22 +159,15 @@ func (m Model) View() tea.View {
 		return m.tooSmallView()
 	}
 
-	var (
-		body string
-		hint string
-	)
+	// Each screen owns its own footer. The root only stacks the screen body
+	// above the footer and reserves a line for it when one is present. The
+	// hello screen has no footer and uses the full height.
+	var out string
 	switch m.screen {
 	case screenHello:
-		body = m.hello.View()
-		hint = "enter continue • q quit"
+		out = m.hello.View()
 	case screenIndex:
-		body = m.index.View()
-		hint = "↑/↓ move • / filter • enter open • o sort • r refresh • q quit"
-	}
-
-	out := body
-	if m.showFooter {
-		out = lipgloss.JoinVertical(lipgloss.Left, body, m.footer.Render(hint))
+		out = m.index.View()
 	}
 
 	v := tea.NewView(out)
@@ -212,13 +200,4 @@ func (m Model) canQuitOnQ() bool {
 		return !m.index.IsFiltering()
 	}
 	return true
-}
-
-// contentHeight is the height available to the active screen, reserving a line
-// for the footer when it is shown.
-func (m Model) contentHeight() int {
-	if m.showFooter {
-		return m.height - 1
-	}
-	return m.height
 }
