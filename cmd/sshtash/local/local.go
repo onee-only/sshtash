@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
 // Package local implements the "sshtash local" subcommand, which runs the application in the local terminal.
 package local
 
@@ -6,22 +9,35 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/onee-only/sshtash/internal/frontend"
+	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/tests/utils/stub"
 )
 
 // NewCmd returns the "local" subcommand.
 func NewCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "local",
 		Short: "Run the application in the local terminal",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			m := frontend.New(frontend.Options{})
+			// Until an on-disk catalog and indexer exist, the app is wired to
+			// an in-memory stub: fixture repositories and a matching metadata
+			// catalog, both held in memory.
+			_, store, err := stub.Build()
+			if err != nil {
+				return err
+			}
+			svc := metadata.NewService(store)
+
+			m := frontend.New(frontend.Options{Repos: svc})
 			p := tea.NewProgram(
 				m,
 				tea.WithContext(cmd.Context()),
 			)
-			_, err := p.Run()
+			_, err = p.Run()
 			return err
 		},
 	}
+
+	return cmd
 }

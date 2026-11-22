@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
 // Package serve implements the "sshtash serve" subcommand, which serves the application over SSH.
 package serve
 
@@ -20,6 +23,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/onee-only/sshtash/internal/frontend"
+	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/tests/utils/stub"
 )
 
 // NewCmd returns the "serve" subcommand.
@@ -46,6 +51,18 @@ func NewCmd() *cobra.Command {
 }
 
 func run(ctx context.Context, host, port, hostKeyPath string) error {
+	// Until an on-disk catalog and indexer exist, the app is wired to an
+	// in-memory stub: fixture repositories and a matching metadata catalog,
+	// both held in memory. One metadata service is shared across all sessions.
+	// Its listings run on a per-session background context bounded by the
+	// program lifecycle rather than the server's ctx, which is why
+	// contextcheck is suppressed on the handler below.
+	_, store, err := stub.Build() //nolint:contextcheck // one-time startup build; no request context exists yet
+	if err != nil {
+		return err
+	}
+	svc := metadata.NewService(store)
+
 	s, err := wish.NewServer(
 		wish.WithAddress(net.JoinHostPort(host, port)),
 		wish.WithHostKeyPath(hostKeyPath),
@@ -53,8 +70,8 @@ func run(ctx context.Context, host, port, hostKeyPath string) error {
 			// Executed in reverse order: logging is outermost, the TUI
 			// handler is innermost. Rate limiting / access control
 			// middleware will slot in between here later.
-			bubbletea.Middleware(teaHandler),
-			activeterm.Middleware(), // Bubble Tea apps usually require a PTY.
+			bubbletea.Middleware(teaHandler(svc)), //nolint:contextcheck // per-session loads use a background context by design
+			activeterm.Middleware(),               // Bubble Tea apps usually require a PTY.
 			logging.Middleware(),
 		),
 	)
@@ -92,15 +109,19 @@ func run(ctx context.Context, host, port, hostKeyPath string) error {
 	return nil
 }
 
-// teaHandler maps an SSH session to a Bubble Tea model. It only translates the
-// SSH PTY into frontend.Options; all UI logic lives in the transport-agnostic
-// model.
-func teaHandler(s ssh.Session) (tea.Model, []tea.ProgramOption) {
-	pty, _, _ := s.Pty()
-	m := frontend.New(frontend.Options{
-		Term:   pty.Term,
-		Width:  pty.Window.Width,
-		Height: pty.Window.Height,
-	})
-	return m, []tea.ProgramOption{}
+// teaHandler returns a bubbletea.Handler that maps an SSH session to a Bubble
+// Tea model. The metadata service is shared across sessions (it is safe for
+// concurrent use); the handler only translates the SSH PTY into
+// frontend.Options. All UI logic lives in the transport-agnostic model.
+func teaHandler(svc *metadata.Service) bubbletea.Handler {
+	return func(s ssh.Session) (tea.Model, []tea.ProgramOption) {
+		pty, _, _ := s.Pty()
+		m := frontend.New(frontend.Options{
+			Term:   pty.Term,
+			Width:  pty.Window.Width,
+			Height: pty.Window.Height,
+			Repos:  svc,
+		})
+		return m, []tea.ProgramOption{}
+	}
 }

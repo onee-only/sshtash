@@ -45,6 +45,7 @@ func Build() (billy.Filesystem, metadata.Store, error) {
 		if err != nil {
 			return nil, nil, fmt.Errorf("stub: catalog %q: %w", f.name, err)
 		}
+		repo.Description = f.description
 		if err := store.Put(context.Background(), repo); err != nil {
 			return nil, nil, fmt.Errorf("stub: put %q: %w", f.name, err)
 		}
@@ -56,10 +57,11 @@ func Build() (billy.Filesystem, metadata.Store, error) {
 // fixture ties a catalog name/path to a builder function that materialises the
 // repository at that path inside the filesystem.
 type fixture struct {
-	name    string
-	path    string
-	created time.Time
-	build   func(billy.Filesystem) error
+	name        string
+	path        string
+	description string
+	created     time.Time
+	build       func(billy.Filesystem) error
 }
 
 // fixtures is the fixed set of repositories the stub serves. Creation times are
@@ -74,26 +76,56 @@ var fixtures = func() []fixture {
 	}
 
 	specs := []struct {
-		name string
-		path string
-		fn   func(billy.Filesystem, string) *git_util.Builder
+		name        string
+		path        string
+		description string
+		fn          func(billy.Filesystem, string) *git_util.Builder
 	}{
-		{"linear-history", "linear-history", git_util.LinearHistory},
-		{"multi-author", "multi-author", git_util.MultiAuthor},
-		{"file-tree", "file-tree", git_util.FileTree},
-		{"branched", "branched", git_util.Branched},
-		{"tagged", "tagged", git_util.Tagged},
-		{"renames-and-deletes", "renames-and-deletes", git_util.RenamesAndDeletes},
-		{"timed-history", "timed-history", git_util.TimedHistory},
+		{
+			"linear-history", "linear-history",
+			"A tiny project whose history is a single, unbranched line of commits — the simplest possible shape to read a log against.",
+			git_util.LinearHistory,
+		},
+		{
+			"multi-author", "multi-author",
+			"The same file, edited back and forth by several different authors, so author columns and attribution have something to show.",
+			git_util.MultiAuthor,
+		},
+		{
+			"file-tree", "file-tree",
+			"Nothing but a scaffolded directory layout: nested folders and files to exercise tree views and path navigation.",
+			git_util.FileTree,
+		},
+		{
+			"branched", "branched",
+			"A main line plus a feature branch that diverges from it, useful for testing branch listings and side-by-side history.",
+			git_util.Branched,
+		},
+		{
+			"tagged", "tagged",
+			"A short release history annotated with version tags, so tag resolution and the release timeline have real refs to follow.",
+			git_util.Tagged,
+		},
+		{
+			"renames-and-deletes", "renames-and-deletes",
+			"A history that renames and removes files as it goes, to stress rename detection and the handling of paths that no longer exist.",
+			git_util.RenamesAndDeletes,
+		},
+		{
+			"timed-history", "timed-history",
+			"Commits deliberately spread across many months so date grouping, relative times, and chronological sorting are visible.",
+			git_util.TimedHistory,
+		},
 	}
 
 	out := make([]fixture, 0, len(specs)+1)
 	for i, s := range specs {
 		out = append(out, fixture{
-			name:    s.name,
-			path:    s.path,
-			created: base.Add(time.Duration(i) * time.Hour),
-			build:   builderFn(s.fn, s.path),
+			name:        s.name,
+			path:        s.path,
+			description: s.description,
+			created:     base.Add(time.Duration(i) * time.Hour),
+			build:       builderFn(s.fn, s.path),
 		})
 	}
 
@@ -101,17 +133,19 @@ var fixtures = func() []fixture {
 	// best-effort: if git is unavailable the whole stub build fails, which is
 	// acceptable for a developer-facing stub.
 	out = append(out, fixture{
-		name:    "merged",
-		path:    "merged",
-		created: base.Add(time.Duration(len(specs)) * time.Hour),
-		build:   func(fs billy.Filesystem) error { return git_util.Merged(fs, "merged") },
+		name:        "merged",
+		path:        "merged",
+		description: "Two lines of work brought together by a real merge commit, so merge parents and the shape of a converged history are present.",
+		created:     base.Add(time.Duration(len(specs)) * time.Hour),
+		build:       func(fs billy.Filesystem) error { return git_util.Merged(fs, "merged") },
 	})
 	return out
 }()
 
-// metaFromRepo opens the repository at path and derives its catalog entry from
-// HEAD. A repository with no resolvable HEAD still yields a valid entry with
-// zero times and an empty description.
+// metaFromRepo opens the repository at path and derives the catalog entry's
+// activity time from HEAD. The Description is managed outside of git (set by the
+// caller), so it is left empty here. A repository with no resolvable HEAD still
+// yields a valid entry with a zero LastUpdate.
 func metaFromRepo(fs billy.Filesystem, name, path string, created time.Time) (metadata.Repo, error) {
 	r, err := git.Open(fs, path)
 	if err != nil {
@@ -124,7 +158,6 @@ func metaFromRepo(fs billy.Filesystem, name, path string, created time.Time) (me
 		Created: created,
 	}
 	if head := r.Head(); head != nil {
-		repo.Description = head.Subject
 		repo.LastUpdate = head.When.When
 	}
 	return repo, nil
