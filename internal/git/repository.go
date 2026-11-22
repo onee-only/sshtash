@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+// Package git provides the low-level git backend used by sshtash. It wraps
+// go-git (v6) over a billy filesystem: billy is the abstraction/injection
+// seam, so there is no extra Backend interface. Tests inject a different billy
+// filesystem (e.g. a temp-dir osfs) instead of substituting a fake.
+//
+// The package's job is a single repository's internals: opening one repo
+// through a billy filesystem and reading from it (starting with cheap HEAD
+// metadata, later log/tree/diff/blame). Collection-level concerns — scanning a
+// root for repositories, display names, descriptions, ordering — live in
+// internal/repo.
+package git
+
+import (
+	"errors"
+
+	"github.com/go-git/go-billy/v6"
+	gogit "github.com/go-git/go-git/v6"
+	"github.com/go-git/go-git/v6/plumbing/cache"
+	"github.com/go-git/go-git/v6/plumbing/object"
+	"github.com/go-git/go-git/v6/storage/filesystem"
+)
+
+// ErrOpen is returned by Open when the repository cannot be opened.
+var ErrOpen = errors.New("git: cannot open repository")
+
+// Repository is an open handle to a single git repository. It wraps the
+// underlying go-git repository together with whether it is bare, and is the
+// entry point for reading a repository's internals.
+type Repository struct {
+	repo *gogit.Repository
+	bare bool
+}
+
+// Commit is the subset of HEAD commit metadata callers currently need.
+type Commit struct {
+	// Hash is the commit's object hash.
+	Hash string
+	// Subject is the first line of the commit message.
+	Subject string
+	// When is the committer timestamp.
+	When object.Signature
+}
+
+// Open opens the git repository at the billy-relative path rel inside fsys.
+// Whether rel is bare (no working tree) is detected from its layout, so the
+// caller only needs to supply a path.
+//
+// For non-bare repos the .git directory holds the storage and rel is the
+// worktree; for bare repos rel itself holds the storage and there is no
+// worktree.
+func Open(fsys billy.Filesystem, rel string) (*Repository, error) {
+	worktree, err := fsys.Chroot(rel)
+	if err != nil {
+		return nil, errors.Join(ErrOpen, err)
+	}
+
+	bare := isBare(worktree)
+
+	dotgit := worktree
+	if !bare {
+		dotgit, err = worktree.Chroot(gogit.GitDirName)
+		if err != nil {
+			return nil, errors.Join(ErrOpen, err)
+		}
+		worktree = nil
+	}
+
+	storer := filesystem.NewStorage(dotgit, cache.NewObjectLRUDefault())
+	gr, err := gogit.Open(storer, worktree)
+	if err != nil {
+		return nil, errors.Join(ErrOpen, err)
+	}
+	return &Repository{repo: gr, bare: bare}, nil
+}
+
+// isBare reports whether the chrooted repository filesystem is a bare repo. A
+// working tree exposes a gogit.GitDirName entry; a bare repo instead exposes
+// the HEAD/objects/refs markers at its top level.
+func isBare(repoFS billy.Filesystem) bool {
+	if _, err := repoFS.Stat(gogit.GitDirName); err == nil {
+		return false
+	}
+	for _, p := range []string{"HEAD", "objects", "refs"} {
+		if _, err := repoFS.Stat(p); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// IsBare reports whether the repository is bare (no working tree).
+func (r *Repository) IsBare() bool { return r.bare }
+
+// Head returns the HEAD commit, or nil if the repository has no commits or
+// HEAD cannot be resolved (both are non-fatal for a freshly initialised repo).
+func (r *Repository) Head() *Commit {
+	ref, err := r.repo.Head()
+	if err != nil {
+		return nil
+	}
+	c, err := r.repo.CommitObject(ref.Hash())
+	if err != nil {
+		return nil
+	}
+	return &Commit{
+		Hash:    c.Hash.String(),
+		Subject: subject(c.Message),
+		When:    c.Committer,
+	}
+}
+
+// subject returns the first line of a commit message.
+func subject(msg string) string {
+	for i := 0; i < len(msg); i++ {
+		if msg[i] == '\n' {
+			return msg[:i]
+		}
+	}
+	return msg
+}

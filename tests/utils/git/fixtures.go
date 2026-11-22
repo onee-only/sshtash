@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+package git_util
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/go-git/go-billy/v6"
+	billyutil "github.com/go-git/go-billy/v6/util"
+)
+
+// LinearHistory builds a repo with a straight line of commits touching a
+// handful of files, suitable for exercising log/commit-list rendering.
+func LinearHistory(t *testing.T, fs billy.Filesystem, rel string) *Builder {
+	t.Helper()
+	return NewRepo(t, fs, rel).
+		Write("README.md", "# project\n\ninitial readme\n").
+		Commit("initial commit").
+		Write("main.go", "package main\n\nfunc main() {}\n").
+		Commit("add main").
+		Write("README.md", "# project\n\nnow with docs\n").
+		Commit("expand readme").
+		Write("main.go", "package main\n\nfunc main() {\n\tprintln(\"hi\")\n}\n").
+		Commit("print greeting")
+}
+
+// MultiAuthor builds a repo where distinct authors edit overlapping lines of
+// the same file, so blame has something non-trivial to attribute.
+func MultiAuthor(t *testing.T, fs billy.Filesystem, rel string) *Builder {
+	t.Helper()
+	alice := Author{Name: "Alice", Email: "alice@example.com"}
+	bob := Author{Name: "Bob", Email: "bob@example.com"}
+
+	return NewRepo(t, fs, rel).
+		Write("poem.txt", "line one\nline two\nline three\n").
+		CommitBy("alice writes the poem", alice).
+		Write("poem.txt", "line one\nline two edited by bob\nline three\n").
+		CommitBy("bob edits line two", bob).
+		Write("poem.txt", "line one\nline two edited by bob\nline three\nline four\n").
+		CommitBy("alice appends line four", alice)
+}
+
+// FileTree builds a repo with a nested directory layout so a file browser has
+// directories, files, and multiple levels to render at HEAD.
+func FileTree(t *testing.T, fs billy.Filesystem, rel string) *Builder {
+	t.Helper()
+	return NewRepo(t, fs, rel).
+		Write("README.md", "# tree fixture\n").
+		Write("go.mod", "module example.com/tree\n\ngo 1.27\n").
+		Write("cmd/app/main.go", "package main\n\nfunc main() {}\n").
+		Write("internal/db/db.go", "package db\n").
+		Write("internal/db/db_test.go", "package db\n").
+		Write("docs/guide.md", "# guide\n").
+		Write("docs/img/logo.txt", "LOGO\n").
+		Commit("scaffold project tree")
+}
+
+// Branched builds a repo with a main line and a feature branch that has
+// diverged, for branch listing and per-branch history. HEAD is left on the
+// feature branch; the default branch still exists.
+func Branched(t *testing.T, fs billy.Filesystem, rel string) *Builder {
+	t.Helper()
+	b := NewRepo(t, fs, rel).
+		Write("app.txt", "v1\n").
+		Commit("base commit")
+
+	base := b.DefaultBranch()
+
+	b.Branch("feature/widget").
+		Write("widget.txt", "widget\n").
+		Commit("add widget on feature")
+
+	// Advance the default branch too, so the two lines diverge.
+	b.Checkout(base).
+		Write("app.txt", "v1\nmain advances\n").
+		Commit("advance main")
+
+	return b.Checkout("feature/widget")
+}
+
+// Merged builds a repo where a feature branch is merged back into the default
+// branch, producing a real (non fast-forward) merge commit for first-parent log
+// / merge rendering.
+//
+// This scenario is the package's one special case: it is built with the git CLI
+// on the OS temp filesystem and copied into fs, because go-git cannot create a
+// true merge commit. See BuildMergedRepo. Unlike the other scenarios it does
+// not return a *Builder; open the repository under rel to inspect it.
+func Merged(t *testing.T, fs billy.Filesystem, rel string) {
+	t.Helper()
+	BuildMergedRepo(t, fs, rel)
+}
+
+// Tagged builds a repo with a release history marked by both a lightweight tag
+// and an annotated tag, for tag/release listing.
+func Tagged(t *testing.T, fs billy.Filesystem, rel string) *Builder {
+	t.Helper()
+	return NewRepo(t, fs, rel).
+		Write("version.txt", "0.1.0\n").
+		Commit("release 0.1.0").
+		Tag("v0.1.0").
+		Write("version.txt", "0.2.0\n").
+		Commit("release 0.2.0").
+		AnnotatedTag("v0.2.0", "Second release\n")
+}
+
+// RenamesAndDeletes builds a repo whose history contains a file rename and a
+// file deletion, for diff and history-following across path changes.
+func RenamesAndDeletes(t *testing.T, fs billy.Filesystem, rel string) *Builder {
+	t.Helper()
+	return NewRepo(t, fs, rel).
+		Write("old_name.txt", "stable content\n").
+		Write("doomed.txt", "temporary\n").
+		Commit("add two files").
+		Move("old_name.txt", "new_name.txt").
+		Commit("rename old_name.txt to new_name.txt").
+		Remove("doomed.txt").
+		Commit("delete doomed.txt")
+}
+
+// Binary builds a repo containing a non-text blob alongside a text file, so
+// diff/blame code paths that must detect and skip binary content are covered.
+func Binary(t *testing.T, fs billy.Filesystem, rel string) *Builder {
+	t.Helper()
+	// A short byte sequence with a NUL, which git treats as binary.
+	blob := string([]byte{0x00, 0x01, 0x02, 0xff, 0x00, 'B', 'I', 'N'})
+	return NewRepo(t, fs, rel).
+		Write("notes.txt", "readable\n").
+		Write("asset.bin", blob).
+		Commit("add text and binary")
+}
+
+// TimedHistory builds a repo whose commits land at explicit timestamps, for
+// testing date-based ordering and "updated N ago" rendering. The commits are
+// intentionally not in chronological order of creation to catch code that
+// assumes commit order equals time order.
+func TimedHistory(t *testing.T, fs billy.Filesystem, rel string) *Builder {
+	t.Helper()
+	jan := time.Date(2026, 1, 10, 9, 0, 0, 0, time.UTC)
+	mar := time.Date(2026, 3, 20, 14, 30, 0, 0, time.UTC)
+	jun := time.Date(2026, 6, 5, 8, 15, 0, 0, time.UTC)
+
+	return NewRepo(t, fs, rel).
+		At(jan).Write("f.txt", "a\n").Commit("january").
+		At(jun).Write("f.txt", "a\nb\n").Commit("june").
+		At(mar).Write("f.txt", "a\nb\nc\n").Commit("march")
+}
+
+// Merge fixtures are the one special case that does not use the go-git Builder.
+// go-git (v6 beta) only fast-forwards, so it cannot produce a real merge commit
+// with two parents and a merged tree. Instead these fixtures build the whole
+// repository on the OS temp filesystem using the real `git` command line, then
+// copy the finished repository (working tree and .git) into the caller's billy
+// filesystem. This keeps the merge semantics faithful to git while leaving the
+// rest of the package working purely in-memory.
+
+// mergeClock is the fixed base time for merge fixtures so their commit
+// timestamps are deterministic. Each git invocation advances it by one minute.
+var mergeClock = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+
+// BuildMergedRepo creates, on the OS temp filesystem, a repository whose history
+// contains a real (non fast-forward) merge commit, then copies it into fs at
+// rel. The layout is:
+//
+//	base         base.txt
+//	feature      login.go          (branched from base)
+//	base         base.txt updated  (base moves on, so the branches diverge)
+//	base         merge commit      (feature merged back with --no-ff)
+//
+// HEAD is left on the default branch pointing at the merge commit. The git CLI
+// is required; the test is skipped if it is not available.
+func BuildMergedRepo(t *testing.T, fs billy.Filesystem, rel string) {
+	t.Helper()
+	requireGit(t)
+
+	dir := t.TempDir()
+	g := newGitRunner(t, dir)
+
+	g.run("init", "-q")
+	g.run("config", "commit.gpgSign", "false")
+	g.run("config", "user.name", DefaultAuthor.Name)
+	g.run("config", "user.email", DefaultAuthor.Email)
+
+	base := g.currentBranch()
+
+	writeFile(t, dir, "base.txt", "base\n")
+	g.commit("base", "base.txt")
+
+	g.run("checkout", "-q", "-b", "feature/login")
+	writeFile(t, dir, "login.go", "package login\n")
+	g.commit("implement login", "login.go")
+
+	g.run("checkout", "-q", base)
+	writeFile(t, dir, "base.txt", "base\nmain moved on\n")
+	g.commit("move main", "base.txt")
+
+	// --no-ff forces a merge commit even when a fast-forward is possible.
+	g.commitMerge("feature/login", "merge feature/login")
+
+	copyTreeIntoBilly(t, dir, fs, rel)
+}
+
+// requireGit skips the test when the git binary is not on PATH.
+func requireGit(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skipf("git CLI not available: %v", err)
+	}
+}
+
+// gitRunner runs git commands in a working directory with deterministic,
+// isolated identity/date environment so fixtures never depend on the host's
+// git config and always produce stable commits.
+type gitRunner struct {
+	t   *testing.T
+	dir string
+}
+
+func newGitRunner(t *testing.T, dir string) *gitRunner {
+	return &gitRunner{t: t, dir: dir}
+}
+
+// env returns the environment for a git invocation at the current clock,
+// pinning author/committer identity and timestamps and neutralising any
+// host-level configuration.
+func (g *gitRunner) env() []string {
+	ts := mergeClock.Format(time.RFC3339)
+	return append(os.Environ(),
+		"GIT_AUTHOR_NAME="+DefaultAuthor.Name,
+		"GIT_AUTHOR_EMAIL="+DefaultAuthor.Email,
+		"GIT_COMMITTER_NAME="+DefaultAuthor.Name,
+		"GIT_COMMITTER_EMAIL="+DefaultAuthor.Email,
+		"GIT_AUTHOR_DATE="+ts,
+		"GIT_COMMITTER_DATE="+ts,
+		// Isolate from any system/global/XDG config.
+		"GIT_CONFIG_NOSYSTEM=1",
+		"HOME="+g.dir,
+		"XDG_CONFIG_HOME="+g.dir,
+		"GIT_TERMINAL_PROMPT=0",
+	)
+}
+
+// run executes a git command, failing the test on error.
+func (g *gitRunner) run(args ...string) string {
+	g.t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = g.dir
+	cmd.Env = g.env()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		g.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+// commit stages the given paths and records a commit, then advances the clock.
+func (g *gitRunner) commit(msg string, paths ...string) {
+	g.t.Helper()
+	g.run(append([]string{"add", "--"}, paths...)...)
+	g.run("commit", "-q", "-m", msg)
+	mergeClock = mergeClock.Add(time.Minute)
+}
+
+// commitMerge merges ref into the current branch with --no-ff, forcing a merge
+// commit, then advances the clock.
+func (g *gitRunner) commitMerge(ref, msg string) {
+	g.t.Helper()
+	g.run("merge", "--no-ff", "-q", "-m", msg, ref)
+	mergeClock = mergeClock.Add(time.Minute)
+}
+
+// currentBranch returns the short name of the branch HEAD points at (e.g. the
+// default branch chosen by `git init`, which varies with git configuration).
+func (g *gitRunner) currentBranch() string {
+	g.t.Helper()
+	out := g.run("symbolic-ref", "--short", "HEAD")
+	return trimNewline(out)
+}
+
+// writeFile writes content to a path relative to the OS working directory,
+// creating parent directories as needed.
+func writeFile(t *testing.T, dir, rel, content string) {
+	t.Helper()
+	full := filepath.Join(dir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatalf("mkdir for %s: %v", rel, err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", rel, err)
+	}
+}
+
+// copyTreeIntoBilly recursively copies the OS directory srcDir (a complete
+// repository, including its .git) into the billy filesystem fs rooted at rel.
+func copyTreeIntoBilly(t *testing.T, srcDir string, fs billy.Filesystem, rel string) {
+	t.Helper()
+
+	dst, err := fs.Chroot(rel)
+	if err != nil {
+		t.Fatalf("chroot %s: %v", rel, err)
+	}
+	if err := fs.MkdirAll(rel, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", rel, err)
+	}
+
+	err = filepath.Walk(srcDir, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		relPath, rerr := filepath.Rel(srcDir, path)
+		if rerr != nil {
+			return rerr
+		}
+		if relPath == "." {
+			return nil
+		}
+		billyPath := filepath.ToSlash(relPath)
+		if info.IsDir() {
+			return dst.MkdirAll(billyPath, 0o755)
+		}
+		if !info.Mode().IsRegular() {
+			// Skip symlinks and other special files; fixtures do not use them.
+			return nil
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		return billyutil.WriteFile(dst, billyPath, data, info.Mode().Perm())
+	})
+	if err != nil {
+		t.Fatalf("copy repo into billy fs: %v", err)
+	}
+}
+
+// trimNewline removes a single trailing "\n" or "\r\n" from s.
+func trimNewline(s string) string {
+	s = trimSuffix(s, "\n")
+	s = trimSuffix(s, "\r")
+	return s
+}
+
+func trimSuffix(s, suffix string) string {
+	if len(s) >= len(suffix) && s[len(s)-len(suffix):] == suffix {
+		return s[:len(s)-len(suffix)]
+	}
+	return s
+}

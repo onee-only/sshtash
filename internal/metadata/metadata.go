@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+// Package metadata owns the catalog of repositories: which repositories exist
+// and the information about them that is managed outside of git itself (their
+// unique name, a filesystem path to open them at, a human description, and so
+// on).
+//
+// The source of truth is a database, abstracted behind the Store interface so
+// the concrete engine can be chosen later. metadata deliberately knows nothing
+// about git internals: it hands out a Repo's Path, and callers open that path
+// through internal/git to read the repository's contents.
+package metadata
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// ErrNotFound is returned by Store and Service when no repository with the
+// requested name exists.
+var ErrNotFound = errors.New("metadata: repository not found")
+
+// Repo is the stored metadata for a single repository. It is the catalog
+// entry, not the git repository itself: Path tells callers where to open the
+// repository through internal/git.
+type Repo struct {
+	// Name is the repository's unique, human-facing identifier (e.g.
+	// "team/project"). It is the key used throughout the catalog.
+	Name string
+	// Path is the location at which the repository can be opened, relative to
+	// the filesystem that holds repositories.
+	Path string
+	// Description is a short human description managed outside of git.
+	Description string
+	// LastUpdate is the repository's most recent activity, if tracked. Zero
+	// when unknown.
+	LastUpdate time.Time
+}
+
+// Store is the persistence boundary for repository metadata. A concrete
+// implementation is backed by a database; the engine is not yet decided, so
+// only the interface is defined here. Implementations must be safe for
+// concurrent use.
+type Store interface {
+	// List returns every repository in the catalog. The ordering is defined
+	// by the implementation.
+	List(ctx context.Context) ([]Repo, error)
+	// Get returns the repository with the given name, or ErrNotFound.
+	Get(ctx context.Context, name string) (Repo, error)
+	// Put inserts or updates a repository by its Name.
+	Put(ctx context.Context, repo Repo) error
+	// Delete removes the repository with the given name. Deleting a name that
+	// does not exist returns ErrNotFound.
+	Delete(ctx context.Context, name string) error
+}
+
+// Service is the application-facing view over the metadata Store. The frontend
+// depends on this type rather than on a concrete database, so the storage
+// engine can change without touching the UI.
+type Service struct {
+	store Store
+}
+
+// NewService returns a Service backed by the given Store.
+func NewService(store Store) *Service {
+	return &Service{store: store}
+}
+
+// List returns the catalog's repositories.
+func (s *Service) List(ctx context.Context) ([]Repo, error) {
+	return s.store.List(ctx)
+}
+
+// Get returns a single repository's metadata by name, or ErrNotFound.
+func (s *Service) Get(ctx context.Context, name string) (Repo, error) {
+	return s.store.Get(ctx, name)
+}
