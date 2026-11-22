@@ -15,7 +15,9 @@ import (
 func TestOpenReadsHead(t *testing.T) {
 	fs := memfs.New()
 	when := time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
-	git_util.InitRepo(t, fs, "repo", "a commit", when)
+	if err := git_util.InitRepo(fs, "repo", "a commit", when); err != nil {
+		t.Fatalf("InitRepo: %v", err)
+	}
 
 	r, err := Open(fs, "repo")
 	if err != nil {
@@ -42,7 +44,9 @@ func TestOpenReadsHead(t *testing.T) {
 
 func TestOpenBare(t *testing.T) {
 	fs := memfs.New()
-	git_util.InitBareRepo(t, fs, "service.git")
+	if err := git_util.InitBareRepo(fs, "service.git"); err != nil {
+		t.Fatalf("InitBareRepo: %v", err)
+	}
 
 	r, err := Open(fs, "service.git")
 	if err != nil {
@@ -55,7 +59,9 @@ func TestOpenBare(t *testing.T) {
 
 func TestHeadEmptyRepo(t *testing.T) {
 	fs := memfs.New()
-	git_util.InitEmptyRepo(t, fs, "empty")
+	if err := git_util.InitEmptyRepo(fs, "empty"); err != nil {
+		t.Fatalf("InitEmptyRepo: %v", err)
+	}
 
 	r, err := Open(fs, "empty")
 	if err != nil {

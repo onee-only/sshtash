@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+package stub
+
+import (
+	"context"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/onee-only/sshtash/internal/metadata"
+)
+
+// memStore is an in-memory metadata.Store used by the stub. It mirrors the
+// ordering and pagination semantics of the real BoltStore (most-recent-first,
+// zero times last, ties broken by name) so the stub behaves like production.
+type memStore struct {
+	mu    sync.RWMutex
+	repos map[string]metadata.Repo
+}
+
+var _ metadata.Store = (*memStore)(nil)
+
+func newMemStore() *memStore {
+	return &memStore{repos: make(map[string]metadata.Repo)}
+}
+
+func (m *memStore) List(ctx context.Context, opts metadata.ListOptions) ([]metadata.Repo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	m.mu.RLock()
+	out := make([]metadata.Repo, 0, len(m.repos))
+	for _, r := range m.repos {
+		out = append(out, r)
+	}
+	m.mu.RUnlock()
+
+	keyOf := func(r metadata.Repo) time.Time { return r.LastUpdate }
+	if opts.OrderBy == metadata.OrderByCreated {
+		keyOf = func(r metadata.Repo) time.Time { return r.Created }
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ti, tj := keyOf(out[i]), keyOf(out[j])
+		// Most recent first; zero times sort last; ties broken by name.
+		zi, zj := ti.IsZero(), tj.IsZero()
+		if zi != zj {
+			return zj
+		}
+		if !ti.Equal(tj) {
+			return ti.After(tj)
+		}
+		return out[i].Name < out[j].Name
+	})
+
+	if opts.Offset > 0 {
+		if opts.Offset >= len(out) {
+			return nil, nil
+		}
+		out = out[opts.Offset:]
+	}
+	if opts.Limit > 0 && opts.Limit < len(out) {
+		out = out[:opts.Limit]
+	}
+	return out, nil
+}
+
+func (m *memStore) Get(_ context.Context, name string) (metadata.Repo, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	r, ok := m.repos[name]
+	if !ok {
+		return metadata.Repo{}, metadata.ErrNotFound
+	}
+	return r, nil
+}
+
+func (m *memStore) Put(_ context.Context, repo metadata.Repo) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.repos[repo.Name] = repo
+	return nil
+}
+
+func (m *memStore) Delete(_ context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.repos[name]; !ok {
+		return metadata.ErrNotFound
+	}
+	delete(m.repos, name)
+	return nil
+}

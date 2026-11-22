@@ -8,9 +8,9 @@
 //
 // The package's job is a single repository's internals: opening one repo
 // through a billy filesystem and reading from it (starting with cheap HEAD
-// metadata, later log/tree/diff/blame). Collection-level concerns — scanning a
-// root for repositories, display names, descriptions, ordering — live in
-// internal/repo.
+// metadata, later log/tree/diff/blame). Collection-level concerns — which
+// repositories exist, their display names, descriptions and ordering — live in
+// internal/metadata.
 package git
 
 import (

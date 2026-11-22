@@ -4,6 +4,7 @@
 package git_util
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -20,6 +21,16 @@ import (
 // The ready-made fixtures in fixtures.go are thin compositions of these
 // methods, so once the building blocks are trusted the fixtures do not need
 // their own smoke tests.
+
+// mustBuild asserts the Builder completed without error and returns it, so the
+// error-returning API reads like the old t.Fatalf-based one inside tests.
+func mustBuild(t *testing.T, b *Builder) *Builder {
+	t.Helper()
+	if err := b.Err(); err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	return b
+}
 
 // openRepo opens the non-bare repository stored at rel inside the billy
 // filesystem fs. It is used for fixtures (like the merge fixture) that do not
@@ -80,10 +91,10 @@ func treeFiles(t *testing.T, repo *gogit.Repository, hash plumbing.Hash) map[str
 }
 
 func TestBuilderWriteAndCommit(t *testing.T) {
-	b := NewRepo(t, memfs.New(), "repo").
+	b := mustBuild(t, NewRepo(memfs.New(), "repo").
 		Write("a.txt", "a\n").
 		Write("dir/b.txt", "b\n").
-		Commit("first")
+		Commit("first"))
 
 	files := treeFiles(t, b.Repository(), b.Head())
 	if !files["a.txt"] || !files["dir/b.txt"] {
@@ -99,11 +110,11 @@ func TestBuilderWriteAndCommit(t *testing.T) {
 }
 
 func TestBuilderCommitAdvancesClock(t *testing.T) {
-	b := NewRepo(t, memfs.New(), "repo").
+	b := mustBuild(t, NewRepo(memfs.New(), "repo").
 		Write("f.txt", "1\n").
 		Commit("one").
 		Write("f.txt", "2\n").
-		Commit("two")
+		Commit("two"))
 
 	iter, err := b.Repository().Log(&gogit.LogOptions{From: b.Head()})
 	if err != nil {
@@ -125,10 +136,10 @@ func TestBuilderCommitAdvancesClock(t *testing.T) {
 
 func TestBuilderAt(t *testing.T) {
 	when := time.Date(2020, 5, 4, 3, 2, 1, 0, time.UTC)
-	b := NewRepo(t, memfs.New(), "repo").
+	b := mustBuild(t, NewRepo(memfs.New(), "repo").
 		At(when).
 		Write("f.txt", "x\n").
-		Commit("pinned")
+		Commit("pinned"))
 
 	commit, err := b.Repository().CommitObject(b.Head())
 	if err != nil {
@@ -141,9 +152,9 @@ func TestBuilderAt(t *testing.T) {
 
 func TestBuilderCommitBy(t *testing.T) {
 	alice := Author{Name: "Alice", Email: "alice@example.com"}
-	b := NewRepo(t, memfs.New(), "repo").
+	b := mustBuild(t, NewRepo(memfs.New(), "repo").
 		Write("f.txt", "x\n").
-		CommitBy("by alice", alice)
+		CommitBy("by alice", alice))
 
 	commit, err := b.Repository().CommitObject(b.Head())
 	if err != nil {
@@ -155,9 +166,9 @@ func TestBuilderCommitBy(t *testing.T) {
 }
 
 func TestBuilderDefaultAuthor(t *testing.T) {
-	b := NewRepo(t, memfs.New(), "repo").
+	b := mustBuild(t, NewRepo(memfs.New(), "repo").
 		Write("f.txt", "x\n").
-		Commit("default")
+		Commit("default"))
 
 	commit, err := b.Repository().CommitObject(b.Head())
 	if err != nil {
@@ -169,12 +180,12 @@ func TestBuilderDefaultAuthor(t *testing.T) {
 }
 
 func TestBuilderRemove(t *testing.T) {
-	b := NewRepo(t, memfs.New(), "repo").
+	b := mustBuild(t, NewRepo(memfs.New(), "repo").
 		Write("keep.txt", "k\n").
 		Write("gone.txt", "g\n").
 		Commit("add two").
 		Remove("gone.txt").
-		Commit("remove one")
+		Commit("remove one"))
 
 	files := treeFiles(t, b.Repository(), b.Head())
 	if !files["keep.txt"] {
@@ -186,11 +197,11 @@ func TestBuilderRemove(t *testing.T) {
 }
 
 func TestBuilderMove(t *testing.T) {
-	b := NewRepo(t, memfs.New(), "repo").
+	b := mustBuild(t, NewRepo(memfs.New(), "repo").
 		Write("old.txt", "content\n").
 		Commit("add").
 		Move("old.txt", "nested/new.txt").
-		Commit("rename")
+		Commit("rename"))
 
 	files := treeFiles(t, b.Repository(), b.Head())
 	if !files["nested/new.txt"] {
@@ -205,11 +216,11 @@ func TestBuilderBlameAttribution(t *testing.T) {
 	alice := Author{Name: "Alice", Email: "alice@example.com"}
 	bob := Author{Name: "Bob", Email: "bob@example.com"}
 
-	b := NewRepo(t, memfs.New(), "repo").
+	b := mustBuild(t, NewRepo(memfs.New(), "repo").
 		Write("poem.txt", "one\ntwo\nthree\n").
 		CommitBy("alice", alice).
 		Write("poem.txt", "one\ntwo edited\nthree\n").
-		CommitBy("bob", bob)
+		CommitBy("bob", bob))
 
 	commit, err := b.Repository().CommitObject(b.Head())
 	if err != nil {
@@ -231,15 +242,15 @@ func TestBuilderBlameAttribution(t *testing.T) {
 }
 
 func TestBuilderBranchAndCheckout(t *testing.T) {
-	b := NewRepo(t, memfs.New(), "repo").
+	b := mustBuild(t, NewRepo(memfs.New(), "repo").
 		Write("base.txt", "base\n").
-		Commit("base")
+		Commit("base"))
 
 	base := b.DefaultBranch()
 
-	b.Branch("feature").
+	mustBuild(t, b.Branch("feature").
 		Write("feature.txt", "f\n").
-		Commit("on feature")
+		Commit("on feature"))
 
 	// The feature tip has feature.txt; the base branch does not.
 	repo := b.Repository()
@@ -248,7 +259,7 @@ func TestBuilderBranchAndCheckout(t *testing.T) {
 		t.Error("feature branch should contain feature.txt")
 	}
 
-	b.Checkout(base)
+	mustBuild(t, b.Checkout(base))
 	baseFiles := treeFiles(t, repo, b.Head())
 	if baseFiles["feature.txt"] {
 		t.Error("base branch should not contain feature.txt")
@@ -269,9 +280,9 @@ func TestBuilderBranchAndCheckout(t *testing.T) {
 }
 
 func TestBuilderDefaultBranch(t *testing.T) {
-	b := NewRepo(t, memfs.New(), "repo").
+	b := mustBuild(t, NewRepo(memfs.New(), "repo").
 		Write("f.txt", "x\n").
-		Commit("init")
+		Commit("init"))
 
 	head, err := b.Repository().Head()
 	if err != nil {
@@ -283,10 +294,10 @@ func TestBuilderDefaultBranch(t *testing.T) {
 }
 
 func TestBuilderLightweightTag(t *testing.T) {
-	b := NewRepo(t, memfs.New(), "repo").
+	b := mustBuild(t, NewRepo(memfs.New(), "repo").
 		Write("f.txt", "x\n").
 		Commit("release").
-		Tag("v1.0.0")
+		Tag("v1.0.0"))
 
 	repo := b.Repository()
 	ref, err := repo.Tag("v1.0.0")
@@ -303,10 +314,10 @@ func TestBuilderLightweightTag(t *testing.T) {
 }
 
 func TestBuilderAnnotatedTag(t *testing.T) {
-	b := NewRepo(t, memfs.New(), "repo").
+	b := mustBuild(t, NewRepo(memfs.New(), "repo").
 		Write("f.txt", "x\n").
 		Commit("release").
-		AnnotatedTag("v2.0.0", "second release\n")
+		AnnotatedTag("v2.0.0", "second release\n"))
 
 	repo := b.Repository()
 	ref, err := repo.Tag("v2.0.0")
@@ -328,7 +339,9 @@ func TestBuilderAnnotatedTag(t *testing.T) {
 func TestInitRepo(t *testing.T) {
 	fs := memfs.New()
 	when := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
-	InitRepo(t, fs, "repo", "only commit", when)
+	if err := InitRepo(fs, "repo", "only commit", when); err != nil {
+		t.Fatalf("InitRepo: %v", err)
+	}
 
 	repo := openRepo(t, fs, "repo")
 	head, err := repo.Head()
@@ -350,11 +363,13 @@ func TestInitRepo(t *testing.T) {
 func TestInitRepoCommits(t *testing.T) {
 	fs := memfs.New()
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	InitRepoCommits(t, fs, "repo",
+	if err := InitRepoCommits(fs, "repo",
 		Commit{Message: "one", When: t0},
 		Commit{Message: "two", When: t0.Add(time.Hour)},
 		Commit{Message: "three", When: t0.Add(2 * time.Hour)},
-	)
+	); err != nil {
+		t.Fatalf("InitRepoCommits: %v", err)
+	}
 
 	repo := openRepo(t, fs, "repo")
 	head, err := repo.Head()
@@ -368,7 +383,9 @@ func TestInitRepoCommits(t *testing.T) {
 
 func TestInitEmptyRepo(t *testing.T) {
 	fs := memfs.New()
-	InitEmptyRepo(t, fs, "repo")
+	if err := InitEmptyRepo(fs, "repo"); err != nil {
+		t.Fatalf("InitEmptyRepo: %v", err)
+	}
 
 	repo := openRepo(t, fs, "repo")
 	if _, err := repo.Head(); err == nil {
@@ -378,7 +395,9 @@ func TestInitEmptyRepo(t *testing.T) {
 
 func TestInitBareRepo(t *testing.T) {
 	fs := memfs.New()
-	InitBareRepo(t, fs, "repo")
+	if err := InitBareRepo(fs, "repo"); err != nil {
+		t.Fatalf("InitBareRepo: %v", err)
+	}
 
 	worktree, err := fs.Chroot("repo")
 	if err != nil {
@@ -403,7 +422,12 @@ func TestInitBareRepo(t *testing.T) {
 // filesystem), so it needs its own test.
 func TestBuildMergedRepo(t *testing.T) {
 	fs := memfs.New()
-	BuildMergedRepo(t, fs, "repo")
+	if err := BuildMergedRepo(fs, "repo"); err != nil {
+		if errors.Is(err, ErrGitUnavailable) {
+			t.Skipf("skipping: %v", err)
+		}
+		t.Fatalf("BuildMergedRepo: %v", err)
+	}
 
 	repo := openRepo(t, fs, "repo")
 	head, err := repo.Head()
