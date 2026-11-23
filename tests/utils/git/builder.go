@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/go-git/go-billy/v6"
+	"github.com/go-git/go-billy/v6/memfs"
 	billyutil "github.com/go-git/go-billy/v6/util"
 	gogit "github.com/go-git/go-git/v6"
 	"github.com/go-git/go-git/v6/config"
@@ -116,11 +117,16 @@ func InitBareRepo(fs billy.Filesystem, rel string) error {
 	return nil
 }
 
-// Builder incrementally constructs a non-bare repository at rel inside fs. Each
-// mutating method returns the Builder so calls can be chained. Operations are
+// Builder incrementally constructs a repository at rel inside fs. Each mutating
+// method returns the Builder so calls can be chained. Operations are
 // best-effort: the first error is recorded and stops later steps from doing
 // work, and is surfaced by Err (or by accessors like Head). A scenario thus
 // reads as a linear script with a single error check at the end.
+//
+// A Builder may back either a non-bare repository (NewRepo) or a bare one
+// (NewBareRepo). The staging/commit API is identical: a bare Builder commits
+// through a throwaway in-memory working tree, so only the bare storage at rel
+// is kept.
 type Builder struct {
 	fs   billy.Filesystem
 	rel  string
@@ -141,6 +147,32 @@ func NewRepo(fs billy.Filesystem, rel string) *Builder {
 		when: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC),
 	}
 	gr, err := initRepo(fs, rel)
+	if err != nil {
+		b.err = err
+		return b
+	}
+	wt, err := gr.Worktree()
+	if err != nil {
+		b.err = fmt.Errorf("worktree %s: %w", rel, err)
+		return b
+	}
+	b.gr = gr
+	b.wt = wt
+	return b
+}
+
+// NewBareRepo starts a Builder for a bare repository at rel inside fs. The
+// repository's git storage lives directly at rel (a bare layout, as a forge
+// serves), while the Builder stages and commits through a throwaway in-memory
+// working tree. Only the bare storage is kept. In every other respect it
+// behaves exactly like NewRepo.
+func NewBareRepo(fs billy.Filesystem, rel string) *Builder {
+	b := &Builder{
+		fs:   fs,
+		rel:  rel,
+		when: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC),
+	}
+	gr, err := initBareRepoWorktree(fs, rel)
 	if err != nil {
 		b.err = err
 		return b
@@ -362,6 +394,29 @@ func initRepo(fs billy.Filesystem, rel string) (*gogit.Repository, error) {
 	gr, err := gogit.Init(storer, gogit.WithWorkTree(worktree))
 	if err != nil {
 		return nil, fmt.Errorf("init %s: %w", rel, err)
+	}
+	if err := disableSigning(gr); err != nil {
+		return nil, err
+	}
+	return gr, nil
+}
+
+// initBareRepoWorktree initialises a bare repository whose git storage lives
+// directly at rel, paired with a throwaway in-memory working tree the Builder
+// stages against. The commit machinery needs a working tree, but only the
+// storage at rel is kept, so the on-disk result is a genuine bare layout
+// (HEAD/objects/refs at rel, no .git directory). Signing is disabled so commits
+// do not depend on the host's git config.
+func initBareRepoWorktree(fs billy.Filesystem, rel string) (*gogit.Repository, error) {
+	dotgit, err := chroot(fs, rel)
+	if err != nil {
+		return nil, fmt.Errorf("chroot %s: %w", rel, err)
+	}
+
+	storer := filesystem.NewStorage(dotgit, cache.NewObjectLRUDefault())
+	gr, err := gogit.Init(storer, gogit.WithWorkTree(memfs.New()))
+	if err != nil {
+		return nil, fmt.Errorf("init bare %s: %w", rel, err)
 	}
 	if err := disableSigning(gr); err != nil {
 		return nil, err

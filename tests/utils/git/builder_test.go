@@ -55,6 +55,23 @@ func openRepo(t *testing.T, fs billy.Filesystem, rel string) *gogit.Repository {
 	return repo
 }
 
+// openBareRepo opens a bare repository at rel (storage directly at rel, no
+// working tree), the layout the Builder's bare fixtures and BuildMergedRepo
+// produce.
+func openBareRepo(t *testing.T, fs billy.Filesystem, rel string) *gogit.Repository {
+	t.Helper()
+	dotgit, err := fs.Chroot(rel)
+	if err != nil {
+		t.Fatalf("chroot %s: %v", rel, err)
+	}
+	storer := filesystem.NewStorage(dotgit, cache.NewObjectLRUDefault())
+	repo, err := gogit.Open(storer, nil)
+	if err != nil {
+		t.Fatalf("open bare %s: %v", rel, err)
+	}
+	return repo
+}
+
 // commitsFrom returns the commit messages reachable from the given hash, newest
 // first.
 func commitsFrom(t *testing.T, repo *gogit.Repository, from plumbing.Hash) []string {
@@ -429,7 +446,7 @@ func TestBuildMergedRepo(t *testing.T) {
 		t.Fatalf("BuildMergedRepo: %v", err)
 	}
 
-	repo := openRepo(t, fs, "repo")
+	repo := openBareRepo(t, fs, "repo")
 	head, err := repo.Head()
 	if err != nil {
 		t.Fatalf("Head: %v", err)

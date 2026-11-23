@@ -18,7 +18,7 @@ import (
 // LinearHistory builds a repo with a straight line of commits touching a
 // handful of files, suitable for exercising log/commit-list rendering.
 func LinearHistory(fs billy.Filesystem, rel string) *Builder {
-	return NewRepo(fs, rel).
+	return NewBareRepo(fs, rel).
 		Write("README.md", "# project\n\ninitial readme\n").
 		Commit("initial commit").
 		Write("main.go", "package main\n\nfunc main() {}\n").
@@ -35,7 +35,7 @@ func MultiAuthor(fs billy.Filesystem, rel string) *Builder {
 	alice := Author{Name: "Alice", Email: "alice@example.com"}
 	bob := Author{Name: "Bob", Email: "bob@example.com"}
 
-	return NewRepo(fs, rel).
+	return NewBareRepo(fs, rel).
 		Write("poem.txt", "line one\nline two\nline three\n").
 		CommitBy("alice writes the poem", alice).
 		Write("poem.txt", "line one\nline two edited by bob\nline three\n").
@@ -47,7 +47,7 @@ func MultiAuthor(fs billy.Filesystem, rel string) *Builder {
 // FileTree builds a repo with a nested directory layout so a file browser has
 // directories, files, and multiple levels to render at HEAD.
 func FileTree(fs billy.Filesystem, rel string) *Builder {
-	return NewRepo(fs, rel).
+	return NewBareRepo(fs, rel).
 		Write("README.md", "# tree fixture\n").
 		Write("go.mod", "module example.com/tree\n\ngo 1.27\n").
 		Write("cmd/app/main.go", "package main\n\nfunc main() {}\n").
@@ -62,7 +62,7 @@ func FileTree(fs billy.Filesystem, rel string) *Builder {
 // diverged, for branch listing and per-branch history. HEAD is left on the
 // feature branch; the default branch still exists.
 func Branched(fs billy.Filesystem, rel string) *Builder {
-	b := NewRepo(fs, rel).
+	b := NewBareRepo(fs, rel).
 		Write("app.txt", "v1\n").
 		Commit("base commit")
 
@@ -95,7 +95,7 @@ func Merged(fs billy.Filesystem, rel string) error {
 // Tagged builds a repo with a release history marked by both a lightweight tag
 // and an annotated tag, for tag/release listing.
 func Tagged(fs billy.Filesystem, rel string) *Builder {
-	return NewRepo(fs, rel).
+	return NewBareRepo(fs, rel).
 		Write("version.txt", "0.1.0\n").
 		Commit("release 0.1.0").
 		Tag("v0.1.0").
@@ -107,7 +107,7 @@ func Tagged(fs billy.Filesystem, rel string) *Builder {
 // RenamesAndDeletes builds a repo whose history contains a file rename and a
 // file deletion, for diff and history-following across path changes.
 func RenamesAndDeletes(fs billy.Filesystem, rel string) *Builder {
-	return NewRepo(fs, rel).
+	return NewBareRepo(fs, rel).
 		Write("old_name.txt", "stable content\n").
 		Write("doomed.txt", "temporary\n").
 		Commit("add two files").
@@ -122,7 +122,7 @@ func RenamesAndDeletes(fs billy.Filesystem, rel string) *Builder {
 func Binary(fs billy.Filesystem, rel string) *Builder {
 	// A short byte sequence with a NUL, which git treats as binary.
 	blob := string([]byte{0x00, 0x01, 0x02, 0xff, 0x00, 'B', 'I', 'N'})
-	return NewRepo(fs, rel).
+	return NewBareRepo(fs, rel).
 		Write("notes.txt", "readable\n").
 		Write("asset.bin", blob).
 		Commit("add text and binary")
@@ -137,7 +137,7 @@ func TimedHistory(fs billy.Filesystem, rel string) *Builder {
 	mar := time.Date(2026, 3, 20, 14, 30, 0, 0, time.UTC)
 	jun := time.Date(2026, 6, 5, 8, 15, 0, 0, time.UTC)
 
-	return NewRepo(fs, rel).
+	return NewBareRepo(fs, rel).
 		At(jan).Write("f.txt", "a\n").Commit("january").
 		At(jun).Write("f.txt", "a\nb\n").Commit("june").
 		At(mar).Write("f.txt", "a\nb\nc\n").Commit("march")
@@ -168,8 +168,10 @@ var mergeClock = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 //	base         base.txt updated  (base moves on, so the branches diverge)
 //	base         merge commit      (feature merged back with --no-ff)
 //
-// HEAD is left on the default branch pointing at the merge commit. The git CLI
-// is required; ErrGitUnavailable is returned (wrapped) if it is missing.
+// HEAD is left on the default branch pointing at the merge commit. The finished
+// repository is cloned into a bare one before being copied into fs, so its
+// on-disk layout matches what a forge serves (as the Builder fixtures also do).
+// The git CLI is required; ErrGitUnavailable is returned (wrapped) if missing.
 func BuildMergedRepo(fs billy.Filesystem, rel string) error {
 	if err := requireGit(); err != nil {
 		return err
@@ -207,7 +209,20 @@ func BuildMergedRepo(fs billy.Filesystem, rel string) error {
 	if g.err != nil {
 		return g.err
 	}
-	return copyTreeIntoBilly(dir, fs, rel)
+
+	// Clone the built repository into a bare one and copy that, so the fixture
+	// is served as a bare repository like the rest.
+	bareDir, err := os.MkdirTemp("", "sshtash-merge-fixture-bare-*")
+	if err != nil {
+		return fmt.Errorf("git_util: temp dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(bareDir) }()
+
+	g.run("clone", "--bare", "-q", dir, bareDir)
+	if g.err != nil {
+		return g.err
+	}
+	return copyTreeIntoBilly(bareDir, fs, rel)
 }
 
 // requireGit reports whether the git binary is on PATH.
