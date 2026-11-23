@@ -105,6 +105,11 @@ func (r *Repository) Head() *Commit {
 	if err != nil {
 		return nil
 	}
+	return commitFrom(c)
+}
+
+// commitFrom converts a go-git commit object into the exported Commit subset.
+func commitFrom(c *object.Commit) *Commit {
 	return &Commit{
 		Hash:    c.Hash.String(),
 		Subject: subject(c.Message),
