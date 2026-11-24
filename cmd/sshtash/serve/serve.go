@@ -23,6 +23,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/onee-only/sshtash/internal/frontend"
+	"github.com/onee-only/sshtash/internal/frontend/detail"
+	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/tests/utils/stub"
 )
@@ -57,11 +59,18 @@ func run(ctx context.Context, host, port, hostKeyPath string) error {
 	// Its listings run on a per-session background context bounded by the
 	// program lifecycle rather than the server's ctx, which is why
 	// contextcheck is suppressed on the handler below.
-	_, store, err := stub.Build() //nolint:contextcheck // one-time startup build; no request context exists yet
+	fs, store, err := stub.Build() //nolint:contextcheck // one-time startup build; no request context exists yet
 	if err != nil {
 		return err
 	}
 	svc := metadata.NewService(store)
+
+	// The detail screen opens repositories from the same filesystem the
+	// catalog points into. The opener is shared across sessions; go-git opens
+	// are independent per call.
+	open := func(repo metadata.Repo) (detail.Git, error) {
+		return git.Open(fs, repo.Path)
+	}
 
 	s, err := wish.NewServer(
 		wish.WithAddress(net.JoinHostPort(host, port)),
@@ -70,8 +79,8 @@ func run(ctx context.Context, host, port, hostKeyPath string) error {
 			// Executed in reverse order: logging is outermost, the TUI
 			// handler is innermost. Rate limiting / access control
 			// middleware will slot in between here later.
-			bubbletea.Middleware(teaHandler(svc)), //nolint:contextcheck // per-session loads use a background context by design
-			activeterm.Middleware(),               // Bubble Tea apps usually require a PTY.
+			bubbletea.Middleware(teaHandler(svc, open)), //nolint:contextcheck // per-session loads use a background context by design
+			activeterm.Middleware(),                     // Bubble Tea apps usually require a PTY.
 			logging.Middleware(),
 		),
 	)
@@ -113,7 +122,7 @@ func run(ctx context.Context, host, port, hostKeyPath string) error {
 // Tea model. The metadata service is shared across sessions (it is safe for
 // concurrent use); the handler only translates the SSH PTY into
 // frontend.Options. All UI logic lives in the transport-agnostic model.
-func teaHandler(svc *metadata.Service) bubbletea.Handler {
+func teaHandler(svc *metadata.Service, open detail.Opener) bubbletea.Handler {
 	return func(s ssh.Session) (tea.Model, []tea.ProgramOption) {
 		pty, _, _ := s.Pty()
 		m := frontend.New(frontend.Options{
@@ -121,6 +130,7 @@ func teaHandler(svc *metadata.Service) bubbletea.Handler {
 			Width:  pty.Window.Width,
 			Height: pty.Window.Height,
 			Repos:  svc,
+			Open:   open,
 		})
 		return m, []tea.ProgramOption{}
 	}

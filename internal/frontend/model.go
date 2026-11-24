@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/frontend/hello"
 	"github.com/onee-only/sshtash/internal/frontend/index"
 	"github.com/onee-only/sshtash/internal/metadata"
@@ -30,6 +31,11 @@ type Options struct {
 	// so the frontend depends only on the service, not on how repository
 	// metadata is stored.
 	Repos *metadata.Service
+
+	// Open opens the git reader for a selected repository, used by the detail
+	// screen. It is injected by the transport, which knows where repositories
+	// live. When nil, activating a repository does nothing.
+	Open detail.Opener
 }
 
 const (
@@ -49,6 +55,9 @@ const (
 	// screenIndex is the repository index, reached by pressing enter on the
 	// hello screen.
 	screenIndex
+	// screenDetail is a single repository's detail view, reached by activating
+	// a repository in the index.
+	screenDetail
 )
 
 // Model is the root Bubble Tea model. It owns the active screen and switches
@@ -60,6 +69,13 @@ type Model struct {
 	screen screen
 	hello  hello.Model
 	index  index.Model
+	detail detail.Model
+
+	// open produces the git reader for a repository the user activates; nil
+	// disables the detail screen. loaded tracks whether detail currently holds
+	// an opened repository.
+	open   detail.Opener
+	loaded bool
 
 	tooSmall lipgloss.Style
 }
@@ -82,6 +98,7 @@ func New(opts Options) Model {
 		screen:   screenHello,
 		hello:    hello.New(opts.Term, opts.Width, opts.Height),
 		index:    index.New(loader),
+		open:     opts.Open,
 		tooSmall: lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Align(lipgloss.Center),
 	}
 }
@@ -114,11 +131,40 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.index.Init()
 
 	case index.SelectedMsg:
-		// Placeholder: a repo detail screen will be pushed here later.
+		return m.openDetail(msg.Repo)
+
+	case detail.BackMsg:
+		// Leave the detail view and return to the repository index.
+		m.screen = screenIndex
+		m.loaded = false
 		return m, nil
 	}
 
 	return m.updateActive(msg)
+}
+
+// openDetail opens the git reader for the activated repository and switches to
+// the detail screen. If no opener is configured or opening fails, it stays on
+// the index (a failed open simply does nothing rather than disrupting the
+// listing).
+func (m Model) openDetail(repo metadata.Repo) (tea.Model, tea.Cmd) {
+	if m.open == nil {
+		return m, nil
+	}
+	g, err := m.open(repo)
+	if err != nil {
+		return m, nil
+	}
+
+	// A real transport does not yet provide a clone address, so we hand the
+	// detail screen a stub example built from the repository path. The Copy
+	// binding then has something to put on the clipboard.
+	remoteAddr := fmt.Sprintf("ssh://localhost:23234/%s.git", repo.Path)
+	m.detail = detail.New(repo, g, remoteAddr)
+	m.detail.SetSize(m.width, m.height)
+	m.screen = screenDetail
+	m.loaded = true
+	return m, m.detail.Init()
 }
 
 // handleResize records the new size and forwards it to both child screens so
@@ -130,6 +176,9 @@ func (m Model) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	// Each screen owns its whole height; the root forwards the full size and
 	// does no footer reservation of its own.
 	m.index.SetSize(msg.Width, msg.Height)
+	if m.loaded {
+		m.detail.SetSize(msg.Width, msg.Height)
+	}
 
 	var cmds []tea.Cmd
 	var cmd tea.Cmd
@@ -148,6 +197,8 @@ func (m Model) updateActive(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.hello, cmd = m.hello.Update(msg)
 	case screenIndex:
 		m.index, cmd = m.index.Update(msg)
+	case screenDetail:
+		m.detail, cmd = m.detail.Update(msg)
 	}
 	return m, cmd
 }
@@ -168,6 +219,8 @@ func (m Model) View() tea.View {
 		out = m.hello.View()
 	case screenIndex:
 		out = m.index.View()
+	case screenDetail:
+		out = m.detail.View()
 	}
 
 	v := tea.NewView(out)
