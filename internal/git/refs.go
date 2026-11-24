@@ -37,6 +37,17 @@ type Ref struct {
 	Hash string
 }
 
+// HeadRef returns the short name of the branch HEAD points at (e.g. "main"),
+// or "" if HEAD is detached, unborn, or cannot be resolved. It gives the UI a
+// friendly default revision to show and load.
+func (r *Repository) HeadRef() string {
+	ref, err := r.repo.Head()
+	if err != nil || !ref.Name().IsBranch() {
+		return ""
+	}
+	return ref.Name().Short()
+}
+
 // Branches returns the repository's branches, sorted by name. The result is
 // empty (not an error) for a repository that has no branches yet.
 func (r *Repository) Branches() ([]Ref, error) {

@@ -15,6 +15,7 @@ package git
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/go-git/go-billy/v6"
 	gogit "github.com/go-git/go-git/v6"
@@ -40,6 +41,9 @@ type Commit struct {
 	Hash string
 	// Subject is the first line of the commit message.
 	Subject string
+	// Body is the commit message after the subject, with the blank line that
+	// separates them removed. It is empty for single-line messages.
+	Body string
 	// When is the committer timestamp.
 	When object.Signature
 }
@@ -113,6 +117,7 @@ func commitFrom(c *object.Commit) *Commit {
 	return &Commit{
 		Hash:    c.Hash.String(),
 		Subject: subject(c.Message),
+		Body:    body(c.Message),
 		When:    c.Committer,
 	}
 }
@@ -125,4 +130,14 @@ func subject(msg string) string {
 		}
 	}
 	return msg
+}
+
+// body returns the commit message after its first line, with surrounding blank
+// lines trimmed. It is empty for single-line messages.
+func body(msg string) string {
+	i := strings.IndexByte(msg, '\n')
+	if i < 0 {
+		return ""
+	}
+	return strings.TrimSpace(msg[i+1:])
 }
