@@ -87,6 +87,11 @@ var fixtures = func() []fixture {
 			git_util.LinearHistory,
 		},
 		{
+			"detailed-messages", "detailed-messages",
+			"Commits that carry full, multi-paragraph messages, so selecting one in the history reveals its complete body beneath the subject.",
+			git_util.DetailedMessages,
+		},
+		{
 			"multi-author", "multi-author",
 			"The same file, edited back and forth by several different authors, so author columns and attribution have something to show.",
 			git_util.MultiAuthor,

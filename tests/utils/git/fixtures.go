@@ -29,6 +29,27 @@ func LinearHistory(fs billy.Filesystem, rel string) *Builder {
 		Commit("print greeting")
 }
 
+// DetailedMessages builds a repo whose commits carry full, multi-paragraph
+// messages (a subject line followed by an explanatory body), so the history
+// view's expansion of the selected commit's body has something to render. A
+// plain single-line commit is mixed in so the collapsed case is visible too.
+func DetailedMessages(fs billy.Filesystem, rel string) *Builder {
+	return NewBareRepo(fs, rel).
+		Write("README.md", "# detailed\n\ncommits here have real messages\n").
+		Commit("initial commit").
+		Write("server.go", "package main\n\nfunc main() {}\n").
+		Commit("add the server entry point\n\n"+
+			"This is where the process starts. For now it does nothing, but it\n"+
+			"gives later commits a main package to build on.").
+		Write("server.go", "package main\n\nimport \"log\"\n\nfunc main() { log.Println(\"up\") }\n").
+		Commit("log a startup line").
+		Write("config.go", "package main\n\ntype Config struct{}\n").
+		Commit("introduce a config struct\n\n" +
+			"Configuration will grow into flags and a file, so it gets its own\n" +
+			"type from the start.\n\n" +
+			"No fields are wired up yet; this only reserves the shape.")
+}
+
 // MultiAuthor builds a repo where distinct authors edit overlapping lines of
 // the same file, so blame has something non-trivial to attribute.
 func MultiAuthor(fs billy.Filesystem, rel string) *Builder {
