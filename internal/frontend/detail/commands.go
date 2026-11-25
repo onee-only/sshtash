@@ -37,7 +37,7 @@ func track(slot *uint64) uint64 {
 
 // requests holds the id of the latest request of each kind.
 type requests struct {
-	open, head, refs, commit, readme, tree, log uint64
+	open, head, refs, commit, readme, tree, log, hash uint64
 }
 
 // Loaded-data messages. Each carries its request id, plus the revision (and
@@ -86,6 +86,11 @@ type (
 		commits []git.Commit
 		hasNext bool // whether commits exist beyond this page
 		err     error
+	}
+	hashResolvedMsg struct {
+		id     uint64
+		commit *git.Commit
+		err    error
 	}
 )
 
@@ -148,6 +153,16 @@ func (m *Model) resolveCmd(full string) tea.Cmd {
 	return func() tea.Msg {
 		c, err := g.Commit(full)
 		return commitLoadedMsg{id: id, commit: c, err: err}
+	}
+}
+
+// resolveHashCmd expands a commit hash prefix typed in the picker.
+func (m *Model) resolveHashCmd(prefix string) tea.Cmd {
+	id := track(&m.req.hash)
+	g := m.git
+	return func() tea.Msg {
+		c, err := g.ResolveCommit(prefix)
+		return hashResolvedMsg{id: id, commit: c, err: err}
 	}
 }
 

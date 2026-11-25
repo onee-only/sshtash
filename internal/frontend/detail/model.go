@@ -19,16 +19,17 @@
 // the ref again picks up its new tip.
 //
 // Besides branches and tags, a single commit can be selected: from the History
-// tab. Every move to another revision, a branch or tag picked in the ref
-// picker included, is remembered on a back stack, and esc returns to the
-// previous one as it was left (the same commit, tab, directory and History
-// page); q leaves for the repository list directly.
+// tab, or by typing a hash prefix in the ref picker. Every move to another
+// revision is remembered on a back stack, and esc returns to the previous one
+// as it was left (the same commit, tab, directory and History page); q leaves
+// for the repository list directly.
 package detail
 
 import (
 	"errors"
 	"strings"
 
+	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -117,6 +118,13 @@ type Model struct {
 	pickerOpen   bool
 	pickerScroll int
 
+	// Commit hash entry in the picker (":"): the input, whether it is open,
+	// and the state of the last lookup.
+	hashInput     textinput.Model
+	hashTyping    bool
+	hashResolving bool
+	hashErr       error
+
 	// Previous revisions, most recent last (see revState).
 	back []revState
 
@@ -171,8 +179,23 @@ func New(repo metadata.Repo, open Opener, remoteAddr string, dark bool) Model {
 		dark:       dark,
 		styles:     defaultStyles(),
 		readme:     viewport.New(),
+		hashInput:  newHashInput(),
 		pageSize:   logPageSize,
 	}
+}
+
+// newHashInput builds the picker's commit hash input. Its cursor does not
+// blink, so it needs no timer messages.
+func newHashInput() textinput.Model {
+	ti := textinput.New()
+	ti.Prompt = ""
+	ti.Placeholder = "commit hash"
+	ti.CharLimit = 40
+	ti.SetWidth(42)
+	st := ti.Styles()
+	st.Cursor.Blink = false
+	ti.SetStyles(st)
+	return ti
 }
 
 // SetDark records the terminal background so the README is rendered with a
@@ -290,6 +313,18 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.applyLog(msg)
 		return m, nil
 
+	case hashResolvedMsg:
+		if msg.id != m.req.hash {
+			return m, nil
+		}
+		m.hashResolving = false
+		if msg.err != nil {
+			m.hashErr = msg.err
+			return m, nil
+		}
+		m = m.closePicker()
+		return m.jumpTo(git.CommitRef(msg.commit.Hash))
+
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 	}
@@ -363,6 +398,9 @@ func leave() tea.Msg { return BackMsg{} }
 
 // handlePickerKey handles keys while the ref dropdown is open.
 func (m Model) handlePickerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	if m.hashTyping {
+		return m.handleHashKey(msg)
+	}
 	switch msg.String() {
 	case "q":
 		return m.closePicker(), leave
@@ -374,6 +412,11 @@ func (m Model) handlePickerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "down", "j":
 		m.picker = m.picker.move(1)
 		return m, nil
+	case ":":
+		m.hashTyping = true
+		m.hashErr = nil
+		m.hashInput.SetValue("")
+		return m, m.hashInput.Focus()
 	case "enter":
 		ref, ok := m.picker.selected()
 		m = m.closePicker()
@@ -385,6 +428,26 @@ func (m Model) handlePickerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
+// handleHashKey handles keys while a commit hash is being typed in the
+// picker: enter looks it up, esc returns to the ref list, and everything else
+// edits the input.
+func (m Model) handleHashKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m = m.stopHashInput()
+		return m, nil
+	case "enter":
+		if m.hashResolving {
+			return m, nil
+		}
+		m.hashResolving, m.hashErr = true, nil
+		return m, m.resolveHashCmd(strings.TrimSpace(m.hashInput.Value()))
+	}
+	var cmd tea.Cmd
+	m.hashInput, cmd = m.hashInput.Update(msg)
+	return m, cmd
+}
+
 // openPicker builds and opens the ref dropdown, seeded on the current ref.
 func (m Model) openPicker() (Model, tea.Cmd) {
 	m.picker = newRefPicker(m.branches, m.tags, m.ref.Full)
@@ -393,9 +456,19 @@ func (m Model) openPicker() (Model, tea.Cmd) {
 	return m, nil
 }
 
-// closePicker closes the dropdown.
+// closePicker closes the dropdown, abandoning any hash being typed or looked
+// up.
 func (m Model) closePicker() Model {
 	m.pickerOpen = false
+	return m.stopHashInput()
+}
+
+// stopHashInput closes the picker's hash input. A lookup still in flight is
+// dropped when it arrives.
+func (m Model) stopHashInput() Model {
+	m.hashTyping, m.hashResolving, m.hashErr = false, false, nil
+	m.hashInput.Blur()
+	m.req.hash = 0
 	return m
 }
 

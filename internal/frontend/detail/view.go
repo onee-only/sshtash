@@ -4,6 +4,7 @@
 package detail
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -169,25 +170,70 @@ func (m Model) screenStatus() (string, bool) {
 	return "", false
 }
 
-// pickerView renders the ref dropdown, windowed to the content height.
+// pickerView renders the ref dropdown, windowed to the content height, with
+// the commit hash box floating to its right while it is open. The box being
+// typed into has the highlighted border.
 func (m Model) pickerView() string {
-	switch {
-	case !m.refsLoaded:
-		return m.styles.picker.Render(m.styles.dim.Render("loading branches and tags…"))
-	case m.picker.empty() && m.refsErr != nil:
-		return m.styles.picker.Render(m.styles.dim.Render("Failed to list refs:\n" + m.refsErr.Error()))
-	case m.picker.empty():
-		return m.styles.picker.Render(m.styles.dim.Render("no branches or tags"))
+	refs := m.styles.picker
+	if m.hashTyping {
+		refs = m.styles.pickerBlurred
 	}
-	lines, _ := m.picker.lines(m.styles)
-	body := window(lines, m.pickerScroll, min(m.pickerListHeight(), len(lines)))
-	if m.refsErr != nil {
-		body = append(body, m.styles.dim.Render("(some refs failed to load)"))
+	box := refs.Render(strings.Join(m.pickerRefLines(), "\n"))
+	if !m.hashTyping {
+		return box
 	}
-	return m.styles.picker.Render(strings.Join(body, "\n"))
+	hash := m.styles.picker.Render(strings.Join(m.hashBoxLines(), "\n"))
+	return lipgloss.JoinHorizontal(lipgloss.Top, box, " ", hash)
 }
 
-// pickerListHeight is how many picker rows fit inside its border.
+// pickerRefLines is the ref list (or its loading, empty or error note) inside
+// the picker's border.
+func (m Model) pickerRefLines() []string {
+	var body []string
+	switch {
+	case !m.refsLoaded:
+		body = []string{m.styles.dim.Render("loading branches and tags…")}
+	case m.picker.empty() && m.refsErr != nil:
+		body = []string{m.styles.dim.Render("Failed to list refs:\n" + m.refsErr.Error())}
+	case m.picker.empty():
+		body = []string{m.styles.dim.Render("no branches or tags")}
+	default:
+		lines, _ := m.picker.lines(m.styles)
+		body = window(lines, m.pickerScroll, min(m.pickerListHeight(), len(lines)))
+		if m.refsErr != nil {
+			body = append(body, m.styles.dim.Render("(some refs failed to load)"))
+		}
+	}
+	return body
+}
+
+// hashBoxLines is the commit hash box beside the ref list: its title, the
+// input below it, and the lookup's status or error when there is one.
+func (m Model) hashBoxLines() []string {
+	lines := []string{m.styles.pickerHeader.Render("Commit"), m.hashInput.View()}
+	switch {
+	case m.hashResolving:
+		lines = append(lines, m.styles.dim.Render("resolving…"))
+	case m.hashErr != nil:
+		lines = append(lines, m.styles.dim.Render(hashErrText(m.hashErr)))
+	}
+	return lines
+}
+
+// hashErrText explains why a typed commit hash was not accepted.
+func hashErrText(err error) string {
+	switch {
+	case errors.Is(err, git.ErrBadPrefix):
+		return fmt.Sprintf("not a commit hash (%d–40 hex digits)", git.MinPrefixLen)
+	case errors.Is(err, git.ErrAmbiguous):
+		return "ambiguous; type more digits"
+	case errors.Is(err, git.ErrResolve):
+		return "no commit matches"
+	}
+	return "lookup failed: " + err.Error()
+}
+
+// pickerListHeight is how many ref rows fit inside the picker's border.
 func (m Model) pickerListHeight() int {
 	return max(m.contentH-2, 1)
 }
@@ -354,8 +400,10 @@ func hasBody(c git.Commit) bool {
 func (m Model) footerView() string {
 	var hints []string
 	switch {
+	case m.pickerOpen && m.hashTyping:
+		hints = []string{"enter go", "esc cancel"}
 	case m.pickerOpen:
-		hints = []string{"↑/↓ move", "enter select", "esc cancel"}
+		hints = []string{"↑/↓ move", "enter select", ": commit", "esc cancel"}
 	case m.git == nil:
 		hints = []string{"esc back"}
 	case m.uninitialized():

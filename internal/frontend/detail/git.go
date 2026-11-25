@@ -27,6 +27,9 @@ type Git interface {
 	// Commit resolves a revision to its commit (for the control row, and to
 	// pin a selected ref to a commit hash).
 	Commit(rev string) (*git.Commit, error)
+	// ResolveCommit expands a commit hash prefix typed in the ref picker;
+	// it never reads the input as a ref name.
+	ResolveCommit(prefix string) (*git.Commit, error)
 	// Tree lists directory entries at a revision (the Code tab).
 	Tree(rev, dir string) ([]git.TreeEntry, error)
 	// Blob reads a blob by the hash a Tree entry carries, up to maxSize

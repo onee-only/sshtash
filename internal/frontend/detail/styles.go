@@ -20,10 +20,11 @@ type styles struct {
 	tabInactive lipgloss.Style // an unselected tab label
 	tabRule     lipgloss.Style // the underline below the tab bar
 
-	picker       lipgloss.Style // the ref picker box border
-	pickerHeader lipgloss.Style // "Branches"/"Tags" group headers
-	pickerItem   lipgloss.Style // an unselected ref row
-	pickerActive lipgloss.Style // the highlighted ref row
+	picker        lipgloss.Style // a picker box border (ref list, commit hash)
+	pickerBlurred lipgloss.Style // the ref list's border while the hash box has focus
+	pickerHeader  lipgloss.Style // "Branches"/"Tags" group headers
+	pickerItem    lipgloss.Style // an unselected ref row
+	pickerActive  lipgloss.Style // the highlighted ref row
 
 	entryDir  lipgloss.Style // a directory row in the Code tab
 	entryFile lipgloss.Style // a file row in the Code tab
@@ -76,6 +77,10 @@ func defaultStyles() styles {
 		picker: lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(accent).
+			Padding(0, 1),
+		pickerBlurred: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(subtle).
 			Padding(0, 1),
 		pickerHeader: lipgloss.NewStyle().
 			Foreground(green).

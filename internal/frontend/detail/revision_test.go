@@ -37,6 +37,15 @@ func historyCursorOn(t *testing.T, m Model, subject string) Model {
 	return m
 }
 
+// typeHash opens the picker's hash input, types s and presses enter.
+func typeHash(m Model, s string) Model {
+	m = press(m, "b", ":")
+	for _, r := range s {
+		m = press(m, string(r))
+	}
+	return press(m, "enter")
+}
+
 func newLinearModel(t *testing.T, configure ...func(*Model)) Model {
 	t.Helper()
 	return newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "linear", Path: "repo"}, configure...)
@@ -204,6 +213,101 @@ func TestPickerSelectionGoesOnStack(t *testing.T) {
 	}
 }
 
+// TestBackRestoresCodeDirectory leaves a subdirectory for another commit and
+// checks that going back reopens it with the cursor where it was.
+func TestBackRestoresCodeDirectory(t *testing.T) {
+	var parent string
+	m := newModel(t, func(fs billy.Filesystem) error {
+		b := git_util.FileTree(fs, "repo")
+		parent = b.Head().String()
+		return b.Write("extra.txt", "x\n").Commit("add extra").Err()
+	}, metadata.Repo{Name: "tree", Path: "repo"})
+
+	m = switchTo(m, tabCode)
+	for i, e := range m.codeEntries {
+		if e.Name == "docs" {
+			m.codeCursor = i
+		}
+	}
+	m = press(m, "enter")
+	if len(m.codeEntries) < 2 {
+		t.Fatalf("docs/ lists %d entries; the cursor needs somewhere other than the top", len(m.codeEntries))
+	}
+	m.codeCursor = len(m.codeEntries) - 1
+	want, _ := m.currentEntry()
+
+	m = typeHash(m, parent[:8])
+	if m.rev != parent || m.tab != tabCode || m.codePath != "" {
+		t.Fatalf("hash jump: rev %s tab %d dir %q; want %s in Code at the root", m.rev, m.tab, m.codePath, parent)
+	}
+
+	m = press(m, "esc")
+	got, _ := m.currentEntry()
+	if m.tab != tabCode || m.codePath != "docs" || got.Path != want.Path {
+		t.Errorf("Code not restored: tab %d dir %q cursor %q; want docs, cursor %q", m.tab, m.codePath, got.Path, want.Path)
+	}
+}
+
+// TestPickerHashInput types bad input into the picker's hash field, then a
+// good prefix.
+func TestPickerHashInput(t *testing.T) {
+	m := switchTo(newLinearModel(t), tabHistory)
+	initial := m.commits[len(m.commits)-1].Hash
+	m = switchTo(m, tabReadme)
+
+	m = typeHash(m, "xyz")
+	if !m.pickerOpen || !m.hashTyping || !strings.Contains(plainView(m), "not a commit hash") {
+		t.Fatalf("bad hash not reported in the open picker; got:\n%s", plainView(m))
+	}
+	m = typeHash(press(m, "esc", "esc"), "0000000")
+	if !strings.Contains(plainView(m), "no commit matches") {
+		t.Errorf("unknown hash not reported; got:\n%s", plainView(m))
+	}
+
+	// While typing, picker and screen keys are text: "b" does not close
+	// the picker and "q" does not leave.
+	m = press(m, "b")
+	if !m.pickerOpen || m.hashInput.Value() != "0000000b" {
+		t.Errorf("b while typing: picker open %v, input %q", m.pickerOpen, m.hashInput.Value())
+	}
+	if leaves(m, "q") {
+		t.Error("q while typing left the screen")
+	}
+
+	// esc leaves the input, then the picker.
+	if m = press(m, "esc"); !m.pickerOpen || m.hashTyping {
+		t.Fatalf("esc: picker open %v, typing %v; want the ref list", m.pickerOpen, m.hashTyping)
+	}
+	if m = press(m, "esc"); m.pickerOpen {
+		t.Fatal("second esc did not close the picker")
+	}
+
+	m = typeHash(m, strings.ToUpper(initial[:6]))
+	if m.pickerOpen || m.ref.Kind != git.RefCommit || m.rev != initial {
+		t.Fatalf("hash jump: picker open %v, ref %+v at %s; want %s", m.pickerOpen, m.ref, m.rev, initial)
+	}
+	if m.tab != tabReadme {
+		t.Errorf("hash jump changed the tab to %d", m.tab)
+	}
+}
+
+// TestStaleHashReplyIgnored cancels a hash lookup and checks that its late
+// reply does not move the screen.
+func TestStaleHashReplyIgnored(t *testing.T) {
+	m := switchTo(newLinearModel(t), tabHistory)
+	initial := m.commits[len(m.commits)-1].Hash
+
+	m = press(m, "b", ":")
+	m.hashInput.SetValue(initial[:8])
+	m, cmd := m.Update(keyPress("enter"))
+	reply := cmd()
+	m = press(m, "esc", "esc")
+	m, _ = m.Update(reply)
+	if m.ref.Kind == git.RefCommit || len(m.back) != 0 {
+		t.Errorf("a cancelled lookup moved the screen to %+v", m.ref)
+	}
+}
+
 // TestQLeaves checks that q goes straight back to the list, even with
 // revisions to go back to and from the picker.
 func TestQLeaves(t *testing.T) {
@@ -225,4 +329,25 @@ func TestControlRowNotesRefKind(t *testing.T) {
 	if row := lineWith(m, "(branch"); !strings.HasPrefix(row, want) {
 		t.Errorf("control row = %q, want it to start with %q", row, want)
 	}
+}
+
+// TestHashBoxBesideRefList checks that the commit hash box opens to the right
+// of the ref list, its title on the row of the Branches header and the input
+// below it.
+func TestHashBoxBesideRefList(t *testing.T) {
+	m := press(newLinearModel(t), "b", ":", "a", "b", "c")
+	lines := strings.Split(plainView(m), "\n")
+	for i, l := range lines {
+		if !strings.Contains(l, "Branches") {
+			continue
+		}
+		if !strings.Contains(l, "Commit") || strings.Index(l, "Commit") < strings.Index(l, "Branches") {
+			t.Errorf("hash box title not beside the Branches header: %q", l)
+		}
+		if next := lines[i+1]; !strings.Contains(next, "> "+m.ref.Name) || !strings.Contains(next, "abc") {
+			t.Errorf("input not below the title, beside the first ref: %q", next)
+		}
+		return
+	}
+	t.Fatalf("no Branches header; got:\n%s", plainView(m))
 }
