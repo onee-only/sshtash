@@ -63,6 +63,8 @@ type revState struct {
 	codeEntry  string
 	histPage   int
 	histCommit string
+	filePath   string // the open file, "" when none
+	fileLine   int    // the open file's first visible line
 }
 
 // tab identifies which content tab is active.
@@ -162,6 +164,10 @@ type Model struct {
 	histLoad    int    // page the next first load of the tab requests (a restored page)
 	histSelect  string // commit hash to put the cursor on when the page loads
 
+	// File view, opened from the Code tab (see file.go).
+	file   fileState
+	fileVP viewport.Model
+
 	width    int
 	height   int
 	contentH int // height available to the active tab's content
@@ -179,6 +185,7 @@ func New(repo metadata.Repo, open Opener, remoteAddr string, dark bool) Model {
 		dark:       dark,
 		styles:     defaultStyles(),
 		readme:     viewport.New(),
+		fileVP:     viewport.New(),
 		hashInput:  newHashInput(),
 		pageSize:   logPageSize,
 	}
@@ -206,6 +213,9 @@ func (m *Model) SetDark(dark bool) {
 	}
 	m.dark = dark
 	m.renderReadme(false)
+	if m.file.rendered {
+		m.layoutFile(true)
+	}
 }
 
 // Init opens the repository. The ref lists and HEAD are loaded once it is
@@ -306,6 +316,12 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.applyTree(msg)
 		return m, nil
 
+	case fileLoadedMsg:
+		if msg.id != m.req.file {
+			return m, nil
+		}
+		return m.applyFile(msg)
+
 	case logLoadedMsg:
 		if msg.id != m.req.log {
 			return m, nil
@@ -368,6 +384,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "q":
 		return m, leave
 	case "esc":
+		if m.file.path != "" {
+			return m.closeFile()
+		}
 		if len(m.back) > 0 {
 			return m.goBack()
 		}
@@ -377,6 +396,13 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 	if m.git == nil || m.uninitialized() {
 		return m, nil // still opening, failed to open, or nothing to browse
+	}
+
+	if m.file.path != "" {
+		if msg.String() == "b" {
+			return m.openPicker()
+		}
+		return m.handleFileKey(msg)
 	}
 
 	switch msg.String() {
@@ -497,6 +523,12 @@ func (m Model) snapshot() revState {
 		s.histPage = m.histPage
 		s.histCommit = m.commits[m.histCursor].Hash
 	}
+	if m.file.path != "" {
+		s.filePath = m.file.path
+		if m.fileLoaded() {
+			s.fileLine = m.fileVP.YOffset()
+		}
+	}
 	return s
 }
 
@@ -515,6 +547,7 @@ func (m Model) goBack() (Model, tea.Cmd) {
 	m.tab = s.tab
 	m.codePath, m.codeSelect = s.codePath, s.codeEntry
 	m.histLoad, m.histSelect = s.histPage, s.histCommit
+	m.file = fileState{path: s.filePath, restore: s.fileLine}
 	return m, cmd
 }
 
@@ -529,14 +562,20 @@ func (m Model) selectRef(ref git.Ref) (Model, tea.Cmd) {
 // commit it was pinned to before) to the commit every tab then reads.
 func (m Model) pin(ref git.Ref, rev string) (Model, tea.Cmd) {
 	if ref.Full != m.ref.Full {
+		// A new ref starts at the root, unless a file is open: that
+		// stays open, if the new revision has it.
 		m.codePath, m.codeSelect = "", ""
+		if m.file.path != "" {
+			m.codePath = parentDir(m.file.path)
+		}
 	}
+	m.file.key, m.file.restore = "", 0
 	m.histLoad, m.histSelect = 0, ""
 	m.ref = ref
 	m.rev = ""
 	m.tipCommit, m.tipErr = nil, nil
 	// Replies still in flight were requested for the previous revision.
-	m.req.readme, m.req.tree, m.req.log = 0, 0, 0
+	m.req.readme, m.req.tree, m.req.log, m.req.file = 0, 0, 0, 0
 	return m, m.resolveCmd(rev)
 }
 
@@ -626,9 +665,14 @@ func (m Model) handleCodeKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.codeCursor++
 		}
 	case "enter", "space", "right", "l":
-		if e, ok := m.currentEntry(); ok && e.Kind == git.EntryDir {
+		e, ok := m.currentEntry()
+		switch {
+		case !ok:
+		case e.Kind == git.EntryDir:
 			m.codePath, m.codeSelect = e.Path, ""
 			return m, m.ensureTabLoaded()
+		default:
+			return m.openFile(e.Path)
 		}
 	case "backspace", "left", "h", "-":
 		if m.codePath != "" {
@@ -686,6 +730,12 @@ func (m Model) multiPage() bool {
 // pinned yet).
 func (m *Model) ensureTabLoaded() tea.Cmd {
 	if m.rev == "" {
+		return nil
+	}
+	if m.file.path != "" {
+		if !m.fileLoaded() {
+			return m.loadFileCmd()
+		}
 		return nil
 	}
 	switch m.tab {
@@ -836,6 +886,7 @@ func (m *Model) layout() {
 	if m.md != nil && m.mdWidth != max(m.width-2, 1) {
 		m.renderReadme(false)
 	}
+	m.layoutFile(false)
 }
 
 // followCursors adjusts each list's scroll offset so its cursor (and, in

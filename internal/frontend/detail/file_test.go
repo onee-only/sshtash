@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+package detail
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/go-git/go-billy/v6"
+
+	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/internal/metadata"
+	git_util "github.com/onee-only/sshtash/tests/utils/git"
+)
+
+func newFileKindsModel(t *testing.T) Model {
+	t.Helper()
+	return newModel(t, builder(git_util.FileKinds), metadata.Repo{Name: "file-kinds", Path: "repo"})
+}
+
+// openPath walks the Code tab to p, entering each directory on the way, and
+// opens it with enter.
+func openPath(t *testing.T, m Model, p string) Model {
+	t.Helper()
+	if m.tab != tabCode {
+		m = switchTo(m, tabCode)
+	}
+	parts := strings.Split(p, "/")
+	for i := range parts {
+		want := strings.Join(parts[:i+1], "/")
+		found := false
+		for j, e := range m.codeEntries {
+			if e.Path == want {
+				m.codeCursor, found = j, true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("%s not listed in %q", want, m.codePath)
+		}
+		m = press(m, "enter")
+	}
+	if m.file.path != p || !m.fileLoaded() {
+		t.Fatalf("file view not open on %s (open: %q, loaded: %v)", p, m.file.path, m.fileLoaded())
+	}
+	return m
+}
+
+// TestFileViewOpens opens a file from the Code tab and checks that the path
+// line replaces the tab bar and the text is shown with line numbers and tabs
+// expanded.
+func TestFileViewOpens(t *testing.T) {
+	m := openPath(t, newFileKindsModel(t), "src/main.go")
+
+	bar := lineWith(m, "/src/main.go")
+	if !strings.Contains(bar, "7 lines") || !strings.Contains(bar, "63 B") {
+		t.Errorf("path line = %q, want the line count and size", bar)
+	}
+	plain := plainView(m)
+	for _, tab := range []string{"README", "History"} {
+		if strings.Contains(plain, tab) {
+			t.Errorf("file view still shows the %s tab:\n%s", tab, plain)
+		}
+	}
+	if l := lineWith(m, "package main"); !strings.HasPrefix(l, "1 │ ") {
+		t.Errorf("first line = %q, want it numbered", l)
+	}
+	// Tabs are expanded up front, not left to the terminal, so line widths
+	// (and how far a line scrolls sideways) are right.
+	if got := m.file.lines[5]; got != `    fmt.Println("hi")` {
+		t.Errorf("indented line = %q, want the tab expanded to 4 spaces", got)
+	}
+}
+
+// TestFileViewOpenKeys checks every key that opens a directory also opens a
+// file.
+func TestFileViewOpenKeys(t *testing.T) {
+	m := switchTo(newFileKindsModel(t), tabCode)
+	for i, e := range m.codeEntries {
+		if e.Path == "crlf.txt" {
+			m.codeCursor = i
+		}
+	}
+	for _, key := range []string{"enter", "space", "l", "right"} {
+		if got := press(m, key); got.file.path != "crlf.txt" {
+			t.Errorf("%s opened %q, want crlf.txt", key, got.file.path)
+		}
+	}
+}
+
+// TestFileViewEscCloses checks esc returns to the Code tab with the cursor on
+// the file, rather than going back a revision.
+func TestFileViewEscCloses(t *testing.T) {
+	m := newFileKindsModel(t)
+	m.back = []revState{{ref: m.ref, rev: m.rev}} // something esc could go back to
+	m = openPath(t, m, "src/main.go")
+	m.codeCursor = 0 // src/long.txt; closing must still land on main.go
+
+	m = press(m, "esc")
+	if m.file.path != "" || m.tab != tabCode || m.codePath != "src" || len(m.back) != 1 {
+		t.Fatalf("after esc: file %q tab %d dir %q back %d; want Code in src, the stack untouched",
+			m.file.path, m.tab, m.codePath, len(m.back))
+	}
+	if e, ok := m.currentEntry(); !ok || e.Path != "src/main.go" {
+		t.Errorf("cursor on %q, want src/main.go", e.Path)
+	}
+	if !strings.Contains(plainView(m), "History") {
+		t.Error("the tab bar did not come back")
+	}
+}
+
+// TestFileViewTabKeysIgnored checks the tab keys do not switch tabs behind
+// the file view.
+func TestFileViewTabKeysIgnored(t *testing.T) {
+	m := openPath(t, newFileKindsModel(t), "crlf.txt")
+	if m = press(m, "tab", "shift+tab", "tab"); m.tab != tabCode || m.file.path != "crlf.txt" {
+		t.Errorf("tab keys: tab %d file %q; want the file still open over Code", m.tab, m.file.path)
+	}
+}
+
+// TestFileViewCRLF checks CRLF line endings are shown as plain lines.
+func TestFileViewCRLF(t *testing.T) {
+	m := openPath(t, newFileKindsModel(t), "crlf.txt")
+	if len(m.file.lines) != 2 || m.file.lines[0] != "first" || m.file.lines[1] != "second" {
+		t.Errorf("lines = %q, want [first second]", m.file.lines)
+	}
+}
+
+// TestFileViewNonText checks the notes shown for files that are not text.
+func TestFileViewNonText(t *testing.T) {
+	for path, want := range map[string]string{
+		"empty.txt":  "(empty file)",
+		"image.bin":  "Binary file not shown.",
+		"big.log":    "File too large to display",
+		"link":       "Symbolic link to src/main.go",
+		"vendor/lib": "Submodule at commit " + git_util.FileKindsSubmoduleCommit,
+	} {
+		m := openPath(t, newFileKindsModel(t), path)
+		if !strings.Contains(plainView(m), want) {
+			t.Errorf("%s: view lacks %q:\n%s", path, want, plainView(m))
+		}
+	}
+}
+
+// TestFileViewScrolls checks vertical scrolling in a file longer than the
+// screen.
+func TestFileViewScrolls(t *testing.T) {
+	m := newModel(t, builder(git_util.LongReadme), metadata.Repo{Name: "long", Path: "repo"})
+	m = openPath(t, m, "README.md")
+
+	if m = press(m, "j", "j"); m.fileVP.YOffset() != 2 {
+		t.Errorf("after j j: YOffset %d, want 2", m.fileVP.YOffset())
+	}
+	if m = press(m, "k"); m.fileVP.YOffset() != 1 {
+		t.Errorf("after k: YOffset %d, want 1", m.fileVP.YOffset())
+	}
+	m = press(m, "G")
+	if last := len(m.file.lines); !strings.Contains(plainView(m), strconv.Itoa(last)+" │ lantern is released") {
+		t.Errorf("after G the last line (%d) is not shown:\n%s", last, plainView(m))
+	}
+	if m = press(m, "g"); m.fileVP.YOffset() != 0 {
+		t.Errorf("after g: YOffset %d, want 0", m.fileVP.YOffset())
+	}
+}
+
+// TestFileViewPansAndWraps checks a long line scrolls sideways, and wraps
+// instead with w.
+func TestFileViewPansAndWraps(t *testing.T) {
+	m := openPath(t, newFileKindsModel(t), "src/long.txt")
+	before := lineWith(m, "0123456789")
+
+	m = press(m, "l", "l")
+	if m.fileVP.XOffset() != 2*fileHorizontalStep {
+		t.Errorf("after l l: XOffset %d, want %d", m.fileVP.XOffset(), 2*fileHorizontalStep)
+	}
+	if after := lineWith(m, "6789"); after == before || !strings.HasPrefix(after, "2 │ 2345") {
+		t.Errorf("after l l the long line reads %q, want it to start 12 columns in", after)
+	}
+	if m = press(m, "h"); m.fileVP.XOffset() != fileHorizontalStep {
+		t.Errorf("after h: XOffset %d, want %d", m.fileVP.XOffset(), fileHorizontalStep)
+	}
+
+	m = press(m, "w")
+	if !m.fileVP.SoftWrap || m.fileVP.XOffset() != 0 {
+		t.Fatalf("w: SoftWrap %v XOffset %d; want wrapped from the left edge", m.fileVP.SoftWrap, m.fileVP.XOffset())
+	}
+	// The 300-column line wraps under a blank gutter, before "end" on line 3.
+	lines := strings.Split(plainView(m), "\n")
+	var cont, end bool
+	for _, l := range lines {
+		cont = cont || strings.HasPrefix(l, "  │ ")
+		end = end || strings.HasPrefix(l, "3 │ end")
+	}
+	if !cont || !end {
+		t.Errorf("wrapped view lacks a continuation line or line 3:\n%s", plainView(m))
+	}
+	if m = press(m, "w"); m.fileVP.SoftWrap {
+		t.Error("a second w did not unwrap")
+	}
+}
+
+// TestFileViewRendersMarkdown checks r switches a Markdown file between its
+// source and its rendering, and does nothing for other files.
+func TestFileViewRendersMarkdown(t *testing.T) {
+	m := openPath(t, newFileKindsModel(t), "docs/guide.md")
+	if !strings.Contains(plainView(m), "*emphasis*") {
+		t.Fatalf("source view lacks the raw Markdown:\n%s", plainView(m))
+	}
+	m = press(m, "r")
+	plain := plainView(m)
+	if strings.Contains(plain, "*emphasis*") || !strings.Contains(plain, "emphasis") || strings.Contains(plain, "1 │") {
+		t.Errorf("rendered view still shows source or line numbers:\n%s", plain)
+	}
+	if m = press(m, "r"); !strings.Contains(plainView(m), "*emphasis*") {
+		t.Error("a second r did not return to the source")
+	}
+
+	m = openPath(t, press(m, "esc", "h"), "src/main.go")
+	if m = press(m, "r"); m.file.rendered {
+		t.Error("r rendered a Go file")
+	}
+}
+
+// moveFixture has a file that exists on both refs (kept.txt, 100 lines on
+// the tag, rewritten after it), and one only on the tag (gone/deep/old.txt,
+// whose whole directory is removed later).
+func moveFixture(fs billy.Filesystem) error {
+	kept := "one\n" + strings.Repeat("more\n", 99)
+	return git_util.NewBareRepo(fs, "repo").
+		Write("kept.txt", kept).
+		Write("gone/deep/old.txt", "old\n").
+		Write("other.txt", "x\n").
+		Commit("first").
+		Tag("v1").
+		Write("kept.txt", "changed\n").
+		Remove("gone/deep/old.txt").
+		Commit("second").
+		Err()
+}
+
+// jumpToTag selects the first tag through the picker.
+func jumpToTag(t *testing.T, m Model) Model {
+	t.Helper()
+	m = press(m, "b")
+	for i, r := range m.picker.refs {
+		if r.Kind == git.RefTag {
+			m.picker.cursor = i
+			return press(m, "enter")
+		}
+	}
+	t.Fatal("no tag in the picker")
+	return m
+}
+
+// TestFileViewFollowsRevision opens a file, switches to a revision that also
+// has it, and checks it stays open with that revision's content; going back
+// restores the first revision's content where it was scrolled to.
+func TestFileViewFollowsRevision(t *testing.T) {
+	m := newModel(t, moveFixture, metadata.Repo{Name: "move", Path: "repo"})
+	m = openPath(t, m, "kept.txt")
+	if m.file.lines[0] != "changed" {
+		t.Fatalf("HEAD kept.txt = %q", m.file.lines)
+	}
+
+	m = jumpToTag(t, m)
+	if m.file.path != "kept.txt" || !m.fileLoaded() || m.file.lines[0] != "one" {
+		t.Fatalf("at the tag: file %q loaded %v lines %q; want v1's kept.txt", m.file.path, m.fileLoaded(), m.file.lines)
+	}
+	if !strings.Contains(plainView(m), "v1 (tag") {
+		t.Error("control row does not show the tag")
+	}
+
+	// Scroll, leave for the branch, and come back.
+	m = press(m, "j", "j", "j")
+	if m.fileVP.YOffset() != 3 {
+		t.Fatalf("could not scroll the file: YOffset %d", m.fileVP.YOffset())
+	}
+	m = press(m, "b")
+	m.picker.cursor = 0 // the branch
+	m = press(m, "enter")
+	if m.file.lines[0] != "changed" {
+		t.Fatalf("back on the branch: lines %q", m.file.lines)
+	}
+
+	m = press(m, "esc") // closes the file
+	m = press(m, "esc") // goes back to the tag
+	if m.ref.Kind != git.RefTag || m.file.path != "kept.txt" || !m.fileLoaded() {
+		t.Fatalf("after going back: ref %+v file %q loaded %v", m.ref, m.file.path, m.fileLoaded())
+	}
+	if m.file.lines[0] != "one" || m.fileVP.YOffset() != 3 {
+		t.Errorf("restored content %q at line %d, want v1's at line 3", m.file.lines[0], m.fileVP.YOffset())
+	}
+}
+
+// TestFileViewMissingAtRevision opens a file only the tag has, moves to the
+// branch, and checks the view closes onto the nearest directory that exists.
+func TestFileViewMissingAtRevision(t *testing.T) {
+	m := newModel(t, moveFixture, metadata.Repo{Name: "move", Path: "repo"})
+	m = jumpToTag(t, m)
+	m = openPath(t, m, "gone/deep/old.txt")
+
+	m = press(m, "b")
+	m.picker.cursor = 0 // the branch
+	m = press(m, "enter")
+	if m.ref.Kind != git.RefBranch {
+		t.Fatalf("ref %+v, want the branch", m.ref)
+	}
+	if m.file.path != "" || m.tab != tabCode || m.codePath != "" {
+		t.Errorf("file %q tab %d dir %q; want the file closed, Code at the root", m.file.path, m.tab, m.codePath)
+	}
+	if !strings.Contains(plainView(m), "kept.txt") {
+		t.Errorf("root listing not shown:\n%s", plainView(m))
+	}
+}
+
+// TestFileViewHints checks the hints follow what the file can do.
+func TestFileViewHints(t *testing.T) {
+	m := openPath(t, newFileKindsModel(t), "docs/guide.md")
+	footer := lineWith(m, "esc close")
+	for _, want := range []string{"←/→ pan", "w wrap", "r render", "b branch/tag"} {
+		if !strings.Contains(footer, want) {
+			t.Errorf("Markdown source hints %q lack %q", footer, want)
+		}
+	}
+	m = press(m, "r")
+	footer = lineWith(m, "esc close")
+	if strings.Contains(footer, "pan") || strings.Contains(footer, "wrap") || !strings.Contains(footer, "r source") {
+		t.Errorf("rendered hints = %q", footer)
+	}
+
+	m = openPath(t, press(m, "esc", "h"), "image.bin")
+	footer = lineWith(m, "esc close")
+	if strings.Contains(footer, "pan") || strings.Contains(footer, "wrap") || strings.Contains(footer, " r ") {
+		t.Errorf("binary hints = %q", footer)
+	}
+}

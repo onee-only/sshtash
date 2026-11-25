@@ -35,6 +35,9 @@ type styles struct {
 	entryDate lipgloss.Style // commit dates in History, fainter than subjects
 	cursor    lipgloss.Style // the row cursor marker
 
+	filePath   lipgloss.Style // the open file's path, in place of the tab bar
+	lineNumber lipgloss.Style // the file view's line number gutter
+
 	pageActive   lipgloss.Style // a History page arrow that can be followed
 	pageDisabled lipgloss.Style // a History page arrow with no page that way
 
@@ -108,6 +111,12 @@ func defaultStyles() styles {
 			Faint(true),
 		cursor: lipgloss.NewStyle().
 			Foreground(accent),
+
+		filePath: lipgloss.NewStyle().
+			Foreground(white).
+			Bold(true),
+		lineNumber: lipgloss.NewStyle().
+			Foreground(subtle),
 
 		pageActive: lipgloss.NewStyle().
 			Foreground(white),

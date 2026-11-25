@@ -55,8 +55,16 @@ func (m Model) topView() string {
 		"",
 		m.controlRow(),
 		"",
-		m.tabBar(),
+		m.tabBarOrFile(),
 	)
+}
+
+// tabBarOrFile is the tab bar, or the open file's path in its place.
+func (m Model) tabBarOrFile() string {
+	if m.file.path != "" {
+		return m.fileBar()
+	}
+	return m.tabBar()
 }
 
 // headerView is the repository name and its full description, wrapped to the
@@ -134,6 +142,9 @@ func (m Model) contentView(height int) string {
 	}
 	if m.pickerOpen {
 		return fitHeight(m.pickerView(), height)
+	}
+	if m.file.path != "" {
+		return m.fileView(height)
 	}
 	switch m.tab {
 	case tabCode:
@@ -424,6 +435,8 @@ func (m Model) footerView() string {
 		hints = []keyhint.Binding{keyhint.Bind("↑/↓", "move"), keyhint.Bind("enter", "select"), keyhint.Bind(":", "commit"), keyhint.Bind("esc", "cancel")}
 	case m.git == nil:
 		hints = []keyhint.Binding{keyhint.Bind("esc", "back")}
+	case m.file.path != "":
+		hints = m.fileHints()
 	case m.uninitialized():
 		if m.remoteAddr != "" {
 			hints = append(hints, keyhint.Bind("c", "copy remote"))
