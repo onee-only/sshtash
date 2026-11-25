@@ -361,7 +361,7 @@ func TestHistoryPaginates(t *testing.T) {
 	if !strings.Contains(plain, "initial commit") || strings.Contains(plain, "expand readme") {
 		t.Errorf("page 1 shows the wrong commits; got:\n%s", plain)
 	}
-	if !strings.Contains(plain, "page 2") {
+	if !strings.Contains(plain, "p.2") {
 		t.Errorf("page indicator missing; got:\n%s", plain)
 	}
 

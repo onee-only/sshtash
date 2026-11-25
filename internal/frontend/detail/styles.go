@@ -35,6 +35,9 @@ type styles struct {
 	entryDate lipgloss.Style // commit dates in History, fainter than subjects
 	cursor    lipgloss.Style // the row cursor marker
 
+	pageActive   lipgloss.Style // a History page arrow that can be followed
+	pageDisabled lipgloss.Style // a History page arrow with no page that way
+
 	keys keyhint.Styles // the key hints line
 	dim  lipgloss.Style // muted helper text (empty states, errors)
 }
@@ -105,6 +108,11 @@ func defaultStyles() styles {
 			Faint(true),
 		cursor: lipgloss.NewStyle().
 			Foreground(accent),
+
+		pageActive: lipgloss.NewStyle().
+			Foreground(white),
+		pageDisabled: lipgloss.NewStyle().
+			Foreground(subtle),
 
 		keys: keyhint.DefaultStyles(),
 		dim: lipgloss.NewStyle().

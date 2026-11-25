@@ -28,6 +28,7 @@ type styles struct {
 	searchLabel  lipgloss.Style
 	pageActive   lipgloss.Style
 	pageDisabled lipgloss.Style
+	pageNumber   lipgloss.Style
 	itemNormal   itemStyles
 	itemSelected itemStyles
 }
@@ -77,6 +78,8 @@ func defaultStyles() styles {
 			Foreground(lipgloss.Color("15")), // white: this page move is possible
 		pageDisabled: lipgloss.NewStyle().
 			Foreground(subtle), // dimmed: no page in that direction
+		pageNumber: lipgloss.NewStyle().
+			Foreground(subtle),
 		itemNormal:   normal,
 		itemSelected: selected,
 	}

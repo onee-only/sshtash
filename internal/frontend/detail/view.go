@@ -311,14 +311,29 @@ func (m Model) historyView(height int) string {
 	if !m.multiPage() {
 		return body
 	}
-	// A multi-page history reserves the bottom line for a page indicator.
-	return lipgloss.JoinVertical(lipgloss.Left, body, m.styles.dim.Render(fmt.Sprintf("page %d", m.histPage+1)))
+	// A multi-page history reserves a blank line and the page indicator
+	// below the list.
+	return lipgloss.JoinVertical(lipgloss.Left, body, "", m.pageIndicator())
+}
+
+// pageIndicator is "< p.N >", each arrow bright when there is a page that
+// way and dim when there is not.
+func (m Model) pageIndicator() string {
+	arrow := func(s string, ok bool) string {
+		if ok {
+			return m.styles.pageActive.Render(s)
+		}
+		return m.styles.pageDisabled.Render(s)
+	}
+	return arrow("<", m.histPage > 0) + " " +
+		m.styles.dim.Render(fmt.Sprintf("p.%d", m.histPage+1)) + " " +
+		arrow(">", m.histHasNext)
 }
 
 // historyListHeight is how many commit lines fit above the page indicator.
 func (m Model) historyListHeight() int {
 	if m.multiPage() {
-		return max(m.contentH-1, 1)
+		return max(m.contentH-2, 1)
 	}
 	return max(m.contentH, 1)
 }

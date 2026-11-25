@@ -4,9 +4,11 @@
 package detail
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/go-git/go-billy/v6"
 
@@ -365,5 +367,37 @@ func TestHistoryDateAtRightEdge(t *testing.T) {
 	}
 	if strings.Index(row, c.Subject) > strings.Index(row, date) {
 		t.Errorf("date before subject: %q", row)
+	}
+}
+
+// TestHistoryPageIndicator checks the "< p.N >" line below a multi-page
+// History: a blank line between it and a page that fills the screen, and each
+// arrow lit only when there is a page that way.
+func TestHistoryPageIndicator(t *testing.T) {
+	m := newModel(t, builder(git_util.LongHistory), metadata.Repo{Name: "long", Path: "repo"})
+	m = switchTo(m, tabHistory)
+	on, off := m.styles.pageActive, m.styles.pageDisabled
+
+	for _, step := range []struct {
+		page        string
+		left, right lipgloss.Style
+	}{
+		{"< p.1 >", off, on},
+		{"< p.2 >", on, on},
+		{"< p.3 >", on, off},
+	} {
+		lines := strings.Split(plainView(m), "\n")
+		raw := strings.Split(m.View(), "\n")
+		i := slices.IndexFunc(lines, func(l string) bool { return strings.TrimSpace(l) == step.page })
+		if i < 1 {
+			t.Fatalf("no %q line; got:\n%s", step.page, plainView(m))
+		}
+		if strings.TrimSpace(lines[i-1]) != "" {
+			t.Errorf("%s: line above is %q, want blank", step.page, lines[i-1])
+		}
+		if !strings.HasPrefix(raw[i], step.left.Render("<")) || !strings.Contains(raw[i], step.right.Render(">")) {
+			t.Errorf("%s: arrows styled wrong: %q", step.page, raw[i])
+		}
+		m = press(m, "l")
 	}
 }

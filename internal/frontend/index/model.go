@@ -12,6 +12,7 @@
 package index
 
 import (
+	"fmt"
 	"strings"
 
 	"charm.land/bubbles/v2/list"
@@ -282,18 +283,25 @@ func (m Model) View() string {
 
 	body = m.center(body)
 
-	// Layout, top to bottom: title, the list body, a blank line, then the page
-	// indicator just below the list. The footer is pinned to the bottom with
-	// the search line (when shown) a blank line above it. A flexible spacer
-	// takes up the slack between the indicator and the search/footer.
-	top := lipgloss.JoinVertical(
-		lipgloss.Left,
+	// Layout, top to bottom: title, the list body, then (when there is more
+	// than one page) a blank line and the page indicator just below the list.
+	// The footer is pinned to the bottom with the search line (when shown) a
+	// blank line above it. A flexible spacer takes up the slack between the
+	// list and the search/footer. The indicator's lines stay reserved in the
+	// layout either way, so the list's height does not depend on its page
+	// count.
+	topParts := []string{
 		m.center(m.titleView()),
 		"", // blank line between title and list
 		body,
-		"", // blank line between the list and the page indicator
-		m.pageIndicator(),
-	)
+	}
+	if m.list.Paginator.TotalPages > 1 {
+		topParts = append(topParts,
+			"", // blank line between the list and the page indicator
+			m.pageIndicator(),
+		)
+	}
+	top := lipgloss.JoinVertical(lipgloss.Left, topParts...)
 
 	var bottomParts []string
 	if line := m.searchLine(); line != "" {
@@ -348,8 +356,8 @@ func (m Model) searchLine() string {
 	}
 }
 
-// pageIndicator is the line shown directly under the list: a left and right
-// arrow in the list column, left-aligned. Each arrow is white when that page
+// pageIndicator is the line shown directly under the list when it has more
+// than one page: "< p.N >" in the list column, left-aligned. Each arrow is white when that page
 // move is possible and dimmed when it is not, so the user can see at a glance
 // whether more pages exist in either direction.
 func (m Model) pageIndicator() string {
@@ -362,7 +370,8 @@ func (m Model) pageIndicator() string {
 	if !p.OnLastPage() {
 		right = m.styles.pageActive.Render(">")
 	}
-	return m.listColumn(left + "  " + right)
+	page := m.styles.pageNumber.Render(fmt.Sprintf("p.%d", p.Page+1))
+	return m.listColumn(left + " " + page + " " + right)
 }
 
 // footerView renders the footer: a centered, condensed single-line hint by
