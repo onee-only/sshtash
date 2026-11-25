@@ -184,8 +184,8 @@ func TestBackLimit(t *testing.T) {
 	}
 }
 
-// TestPickerSelectionGoesOnStack switches to a tag through the picker and
-// checks that esc returns to the branch.
+// TestPickerSelectionGoesOnStack switches to a tag through the picker (with
+// space, which selects like enter) and checks that esc returns to the branch.
 func TestPickerSelectionGoesOnStack(t *testing.T) {
 	m := newModel(t, func(fs billy.Filesystem) error {
 		return git_util.LinearHistory(fs, "repo").Tag("v1").Write("f.txt", "1\n").Commit("after tag").Err()
@@ -198,7 +198,7 @@ func TestPickerSelectionGoesOnStack(t *testing.T) {
 			m.picker.cursor = i
 		}
 	}
-	m = press(m, "enter")
+	m = press(m, "space")
 	if m.ref.Full != "refs/tags/v1" || len(m.back) != 1 {
 		t.Fatalf("ref %+v, back %d; want the tag with the branch on the stack", m.ref, len(m.back))
 	}

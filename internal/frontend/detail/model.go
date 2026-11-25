@@ -417,7 +417,7 @@ func (m Model) handlePickerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.hashErr = nil
 		m.hashInput.SetValue("")
 		return m, m.hashInput.Focus()
-	case "enter":
+	case "enter", "space":
 		ref, ok := m.picker.selected()
 		m = m.closePicker()
 		if ok {
@@ -625,7 +625,7 @@ func (m Model) handleCodeKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		if m.codeCursor < len(m.codeEntries)-1 {
 			m.codeCursor++
 		}
-	case "enter", "right", "l":
+	case "enter", "space", "right", "l":
 		if e, ok := m.currentEntry(); ok && e.Kind == git.EntryDir {
 			m.codePath, m.codeSelect = e.Path, ""
 			return m, m.ensureTabLoaded()

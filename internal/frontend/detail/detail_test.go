@@ -254,7 +254,7 @@ func TestEnterAndLeaveDirectory(t *testing.T) {
 	}
 	m.codeCursor = idx
 
-	for _, key := range []string{"enter", "l", "right"} {
+	for _, key := range []string{"enter", "space", "l", "right"} {
 		in := press(m, key)
 		if in.tab != tabCode || in.codePath != "internal" {
 			t.Fatalf("%s: tab = %d, codePath = %q; want Code tab in internal", key, in.tab, in.codePath)

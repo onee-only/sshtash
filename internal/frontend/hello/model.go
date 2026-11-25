@@ -161,7 +161,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 	case tea.KeyPressMsg:
-		if msg.String() == "enter" {
+		if s := msg.String(); s == "enter" || s == "space" {
 			return m, func() tea.Msg { return DoneMsg{} }
 		}
 	}
@@ -219,7 +219,7 @@ func (m Model) View() string {
 		key := m.styles.key.Width(16).Render(c[0])
 		lines = append(lines, "  "+key+c[1])
 	}
-	lines = append(lines, "", m.styles.hint.Render("  Press enter to continue."))
+	lines = append(lines, "", m.styles.hint.Render("  Press enter or space to continue."))
 
 	return lipgloss.JoinVertical(lipgloss.Left, lines...)
 }
