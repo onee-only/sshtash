@@ -35,8 +35,8 @@ import (
 // logPageSize is how many commits the History tab shows per page.
 const logPageSize = 50
 
-// BackMsg is emitted when the user leaves the detail screen (esc). The parent
-// returns to the repository index.
+// BackMsg is emitted when the user leaves the detail screen (q or esc). The
+// parent returns to the repository index.
 type BackMsg struct{}
 
 // tab identifies which content tab is active.
@@ -300,8 +300,8 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 
 	switch msg.String() {
-	case "esc":
-		return m, func() tea.Msg { return BackMsg{} }
+	case "q", "esc":
+		return m, leave
 	case "c":
 		return m.copyRemote()
 	}
@@ -323,9 +323,15 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m.handleContentKey(msg)
 }
 
+// leave asks the parent to return to the repository list.
+func leave() tea.Msg { return BackMsg{} }
+
 // handlePickerKey handles keys while the ref dropdown is open.
 func (m Model) handlePickerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	switch msg.String() {
+	case "q":
+		m.pickerOpen = false
+		return m, leave
 	case "esc", "b":
 		m.pickerOpen = false
 		return m, nil
