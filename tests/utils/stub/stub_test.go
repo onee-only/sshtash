@@ -55,3 +55,30 @@ func TestBuild(t *testing.T) {
 		t.Errorf("the empty repository is not in the stub: %v", err)
 	}
 }
+
+// TestLongHistory checks that the long-history repository holds
+// LongHistoryCommits commits.
+func TestLongHistory(t *testing.T) {
+	fs, _, err := Build()
+	if errors.Is(err, git_util.ErrGitUnavailable) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	r, err := git.Open(fs, "long-history")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	log, err := r.Log("HEAD")
+	if err != nil {
+		t.Fatalf("Log: %v", err)
+	}
+	commits, err := log.Next(git_util.LongHistoryCommits + 1)
+	if err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	if len(commits) != git_util.LongHistoryCommits {
+		t.Errorf("long-history has %d commits, want %d", len(commits), git_util.LongHistoryCommits)
+	}
+}

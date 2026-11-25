@@ -164,6 +164,29 @@ func TimedHistory(fs billy.Filesystem, rel string) *Builder {
 		At(mar).Write("f.txt", "a\nb\nc\n").Commit("march")
 }
 
+// LongHistoryCommits is how many commits LongHistory makes.
+const LongHistoryCommits = 120
+
+// LongHistory builds a repo with LongHistoryCommits commits on one line, a day
+// apart, each appending an entry to a changelog. It gives the history view a
+// history several pages long (at 50 commits a page) to scroll and page
+// through.
+func LongHistory(fs billy.Filesystem, rel string) *Builder {
+	b := NewBareRepo(fs, rel).
+		At(time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)).
+		Write("README.md", "# long history\n\na changelog that grows one entry a day\n").
+		Write("CHANGELOG.md", "# changelog\n").
+		Commit("initial commit")
+
+	log := "# changelog\n"
+	for i := 2; i <= LongHistoryCommits; i++ {
+		day := time.Date(2026, 1, i, 10, 0, 0, 0, time.UTC)
+		log += fmt.Sprintf("- entry %d\n", i)
+		b = b.At(day).Write("CHANGELOG.md", log).Commit(fmt.Sprintf("add changelog entry %d", i))
+	}
+	return b
+}
+
 // Merge fixtures are the one special case that does not use the go-git Builder.
 // go-git (v6 beta) only fast-forwards, so it cannot produce a real merge commit
 // with two parents and a merged tree. Instead these fixtures build the whole

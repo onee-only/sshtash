@@ -121,6 +121,11 @@ var fixtures = func() []fixture {
 			"Commits deliberately spread across many months so date grouping, relative times, and chronological sorting are visible.",
 			git_util.TimedHistory,
 		},
+		{
+			"long-history", "long-history",
+			"A hundred and twenty commits on a single line, one a day, so the history runs over several pages and paging through it can be tried.",
+			git_util.LongHistory,
+		},
 	}
 
 	out := make([]fixture, 0, len(specs)+2)
