@@ -61,7 +61,7 @@ func defaultStyles() styles {
 			Faint(true),
 
 		refButton: lipgloss.NewStyle().
-			Foreground(accent),
+			Foreground(yellow), // the same as commit hashes in History
 
 		tabActive: lipgloss.NewStyle().
 			Foreground(accent).

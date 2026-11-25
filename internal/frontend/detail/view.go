@@ -68,29 +68,42 @@ func (m Model) headerView() string {
 	return lipgloss.JoinVertical(lipgloss.Left, name, "", m.styles.desc.Width(m.maxWidth()).Render(desc))
 }
 
-// controlRow is the revision picker on the left and the revision's tip commit
-// next to it. The clone address is copied with a key binding, so there is no
-// Copy button here.
+// controlRow is the selected revision and its tip commit's subject. The
+// revision is its name followed by a muted note of what it is: "(branch ->
+// hash)" or "(tag -> hash)" with the commit it is pinned to, or "(commit)"
+// for a single commit, whose name already is its hash. The clone address is
+// copied with a key binding, so there is no Copy button here.
 func (m Model) controlRow() string {
 	if m.ref.Full == "" {
 		return m.styles.dim.Render("…")
 	}
-	left := m.styles.refButton.Render(m.ref.Name)
-	if m.ref.Kind == git.RefTag {
-		// A tag may share its name with a branch; say which one this is.
-		left += m.styles.dim.Render(" (tag)")
-	}
+	left := m.styles.refButton.Render(m.ref.Name) + " " + m.styles.dim.Render(m.refNote())
 
 	switch {
 	case m.tipErr != nil:
 		return left + "  " + m.styles.dim.Render("(unresolved)")
 	case m.tipCommit == nil:
-		return left + "  " + m.styles.dim.Render("…")
+		return left
 	}
-	hash := shortHash(m.tipCommit.Hash)
-	room := m.maxWidth() - lipgloss.Width(left) - 2 - len(hash) - 1
-	subject := truncate(m.tipCommit.Subject, room)
-	return left + "  " + m.styles.hash.Render(hash) + " " + m.styles.subject.Render(subject)
+	room := m.maxWidth() - lipgloss.Width(left) - 2
+	return left + "  " + m.styles.subject.Render(truncate(m.tipCommit.Subject, room))
+}
+
+// refNote is the parenthesised kind of the selected ref shown after its name,
+// with the commit a branch or tag is pinned to ("…" while it resolves).
+func (m Model) refNote() string {
+	kind := "branch"
+	switch m.ref.Kind {
+	case git.RefCommit:
+		return "(commit)"
+	case git.RefTag:
+		kind = "tag"
+	}
+	hash := "…"
+	if m.rev != "" {
+		hash = shortHash(m.rev)
+	}
+	return "(" + kind + " -> " + hash + ")"
 }
 
 // tabBar is the horizontal tab selector with an underline rule beneath it. Only

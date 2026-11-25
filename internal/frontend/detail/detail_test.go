@@ -447,7 +447,7 @@ func TestPickerDistinguishesBranchAndTag(t *testing.T) {
 	if m.ref.Full != "refs/tags/same" || m.tipCommit == nil || m.tipCommit.Subject != "tagged commit" {
 		t.Fatalf("selected tag resolved to %q (tip %+v), want refs/tags/same at tagged commit", m.ref.Full, m.tipCommit)
 	}
-	if !strings.Contains(plainView(m), "same (tag)") {
+	if !strings.Contains(plainView(m), "same (tag -> "+shortHash(m.rev)+")") {
 		t.Errorf("control row does not mark the tag; got:\n%s", plainView(m))
 	}
 
