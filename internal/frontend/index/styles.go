@@ -3,7 +3,11 @@
 
 package index
 
-import "charm.land/lipgloss/v2"
+import (
+	"charm.land/lipgloss/v2"
+
+	"github.com/onee-only/sshtash/internal/frontend/keyhint"
+)
 
 // itemStyles bundles the lipgloss styles used to render a single row.
 type itemStyles struct {
@@ -20,7 +24,7 @@ type styles struct {
 	title        lipgloss.Style
 	sort         lipgloss.Style
 	empty        lipgloss.Style
-	footer       lipgloss.Style
+	keys         keyhint.Styles
 	searchLabel  lipgloss.Style
 	pageActive   lipgloss.Style
 	pageDisabled lipgloss.Style
@@ -65,8 +69,7 @@ func defaultStyles() styles {
 		empty: lipgloss.NewStyle().
 			Foreground(subtle).
 			Padding(1, 2),
-		footer: lipgloss.NewStyle().
-			Foreground(subtle),
+		keys: keyhint.DefaultStyles(),
 		searchLabel: lipgloss.NewStyle().
 			Foreground(accent).
 			Bold(true),

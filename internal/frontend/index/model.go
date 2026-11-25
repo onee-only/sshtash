@@ -19,6 +19,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/keyhint"
 	"github.com/onee-only/sshtash/internal/metadata"
 )
 
@@ -371,17 +372,13 @@ func (m Model) pageIndicator() string {
 // search line and page indicator above it.
 func (m Model) footerView() string {
 	if !m.helpExpanded {
-		hint := m.styles.footer.Render(strings.Join(shortHelp, " • "))
+		hint := m.styles.keys.Line(shortHelp...)
 		return lipgloss.PlaceHorizontal(m.width, lipgloss.Center, hint)
 	}
 
 	columns := make([]string, len(fullHelp))
 	for i, group := range fullHelp {
-		cells := make([]string, len(group))
-		for j, b := range group {
-			cells[j] = m.styles.footer.Render(b.key + "  " + b.desc)
-		}
-		col := lipgloss.JoinVertical(lipgloss.Left, cells...)
+		col := m.styles.keys.Column(group...)
 		// A fixed-width column so groups line up and keep an even gutter.
 		columns[i] = lipgloss.NewStyle().Width(helpColWidth).Render(col)
 	}
@@ -389,34 +386,38 @@ func (m Model) footerView() string {
 	return m.listColumn(block)
 }
 
-// binding is one key/description pair in the expanded help.
-type binding struct{ key, desc string }
-
 // helpColWidth is the fixed width of each context column in the expanded help,
-// wide enough for the longest "key  desc" plus a gutter.
-const helpColWidth = 18
+// wide enough for the longest "key  desc" (keys padded to the column's widest)
+// plus a gutter.
+const helpColWidth = 22
 
 // shortHelp is the condensed footer shown by default. fullHelp is the full key
 // map revealed by pressing "?", grouped by context: each inner slice is one
 // vertical column (navigation, actions, meta).
 var (
-	shortHelp = []string{"↑/↓ move", ": search", "o sort", "q quit", "? help"}
-	fullHelp  = [][]binding{
+	shortHelp = []keyhint.Binding{
+		keyhint.Bind("↑/↓", "move"),
+		keyhint.Bind(":", "search"),
+		keyhint.Bind("o", "sort"),
+		keyhint.Bind("q", "quit"),
+		keyhint.Bind("?", "help"),
+	}
+	fullHelp = [][]keyhint.Binding{
 		{
-			{"↑/k", "up"},
-			{"↓/j", "down"},
-			{"←/h", "prev page"},
-			{"→/l", "next page"},
+			keyhint.Bind("↑/k", "up"),
+			keyhint.Bind("↓/j", "down"),
+			keyhint.Bind("←/h", "prev page"),
+			keyhint.Bind("→/l", "next page"),
 		},
 		{
-			{"o", "sort"},
-			{":", "search"},
-			{"r", "refresh"},
-			{"enter/space", "open"},
+			keyhint.Bind("o", "sort"),
+			keyhint.Bind(":", "search"),
+			keyhint.Bind("r", "refresh"),
+			keyhint.Bind("enter/space", "open"),
 		},
 		{
-			{"?", "help"},
-			{"q", "quit"},
+			keyhint.Bind("?", "help"),
+			keyhint.Bind("q", "quit"),
 		},
 	}
 )

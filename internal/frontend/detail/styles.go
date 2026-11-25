@@ -3,7 +3,11 @@
 
 package detail
 
-import "charm.land/lipgloss/v2"
+import (
+	"charm.land/lipgloss/v2"
+
+	"github.com/onee-only/sshtash/internal/frontend/keyhint"
+)
 
 // styles holds all styling for the detail screen. Colors use ANSI indices so
 // they adapt to the connecting terminal's palette.
@@ -31,8 +35,8 @@ type styles struct {
 	entryDate lipgloss.Style // commit dates in History
 	cursor    lipgloss.Style // the row cursor marker
 
-	footer lipgloss.Style // the key hints line
-	dim    lipgloss.Style // muted helper text (empty states, errors)
+	keys keyhint.Styles // the key hints line
+	dim  lipgloss.Style // muted helper text (empty states, errors)
 }
 
 // defaultStyles returns the standard styling.
@@ -101,8 +105,7 @@ func defaultStyles() styles {
 		cursor: lipgloss.NewStyle().
 			Foreground(accent),
 
-		footer: lipgloss.NewStyle().
-			Foreground(subtle),
+		keys: keyhint.DefaultStyles(),
 		dim: lipgloss.NewStyle().
 			Foreground(subtle),
 	}

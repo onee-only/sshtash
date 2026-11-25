@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/onee-only/sshtash/internal/frontend/keyhint"
 	"github.com/onee-only/sshtash/internal/git"
 )
 
@@ -398,37 +399,37 @@ func hasBody(c git.Commit) bool {
 
 // footerView is the one-line key hint, tailored to the screen's state.
 func (m Model) footerView() string {
-	var hints []string
+	var hints []keyhint.Binding
 	switch {
 	case m.pickerOpen && m.hashTyping:
-		hints = []string{"enter go", "esc cancel"}
+		hints = []keyhint.Binding{keyhint.Bind("enter", "go"), keyhint.Bind("esc", "cancel")}
 	case m.pickerOpen:
-		hints = []string{"↑/↓ move", "enter select", ": commit", "esc cancel"}
+		hints = []keyhint.Binding{keyhint.Bind("↑/↓", "move"), keyhint.Bind("enter", "select"), keyhint.Bind(":", "commit"), keyhint.Bind("esc", "cancel")}
 	case m.git == nil:
-		hints = []string{"esc back"}
+		hints = []keyhint.Binding{keyhint.Bind("esc", "back")}
 	case m.uninitialized():
 		if m.remoteAddr != "" {
-			hints = append(hints, "c copy remote")
+			hints = append(hints, keyhint.Bind("c", "copy remote"))
 		}
-		hints = append(hints, "esc back")
+		hints = append(hints, keyhint.Bind("esc", "back"))
 	default:
-		hints = []string{"tab switch", "b branch/tag"}
+		hints = []keyhint.Binding{keyhint.Bind("tab", "switch"), keyhint.Bind("b", "branch/tag")}
 		if m.tab == tabHistory {
-			hints = append(hints, "enter view rev")
+			hints = append(hints, keyhint.Bind("enter", "view rev"))
 			if m.multiPage() {
-				hints = append(hints, "←/→ h/l page")
+				hints = append(hints, keyhint.Bind("←/→ h/l", "page"))
 			}
 		}
 		if m.remoteAddr != "" {
-			hints = append(hints, "c copy remote")
+			hints = append(hints, keyhint.Bind("c", "copy remote"))
 		}
 		if len(m.back) > 0 {
-			hints = append(hints, "esc prev rev", "q list")
+			hints = append(hints, keyhint.Bind("esc", "prev rev"), keyhint.Bind("q", "list"))
 		} else {
-			hints = append(hints, "esc back")
+			hints = append(hints, keyhint.Bind("esc", "back"))
 		}
 	}
-	return m.styles.footer.Render(strings.Join(hints, " • "))
+	return m.styles.keys.Line(hints...)
 }
 
 // maxWidth is the usable content width (never below 1).
