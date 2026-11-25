@@ -131,6 +131,11 @@ var fixtures = func() []fixture {
 			"A README hundreds of lines long, with tables, lists and code in several languages, so the README view has to scroll.",
 			git_util.LongReadme,
 		},
+		{
+			"file-kinds", "file-kinds",
+			"One file of each kind a viewer must handle: text with tabs, CRLF and a very long line, Markdown, empty, binary, oversized, a symlink and a submodule.",
+			git_util.FileKinds,
+		},
 	}
 
 	out := make([]fixture, 0, len(specs)+2)
