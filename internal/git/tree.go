@@ -29,11 +29,15 @@ var ErrTooLarge = errors.New("git: file too large")
 type EntryKind int
 
 const (
-	// EntryFile is a regular file (or any non-directory entry such as a
-	// symlink or submodule, which the browser treats as a leaf).
+	// EntryFile is a regular (possibly executable) file.
 	EntryFile EntryKind = iota
 	// EntryDir is a subdirectory.
 	EntryDir
+	// EntrySymlink is a symbolic link. Its blob holds the link target.
+	EntrySymlink
+	// EntrySubmodule is a submodule. Its Hash is a commit in another
+	// repository, which this one cannot read.
+	EntrySubmodule
 )
 
 // TreeEntry is a single entry in a directory listing at a revision.
@@ -44,9 +48,9 @@ type TreeEntry struct {
 	Path string
 	// Kind is whether the entry is a file or a directory.
 	Kind EntryKind
-	// Hash is the entry's object hash: for a file, the blob to pass to
-	// Blob. Submodule entries name a commit in another repository, which
-	// Blob cannot read.
+	// Hash is the entry's object hash: for a file or symlink, the blob to
+	// pass to Blob. Submodule entries name a commit in another repository,
+	// which Blob cannot read.
 	Hash string
 }
 
@@ -85,8 +89,13 @@ func (r *Repository) Tree(rev, dir string) ([]TreeEntry, error) {
 			Kind: EntryFile,
 			Hash: e.Hash.String(),
 		}
-		if e.Mode == filemode.Dir {
+		switch e.Mode {
+		case filemode.Dir:
 			entry.Kind = EntryDir
+		case filemode.Symlink:
+			entry.Kind = EntrySymlink
+		case filemode.Submodule:
+			entry.Kind = EntrySubmodule
 		}
 		entries = append(entries, entry)
 	}

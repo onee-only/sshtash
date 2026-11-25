@@ -40,6 +40,7 @@ import (
 	"github.com/go-git/go-git/v6/config"
 	"github.com/go-git/go-git/v6/plumbing"
 	"github.com/go-git/go-git/v6/plumbing/cache"
+	"github.com/go-git/go-git/v6/plumbing/filemode"
 	"github.com/go-git/go-git/v6/plumbing/object"
 	"github.com/go-git/go-git/v6/storage/filesystem"
 )
@@ -228,6 +229,60 @@ func (b *Builder) Write(path, content string) *Builder {
 	}
 	if _, err := b.wt.Add(path); err != nil {
 		b.err = fmt.Errorf("add %s: %w", path, err)
+	}
+	return b
+}
+
+// Symlink stages a symbolic link at path pointing at target, creating parent
+// directories as needed. It does not commit; call Commit to persist.
+func (b *Builder) Symlink(path, target string) *Builder {
+	if b.err != nil {
+		return b
+	}
+	wtfs := b.wt.Filesystem()
+	if dir := dirOf(path); dir != "" {
+		if err := wtfs.MkdirAll(dir, 0o755); err != nil {
+			b.err = fmt.Errorf("mkdir %s: %w", dir, err)
+			return b
+		}
+	}
+	if err := wtfs.Symlink(target, path); err != nil {
+		b.err = fmt.Errorf("symlink %s: %w", path, err)
+		return b
+	}
+	if _, err := b.wt.Add(path); err != nil {
+		b.err = fmt.Errorf("add %s: %w", path, err)
+	}
+	return b
+}
+
+// Submodule stages a submodule at path pinned to commit, a commit hash in
+// some other repository. Only the gitlink entry is staged (no .gitmodules),
+// which is all a tree listing sees. It does not commit; call Commit to
+// persist.
+func (b *Builder) Submodule(path, commit string) *Builder {
+	if b.err != nil {
+		return b
+	}
+	id, ok := plumbing.FromHex(commit)
+	if !ok {
+		b.err = fmt.Errorf("submodule %s: malformed commit %q", path, commit)
+		return b
+	}
+	idx, err := b.gr.Storer.Index()
+	if err != nil {
+		b.err = fmt.Errorf("index: %w", err)
+		return b
+	}
+	e, err := idx.Add(path)
+	if err != nil {
+		b.err = fmt.Errorf("index add %s: %w", path, err)
+		return b
+	}
+	e.Mode = filemode.Submodule
+	e.Hash = id
+	if err := b.gr.Storer.SetIndex(idx); err != nil {
+		b.err = fmt.Errorf("set index: %w", err)
 	}
 	return b
 }

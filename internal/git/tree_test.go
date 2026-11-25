@@ -152,3 +152,51 @@ func TestBlobSizeLimit(t *testing.T) {
 		t.Errorf("Blob(go.mod, limit 1024) = %d bytes, %v; want content", len(content), err)
 	}
 }
+
+// TestTreeEntryKinds checks that symlinks and submodules are told apart from
+// regular files, and that a symlink's blob is its target.
+func TestTreeEntryKinds(t *testing.T) {
+	fs := memfs.New()
+	if err := git_util.FileKinds(fs, "repo").Err(); err != nil {
+		t.Fatalf("FileKinds: %v", err)
+	}
+	r, err := Open(fs, "repo")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	root, err := r.Tree("HEAD", "")
+	if err != nil {
+		t.Fatalf("Tree: %v", err)
+	}
+	vendor, err := r.Tree("HEAD", "vendor")
+	if err != nil {
+		t.Fatalf("Tree(vendor): %v", err)
+	}
+	byPath := map[string]TreeEntry{}
+	for _, e := range append(root, vendor...) {
+		byPath[e.Path] = e
+	}
+
+	for path, want := range map[string]EntryKind{
+		"src":        EntryDir,
+		"crlf.txt":   EntryFile,
+		"link":       EntrySymlink,
+		"vendor/lib": EntrySubmodule,
+	} {
+		if got := byPath[path].Kind; got != want {
+			t.Errorf("%s Kind = %d, want %d", path, got, want)
+		}
+	}
+
+	if got := byPath["vendor/lib"].Hash; got != git_util.FileKindsSubmoduleCommit {
+		t.Errorf("submodule Hash = %s, want %s", got, git_util.FileKindsSubmoduleCommit)
+	}
+	target, err := r.Blob(byPath["link"].Hash, 0)
+	if err != nil {
+		t.Fatalf("Blob(link): %v", err)
+	}
+	if string(target) != "src/main.go" {
+		t.Errorf("symlink target = %q, want %q", target, "src/main.go")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/go-git/go-billy/v6"
@@ -205,6 +206,33 @@ func LongReadme(fs billy.Filesystem, rel string) *Builder {
 		Write("LICENSE", "MIT License\n").
 		Write("cmd/lantern/main.go", "package main\n\nfunc main() {}\n").
 		Commit("write the README")
+}
+
+// FileKindsSubmoduleCommit is the commit FileKinds' submodule is pinned to.
+const FileKindsSubmoduleCommit = "0123456789abcdef0123456789abcdef01234567"
+
+// FileKinds builds a repo with one of each kind of file a file viewer has to
+// handle: plain text (with tabs, CRLF line endings and a very long line),
+// Markdown, an empty file, a binary blob, a file over 1 MiB, a symlink and a
+// submodule.
+func FileKinds(fs billy.Filesystem, rel string) *Builder {
+	long := strings.Repeat("0123456789", 30)
+	var big strings.Builder
+	for big.Len() <= 1<<20 {
+		big.WriteString("this line pads the file past one mebibyte\n")
+	}
+	return NewBareRepo(fs, rel).
+		Write("README.md", "# file kinds\n\none of each kind of file\n").
+		Write("src/main.go", "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hi\")\n}\n").
+		Write("src/long.txt", "short line\n"+long+"\nend\n").
+		Write("crlf.txt", "first\r\nsecond\r\n").
+		Write("docs/guide.md", "# Guide\n\nSome *emphasis* and a list:\n\n- one\n- two\n").
+		Write("empty.txt", "").
+		Write("image.bin", string([]byte{0x89, 'P', 'N', 'G', 0x00, 0x01, 0x02, 0x03})).
+		Write("big.log", big.String()).
+		Symlink("link", "src/main.go").
+		Submodule("vendor/lib", FileKindsSubmoduleCommit).
+		Commit("add one file of each kind")
 }
 
 // Merge fixtures are the one special case that does not use the go-git Builder.
