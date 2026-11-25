@@ -8,6 +8,9 @@ import (
 	"testing"
 
 	"github.com/go-git/go-billy/v6/memfs"
+	gogit "github.com/go-git/go-git/v6"
+	"github.com/go-git/go-git/v6/plumbing"
+	"github.com/go-git/go-git/v6/plumbing/object"
 
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
@@ -149,4 +152,150 @@ func TestCommitUnknownRevision(t *testing.T) {
 	if _, err := r.Commit("does-not-exist"); !errors.Is(err, ErrResolve) {
 		t.Errorf("Commit(unknown) error = %v, want ErrResolve", err)
 	}
+}
+
+func TestHeadRef(t *testing.T) {
+	fs := memfs.New()
+	b := git_util.Branched(fs, "repo")
+	if err := b.Err(); err != nil {
+		t.Fatalf("Branched: %v", err)
+	}
+	r, err := Open(fs, "repo")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	ref, err := r.HeadRef()
+	if err != nil {
+		t.Fatalf("HeadRef: %v", err)
+	}
+	if ref.Name() != "refs/heads/feature/widget" {
+		t.Errorf("HeadRef name = %s, want refs/heads/feature/widget", ref.Name())
+	}
+	if ref.Hash() != b.Head() {
+		t.Errorf("HeadRef hash = %s, want %s", ref.Hash(), b.Head())
+	}
+}
+
+func TestHeadRefEmptyRepo(t *testing.T) {
+	fs := memfs.New()
+	if err := git_util.InitEmptyRepo(fs, "repo"); err != nil {
+		t.Fatalf("InitEmptyRepo: %v", err)
+	}
+	r, err := Open(fs, "repo")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if ref, err := r.HeadRef(); !errors.Is(err, ErrNoHead) {
+		t.Errorf("HeadRef on an empty repo = %+v, %v; want ErrNoHead", ref, err)
+	}
+}
+
+// TestBranchAndTagWithSameName checks that a branch and a tag sharing a short
+// name stay distinguishable through Full, and that each resolves to its own
+// commit.
+func TestBranchAndTagWithSameName(t *testing.T) {
+	fs := memfs.New()
+	b := git_util.NewBareRepo(fs, "repo").
+		Write("f.txt", "1\n").
+		Commit("tagged commit").
+		Tag("same")
+	def := b.DefaultBranch()
+	b.Branch("same").
+		Write("f.txt", "2\n").
+		Commit("branch commit").
+		Checkout(def)
+	if err := b.Err(); err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	r, err := Open(fs, "repo")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	branches, err := r.Branches()
+	if err != nil {
+		t.Fatalf("Branches: %v", err)
+	}
+	tags, err := r.Tags()
+	if err != nil {
+		t.Fatalf("Tags: %v", err)
+	}
+	branch, tag := findRef(branches, "same"), findRef(tags, "same")
+	if branch == nil || tag == nil {
+		t.Fatalf("missing branch or tag named same: %v %v", branches, tags)
+	}
+	if branch.Full != "refs/heads/same" || tag.Full != "refs/tags/same" {
+		t.Fatalf("Full names = %q, %q", branch.Full, tag.Full)
+	}
+
+	for _, tc := range []struct {
+		ref  *Ref
+		want string
+	}{{branch, "branch commit"}, {tag, "tagged commit"}} {
+		c, err := r.Commit(tc.ref.Full)
+		if err != nil {
+			t.Fatalf("Commit(%s): %v", tc.ref.Full, err)
+		}
+		if c.Subject != tc.want {
+			t.Errorf("Commit(%s).Subject = %q, want %q", tc.ref.Full, c.Subject, tc.want)
+		}
+	}
+}
+
+// TestTagsSkipNonCommitTargets checks that a tag pointing at a tree is left
+// out instead of failing the whole listing, and that a tag of an annotated
+// tag is peeled through both tag objects.
+func TestTagsSkipNonCommitTargets(t *testing.T) {
+	fs := memfs.New()
+	b := git_util.Tagged(fs, "repo")
+	if err := b.Err(); err != nil {
+		t.Fatalf("Tagged: %v", err)
+	}
+	gr := b.Repository()
+	head, err := gr.CommitObject(b.Head())
+	if err != nil {
+		t.Fatalf("CommitObject: %v", err)
+	}
+	if err := gr.Storer.SetReference(plumbing.NewHashReference("refs/tags/a-tree", head.TreeHash)); err != nil {
+		t.Fatalf("tag a tree: %v", err)
+	}
+	inner, err := gr.Reference("refs/tags/v0.2.0", false)
+	if err != nil {
+		t.Fatalf("Reference(v0.2.0): %v", err)
+	}
+	if _, err := gr.CreateTag("nested", inner.Hash(), &gogit.CreateTagOptions{
+		Tagger:  &object.Signature{Name: "T", Email: "t@example.com", When: head.Committer.When},
+		Message: "tag of a tag\n",
+	}); err != nil {
+		t.Fatalf("CreateTag(nested): %v", err)
+	}
+
+	r, err := Open(fs, "repo")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	tags, err := r.Tags()
+	if err != nil {
+		t.Fatalf("Tags: %v (one non-commit tag must not fail the list)", err)
+	}
+	if findRef(tags, "a-tree") != nil {
+		t.Error("Tags() lists a tag that points at a tree")
+	}
+	nested := findRef(tags, "nested")
+	if nested == nil {
+		t.Fatalf("Tags() missing nested; got %v", tags)
+	}
+	if nested.Hash != head.Hash.String() {
+		t.Errorf("nested tag Hash = %s, want commit %s", nested.Hash, head.Hash)
+	}
+}
+
+func findRef(refs []Ref, name string) *Ref {
+	for i := range refs {
+		if refs[i].Name == name {
+			return &refs[i]
+		}
+	}
+	return nil
 }

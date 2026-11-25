@@ -57,12 +57,6 @@ func TestTreeRoot(t *testing.T) {
 	if byName["README.md"].Kind != EntryFile {
 		t.Errorf("README.md Kind = %d, want EntryFile", byName["README.md"].Kind)
 	}
-	if byName["README.md"].Size <= 0 {
-		t.Errorf("README.md Size = %d, want > 0", byName["README.md"].Size)
-	}
-	if byName["cmd"].Size != 0 {
-		t.Errorf("cmd Size = %d, want 0 for a directory", byName["cmd"].Size)
-	}
 }
 
 func TestTreeSubdir(t *testing.T) {
@@ -94,10 +88,27 @@ func TestTreeMissingDir(t *testing.T) {
 	}
 }
 
+// entryHash returns the hash of the entry named name directly under dir at
+// HEAD, as the Code tab would get it from a listing.
+func entryHash(t *testing.T, r *Repository, dir, name string) string {
+	t.Helper()
+	entries, err := r.Tree("HEAD", dir)
+	if err != nil {
+		t.Fatalf("Tree(%q): %v", dir, err)
+	}
+	for _, e := range entries {
+		if e.Name == name {
+			return e.Hash
+		}
+	}
+	t.Fatalf("Tree(%q) has no %s: %v", dir, name, names(entries))
+	return ""
+}
+
 func TestBlob(t *testing.T) {
 	r := openFileTree(t)
 
-	content, err := r.Blob("HEAD", "README.md")
+	content, err := r.Blob(entryHash(t, r, "", "README.md"), 0)
 	if err != nil {
 		t.Fatalf("Blob(README.md): %v", err)
 	}
@@ -106,15 +117,17 @@ func TestBlob(t *testing.T) {
 	}
 }
 
-func TestBlobMissing(t *testing.T) {
+func TestBlobNotBlob(t *testing.T) {
 	r := openFileTree(t)
 
-	if _, err := r.Blob("HEAD", "does/not/exist.txt"); !errors.Is(err, ErrPathNotFound) {
-		t.Errorf("Blob(missing) error = %v, want ErrPathNotFound", err)
-	}
-	// A directory is not a file, so Blob of a directory path is also not found.
-	if _, err := r.Blob("HEAD", "internal/db"); !errors.Is(err, ErrPathNotFound) {
-		t.Errorf("Blob(dir) error = %v, want ErrPathNotFound", err)
+	for name, hash := range map[string]string{
+		"malformed": "not-a-hash",
+		"missing":   "0123456789abcdef0123456789abcdef01234567",
+		"directory": entryHash(t, r, "internal", "db"), // a tree, not a blob
+	} {
+		if _, err := r.Blob(hash, 0); !errors.Is(err, ErrNotBlob) {
+			t.Errorf("Blob(%s) error = %v, want ErrNotBlob", name, err)
+		}
 	}
 }
 
@@ -125,4 +138,17 @@ func names(entries []TreeEntry) []string {
 		out[i] = e.Name
 	}
 	return out
+}
+
+func TestBlobSizeLimit(t *testing.T) {
+	r := openFileTree(t)
+
+	// go.mod is "module example.com/tree\n\ngo 1.27\n" (33 bytes).
+	hash := entryHash(t, r, "", "go.mod")
+	if _, err := r.Blob(hash, 10); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("Blob(go.mod, limit 10) error = %v, want ErrTooLarge", err)
+	}
+	if content, err := r.Blob(hash, 1024); err != nil || len(content) == 0 {
+		t.Errorf("Blob(go.mod, limit 1024) = %d bytes, %v; want content", len(content), err)
+	}
 }

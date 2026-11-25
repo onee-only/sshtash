@@ -5,6 +5,7 @@ package git
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"path"
 	"sort"
@@ -16,6 +17,13 @@ import (
 
 // ErrPathNotFound is returned when a path does not exist in a revision's tree.
 var ErrPathNotFound = errors.New("git: path not found")
+
+// ErrNotBlob is returned by Blob when the hash does not name a blob in the
+// repository (it is malformed, missing, or another kind of object).
+var ErrNotBlob = errors.New("git: not a blob")
+
+// ErrTooLarge is returned by Blob when a file exceeds the requested size cap.
+var ErrTooLarge = errors.New("git: file too large")
 
 // EntryKind distinguishes a file from a directory in a tree listing.
 type EntryKind int
@@ -36,8 +44,10 @@ type TreeEntry struct {
 	Path string
 	// Kind is whether the entry is a file or a directory.
 	Kind EntryKind
-	// Size is the file's size in bytes. It is 0 for directories.
-	Size int64
+	// Hash is the entry's object hash: for a file, the blob to pass to
+	// Blob. Submodule entries name a commit in another repository, which
+	// Blob cannot read.
+	Hash string
 }
 
 // Tree lists the entries directly under dir at the given revision. An empty
@@ -73,11 +83,10 @@ func (r *Repository) Tree(rev, dir string) ([]TreeEntry, error) {
 			Name: e.Name,
 			Path: joinTreePath(base, e.Name),
 			Kind: EntryFile,
+			Hash: e.Hash.String(),
 		}
 		if e.Mode == filemode.Dir {
 			entry.Kind = EntryDir
-		} else {
-			entry.Size = r.blobSize(e.Hash)
 		}
 		entries = append(entries, entry)
 	}
@@ -86,44 +95,47 @@ func (r *Repository) Tree(rev, dir string) ([]TreeEntry, error) {
 	return entries, nil
 }
 
-// Blob returns the raw content of the file at the given path and revision. It
-// returns ErrPathNotFound if the path does not exist or is not a file, and
-// ErrResolve if rev does not name a commit.
-func (r *Repository) Blob(rev, file string) ([]byte, error) {
-	commit, err := r.commitObject(rev)
-	if err != nil {
-		return nil, err
+// Blob returns the content of the blob with the given hash, as found in a
+// TreeEntry. Blobs are addressed by content, so no revision or path is
+// involved. A positive maxSize caps how large a blob may be read: a larger one
+// returns ErrTooLarge without its content being loaded. It returns ErrNotBlob
+// if hash does not name a blob in this repository.
+func (r *Repository) Blob(hash string, maxSize int64) ([]byte, error) {
+	id, ok := plumbing.FromHex(hash)
+	if !ok {
+		return nil, fmt.Errorf("%w: malformed hash %q", ErrNotBlob, hash)
 	}
-	f, err := commit.File(cleanTreePath(file))
+	blob, err := r.repo.BlobObject(id)
 	if err != nil {
-		if errors.Is(err, object.ErrFileNotFound) {
-			return nil, errors.Join(ErrPathNotFound, err)
+		if errors.Is(err, plumbing.ErrObjectNotFound) {
+			return nil, errors.Join(ErrNotBlob, err)
 		}
 		return nil, err
 	}
+	if maxSize > 0 && blob.Size > maxSize {
+		return nil, fmt.Errorf("%w: blob %s is %d bytes (limit %d)", ErrTooLarge, hash, blob.Size, maxSize)
+	}
 
-	reader, err := f.Reader()
+	reader, err := blob.Reader()
 	if err != nil {
 		return nil, err
 	}
 	defer reader.Close()
 
-	content, err := io.ReadAll(reader)
+	var src io.Reader = reader
+	if maxSize > 0 {
+		// The header size was checked above; the limit also guards against
+		// an object whose content is longer than its header claims.
+		src = io.LimitReader(reader, maxSize+1)
+	}
+	content, err := io.ReadAll(src)
 	if err != nil {
 		return nil, err
 	}
-	return content, nil
-}
-
-// blobSize returns the stored size of a blob without decoding its content, or
-// 0 if the object cannot be read. The size comes from the object header, so it
-// is cheap even for large blobs.
-func (r *Repository) blobSize(hash plumbing.Hash) int64 {
-	obj, err := r.repo.Storer.EncodedObject(plumbing.BlobObject, hash)
-	if err != nil {
-		return 0
+	if maxSize > 0 && int64(len(content)) > maxSize {
+		return nil, fmt.Errorf("%w: blob %s exceeds %d bytes", ErrTooLarge, hash, maxSize)
 	}
-	return obj.Size()
+	return content, nil
 }
 
 // cleanTreePath normalises a tree path to a clean, slash-rooted-relative form:

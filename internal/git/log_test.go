@@ -5,6 +5,7 @@ package git
 
 import (
 	"errors"
+	"io"
 	"testing"
 
 	"github.com/go-git/go-billy/v6/memfs"
@@ -12,7 +13,8 @@ import (
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
-func TestLogMostRecentFirst(t *testing.T) {
+func openLinear(t *testing.T) *Repository {
+	t.Helper()
 	fs := memfs.New()
 	if err := git_util.LinearHistory(fs, "repo").Err(); err != nil {
 		t.Fatalf("LinearHistory: %v", err)
@@ -21,59 +23,150 @@ func TestLogMostRecentFirst(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	return r
+}
 
-	commits, err := r.Log("HEAD", 0)
-	if err != nil {
-		t.Fatalf("Log: %v", err)
-	}
-
-	// LinearHistory commits, oldest to newest: initial commit, add main,
-	// expand readme, print greeting. Log returns them newest first.
-	want := []string{"print greeting", "expand readme", "add main", "initial commit"}
-	if len(commits) != len(want) {
-		t.Fatalf("Log: got %d commits, want %d", len(commits), len(want))
-	}
-	for i, w := range want {
-		if commits[i].Subject != w {
-			t.Errorf("commit %d = %q, want %q", i, commits[i].Subject, w)
+// readAll drains it, failing the test on any error other than io.EOF.
+func readAll(t *testing.T, it *LogIter) []Commit {
+	t.Helper()
+	var commits []Commit
+	for {
+		c, err := it.NextOne()
+		if errors.Is(err, io.EOF) {
+			return commits
 		}
+		if err != nil {
+			t.Fatalf("Next: %v", err)
+		}
+		commits = append(commits, c)
 	}
 }
 
-func TestLogLimit(t *testing.T) {
-	fs := memfs.New()
-	if err := git_util.LinearHistory(fs, "repo").Err(); err != nil {
-		t.Fatalf("LinearHistory: %v", err)
-	}
-	r, err := Open(fs, "repo")
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-
-	commits, err := r.Log("HEAD", 2)
+func TestLogMostRecentFirst(t *testing.T) {
+	r := openLinear(t)
+	it, err := r.Log("HEAD")
 	if err != nil {
 		t.Fatalf("Log: %v", err)
 	}
-	if len(commits) != 2 {
-		t.Fatalf("Log(limit 2): got %d commits, want 2", len(commits))
+	got := subjects(readAll(t, it))
+
+	// LinearHistory commits, oldest to newest: initial commit, add main,
+	// expand readme, print greeting. Log yields them newest first.
+	want := []string{"print greeting", "expand readme", "add main", "initial commit"}
+	if len(got) != len(want) {
+		t.Fatalf("Log = %v, want %v", got, want)
 	}
-	if commits[0].Subject != "print greeting" || commits[1].Subject != "expand readme" {
-		t.Errorf("Log(limit 2) = [%q, %q], want [print greeting, expand readme]",
-			commits[0].Subject, commits[1].Subject)
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("Log = %v, want %v", got, want)
+		}
+	}
+
+	// Exhausted: io.EOF again, not a restart.
+	if _, err := it.NextOne(); !errors.Is(err, io.EOF) {
+		t.Errorf("Next after the end error = %v, want io.EOF", err)
 	}
 }
 
 func TestLogUnknownRevision(t *testing.T) {
+	r := openLinear(t)
+	if _, err := r.Log("nope"); !errors.Is(err, ErrResolve) {
+		t.Errorf("Log(unknown) error = %v, want ErrResolve", err)
+	}
+}
+
+func TestLogClose(t *testing.T) {
+	r := openLinear(t)
+	it, err := r.Log("HEAD")
+	if err != nil {
+		t.Fatalf("Log: %v", err)
+	}
+	if _, err := it.NextOne(); err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	it.Close()
+	it.Close() // idempotent
+	if _, err := it.NextOne(); !errors.Is(err, io.EOF) {
+		t.Errorf("Next after Close error = %v, want io.EOF", err)
+	}
+}
+
+// TestLogBatches reads the linear history with Next and Skip and checks the
+// counts that report the end.
+func TestLogBatches(t *testing.T) {
+	r := openLinear(t)
+	it, err := r.Log("HEAD")
+	if err != nil {
+		t.Fatalf("Log: %v", err)
+	}
+
+	first, err := it.Next(2)
+	if err != nil || len(first) != 2 || first[0].Subject != "print greeting" || first[1].Subject != "expand readme" {
+		t.Fatalf("Next(2) = %v, %v; want [print greeting, expand readme]", subjects(first), err)
+	}
+	if n, err := it.Skip(1); err != nil || n != 1 {
+		t.Fatalf("Skip(1) = %d, %v; want 1", n, err)
+	}
+	rest, err := it.Next(5) // only "initial commit" is left
+	if err != nil || len(rest) != 1 || rest[0].Subject != "initial commit" {
+		t.Fatalf("Next(5) = %v, %v; want [initial commit]", subjects(rest), err)
+	}
+	if more, err := it.Next(5); err != nil || len(more) != 0 {
+		t.Errorf("Next after the end = %v, %v; want none", subjects(more), err)
+	}
+	if n, err := it.Skip(5); err != nil || n != 0 {
+		t.Errorf("Skip after the end = %d, %v; want 0", n, err)
+	}
+
+	// Skip stops short at the end, and reports how far it got.
+	it, err = r.Log("HEAD")
+	if err != nil {
+		t.Fatalf("Log: %v", err)
+	}
+	if n, err := it.Skip(10); err != nil || n != 4 {
+		t.Errorf("Skip(10) over 4 commits = %d, %v; want 4", n, err)
+	}
+}
+
+// TestLogMergedHistory walks a history with a merge: the merged-in side
+// branch's commit must appear once, between the merge's two lines, and
+// nothing twice.
+func TestLogMergedHistory(t *testing.T) {
 	fs := memfs.New()
-	if err := git_util.LinearHistory(fs, "repo").Err(); err != nil {
-		t.Fatalf("LinearHistory: %v", err)
+	if err := git_util.Merged(fs, "repo"); err != nil {
+		if errors.Is(err, git_util.ErrGitUnavailable) {
+			t.Skip(err)
+		}
+		t.Fatalf("Merged: %v", err)
 	}
 	r, err := Open(fs, "repo")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-
-	if _, err := r.Log("nope", 0); !errors.Is(err, ErrResolve) {
-		t.Errorf("Log(unknown) error = %v, want ErrResolve", err)
+	it, err := r.Log("HEAD")
+	if err != nil {
+		t.Fatalf("Log: %v", err)
 	}
+	got := subjects(readAll(t, it))
+
+	// Newest first by committer time; the feature commit sits between the
+	// merge's two lines rather than being lost behind the first parent.
+	want := []string{"merge feature/login", "move main", "implement login", "base"}
+	if len(got) != len(want) {
+		t.Fatalf("Log = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("Log = %v, want %v", got, want)
+		}
+	}
+}
+
+// subjects extracts commit subjects for assertions and failure messages.
+func subjects(commits []Commit) []string {
+	out := make([]string, len(commits))
+	for i, c := range commits {
+		out[i] = c.Subject
+	}
+	return out
 }

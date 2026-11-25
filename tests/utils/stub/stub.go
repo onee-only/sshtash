@@ -163,7 +163,7 @@ func metaFromRepo(fs billy.Filesystem, name, path string, created time.Time) (me
 		Created: created,
 	}
 	if head := r.Head(); head != nil {
-		repo.LastUpdate = head.When.When
+		repo.LastUpdate = head.Committer.When
 	}
 	return repo, nil
 }

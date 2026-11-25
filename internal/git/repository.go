@@ -35,7 +35,7 @@ type Repository struct {
 	bare bool
 }
 
-// Commit is the subset of HEAD commit metadata callers currently need.
+// Commit is the subset of commit metadata callers currently need.
 type Commit struct {
 	// Hash is the commit's object hash.
 	Hash string
@@ -44,8 +44,9 @@ type Commit struct {
 	// Body is the commit message after the subject, with the blank line that
 	// separates them removed. It is empty for single-line messages.
 	Body string
-	// When is the committer timestamp.
-	When object.Signature
+	// Committer is who recorded the commit and when; its When is the
+	// commit's timestamp as shown in listings.
+	Committer object.Signature
 }
 
 // Open opens the git repository at the billy-relative path rel inside fsys.
@@ -115,29 +116,23 @@ func (r *Repository) Head() *Commit {
 // commitFrom converts a go-git commit object into the exported Commit subset.
 func commitFrom(c *object.Commit) *Commit {
 	return &Commit{
-		Hash:    c.Hash.String(),
-		Subject: subject(c.Message),
-		Body:    body(c.Message),
-		When:    c.Committer,
+		Hash:      c.Hash.String(),
+		Subject:   subject(c.Message),
+		Body:      body(c.Message),
+		Committer: c.Committer,
 	}
 }
 
-// subject returns the first line of a commit message.
+// subject returns the first line of a commit message, without a trailing
+// carriage return from CRLF line endings.
 func subject(msg string) string {
-	for i := 0; i < len(msg); i++ {
-		if msg[i] == '\n' {
-			return msg[:i]
-		}
-	}
-	return msg
+	first, _, _ := strings.Cut(msg, "\n")
+	return strings.TrimSuffix(first, "\r")
 }
 
 // body returns the commit message after its first line, with surrounding blank
 // lines trimmed. It is empty for single-line messages.
 func body(msg string) string {
-	i := strings.IndexByte(msg, '\n')
-	if i < 0 {
-		return ""
-	}
-	return strings.TrimSpace(msg[i+1:])
+	_, rest, _ := strings.Cut(msg, "\n")
+	return strings.TrimSpace(rest)
 }

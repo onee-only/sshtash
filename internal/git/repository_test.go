@@ -34,8 +34,8 @@ func TestOpenReadsHead(t *testing.T) {
 	if c.Subject != "a commit" {
 		t.Errorf("Subject = %q, want %q", c.Subject, "a commit")
 	}
-	if !c.When.When.Equal(when) {
-		t.Errorf("When = %v, want %v", c.When.When, when)
+	if !c.Committer.When.Equal(when) {
+		t.Errorf("When = %v, want %v", c.Committer.When, when)
 	}
 	if c.Hash == "" {
 		t.Error("Hash is empty")
