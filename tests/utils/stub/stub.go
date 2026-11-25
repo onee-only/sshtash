@@ -123,7 +123,7 @@ var fixtures = func() []fixture {
 		},
 	}
 
-	out := make([]fixture, 0, len(specs)+1)
+	out := make([]fixture, 0, len(specs)+2)
 	for i, s := range specs {
 		out = append(out, fixture{
 			name:        s.name,
@@ -143,6 +143,16 @@ var fixtures = func() []fixture {
 		description: "Two lines of work brought together by a real merge commit, so merge parents and the shape of a converged history are present.",
 		created:     base.Add(time.Duration(len(specs)) * time.Hour),
 		build:       func(fs billy.Filesystem) error { return git_util.Merged(fs, "merged") },
+	})
+
+	// A freshly created repository nothing has been pushed to: no commits,
+	// no branches, no tags.
+	out = append(out, fixture{
+		name:        "empty",
+		path:        "empty",
+		description: "A repository that was created but never pushed to, so screens have to cope with no commits, branches or tags at all.",
+		created:     base.Add(time.Duration(len(specs)+1) * time.Hour),
+		build:       func(fs billy.Filesystem) error { return git_util.InitBareRepo(fs, "empty") },
 	})
 	return out
 }()
