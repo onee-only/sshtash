@@ -195,7 +195,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			return m.updateFiltering(msg)
 		}
 		switch msg.String() {
-		case "enter":
+		case "enter", "space":
 			if it, ok := m.list.SelectedItem().(item); ok {
 				return m, func() tea.Msg { return SelectedMsg{Repo: it.repo} }
 			}
@@ -412,7 +412,7 @@ var (
 			{"o", "sort"},
 			{":", "search"},
 			{"r", "refresh"},
-			{"enter", "open"},
+			{"enter/space", "open"},
 		},
 		{
 			{"?", "help"},
