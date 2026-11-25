@@ -349,10 +349,10 @@ func (m Model) historyLines() (lines []string, start, end int) {
 	return lines, start, end
 }
 
-// commitRow renders one History row: a cursor marker, short hash, date and
-// subject. A collapsed commit that has a message body gets a dim "…" marker
-// right after the subject; the active commit omits it (its body is expanded
-// below instead).
+// commitRow renders one History row: a cursor marker, short hash and subject,
+// with the date at the right edge. A collapsed commit that has a message body
+// gets a dim "…" marker right after the subject; the active commit omits it
+// (its body is expanded below instead).
 func (m Model) commitRow(c git.Commit, active bool) string {
 	marker := "  "
 	if active {
@@ -360,18 +360,20 @@ func (m Model) commitRow(c git.Commit, active bool) string {
 	}
 	hash := shortHash(c.Hash)
 	date := c.Committer.When.Format(dateLayout)
-	prefix := 2 + len(hash) + 1 + len(date) + 2
 
 	more := !active && hasBody(c)
-	room := m.maxWidth() - prefix
+	// The subject gets what is left after the hash and the date, keeping
+	// at least two columns before the date.
+	room := m.maxWidth() - (2 + len(hash) + 1) - (2 + len(date))
 	if more {
 		room -= 2 // " …"
 	}
-	subject := m.styles.subject.Render(truncate(c.Subject, room))
+	left := marker + m.styles.hash.Render(hash) + " " + m.styles.subject.Render(truncate(c.Subject, room))
 	if more {
-		subject += " " + m.styles.commitMore.Render("…")
+		left += " " + m.styles.commitMore.Render("…")
 	}
-	return marker + m.styles.hash.Render(hash) + " " + m.styles.entryDate.Render(date) + "  " + subject
+	gap := max(m.maxWidth()-lipgloss.Width(left)-len(date), 2)
+	return left + strings.Repeat(" ", gap) + m.styles.entryDate.Render(date)
 }
 
 // commitBody renders a commit's message body as indented, dimmed lines, or nil

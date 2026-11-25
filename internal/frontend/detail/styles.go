@@ -32,7 +32,7 @@ type styles struct {
 
 	entryDir  lipgloss.Style // a directory row in the Code tab
 	entryFile lipgloss.Style // a file row in the Code tab
-	entryDate lipgloss.Style // commit dates in History
+	entryDate lipgloss.Style // commit dates in History, fainter than subjects
 	cursor    lipgloss.Style // the row cursor marker
 
 	keys keyhint.Styles // the key hints line
@@ -101,7 +101,8 @@ func defaultStyles() styles {
 		entryFile: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("7")),
 		entryDate: lipgloss.NewStyle().
-			Foreground(subtle),
+			Foreground(subtle).
+			Faint(true),
 		cursor: lipgloss.NewStyle().
 			Foreground(accent),
 

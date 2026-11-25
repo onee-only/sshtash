@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/go-git/go-billy/v6"
 
 	"github.com/onee-only/sshtash/internal/git"
@@ -350,4 +351,19 @@ func TestHashBoxBesideRefList(t *testing.T) {
 		return
 	}
 	t.Fatalf("no Branches header; got:\n%s", plainView(m))
+}
+
+// TestHistoryDateAtRightEdge checks that a History row ends with the commit
+// date at the right edge of the screen, after the subject.
+func TestHistoryDateAtRightEdge(t *testing.T) {
+	m := switchTo(newLinearModel(t), tabHistory)
+	c := m.commits[2]
+	date := c.Committer.When.Format(dateLayout)
+	row := strings.TrimRight(lineWith(m, c.Subject), " ")
+	if !strings.HasSuffix(row, date) || ansi.StringWidth(row) != m.width {
+		t.Errorf("row %q (width %d) does not end with %s at column %d", row, ansi.StringWidth(row), date, m.width)
+	}
+	if strings.Index(row, c.Subject) > strings.Index(row, date) {
+		t.Errorf("date before subject: %q", row)
+	}
 }
