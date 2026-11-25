@@ -8,28 +8,44 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/internal/git"
 )
 
+// dateLayout is how commit dates are shown in the History tab.
+const dateLayout = "2006-01-02"
+
 // View renders the whole screen at its full size: the header, control row and
 // tab bar on top, the active tab (or the ref picker when open) in the middle,
-// and the key hints at the bottom.
+// and the key hints at the bottom. Every line is clipped to the screen width.
 func (m Model) View() string {
-	top := m.topView()
-	footer := m.footerView()
-
-	ch := m.contentH
-	if ch < 1 {
-		ch = 1
+	var out string
+	if m.uninitialized() {
+		out = m.uninitializedView()
+	} else {
+		out = lipgloss.JoinVertical(lipgloss.Left,
+			m.topView(), "", m.contentView(max(m.contentH, 1)), "", m.footerView())
 	}
-	content := m.contentView(ch)
-
-	return lipgloss.JoinVertical(lipgloss.Left, top, "", content, "", footer)
+	lines := strings.Split(out, "\n")
+	for i, l := range lines {
+		lines[i] = ansi.Truncate(l, m.maxWidth(), "")
+	}
+	return strings.Join(lines, "\n")
 }
 
-// topView stacks the header, control row and tab bar. It is also measured by
-// layout to size the content region, so it must not depend on content state.
+// uninitializedView replaces everything below the description (the control
+// row, tabs and content) with a notice, for a repository with no commits and
+// no refs.
+func (m Model) uninitializedView() string {
+	header := m.headerView()
+	footer := m.footerView()
+	h := max(m.height-lipgloss.Height(header)-lipgloss.Height(footer)-2, 1)
+	note := m.styles.dim.Render("This repository is not initialized.")
+	return lipgloss.JoinVertical(lipgloss.Left, header, "", fitHeight(note, h), "", footer)
+}
+
+// topView stacks the header, control row and tab bar.
 func (m Model) topView() string {
 	return lipgloss.JoinVertical(
 		lipgloss.Left,
@@ -45,35 +61,36 @@ func (m Model) topView() string {
 // screen width.
 func (m Model) headerView() string {
 	name := m.styles.name.Render(m.repo.Name)
-	if strings.TrimSpace(m.repo.Description) == "" {
+	desc := strings.TrimSpace(m.repo.Description)
+	if desc == "" {
 		return name
 	}
-	desc := m.styles.desc.Width(m.maxWidth()).Render(m.repo.Description)
-	return lipgloss.JoinVertical(lipgloss.Left, name, "", desc)
+	return lipgloss.JoinVertical(lipgloss.Left, name, "", m.styles.desc.Width(m.maxWidth()).Render(desc))
 }
 
 // controlRow is the revision picker on the left and the revision's tip commit
 // next to it. The clone address is copied with a key binding, so there is no
 // Copy button here.
 func (m Model) controlRow() string {
-	left := m.styles.refButton.Render(m.ref)
-	if tip := m.tipView(); tip != "" {
-		return left + "  " + tip
-	}
-	return left
-}
-
-// tipView is the short hash and subject of the revision's tip commit, or a
-// status note while it loads or if it failed.
-func (m Model) tipView() string {
-	if m.tipErr != nil {
-		return m.styles.dim.Render("(unresolved)")
-	}
-	if m.tipCommit == nil {
+	if m.ref.Full == "" {
 		return m.styles.dim.Render("…")
 	}
-	hash := m.styles.hash.Render(shortHash(m.tipCommit.Hash))
-	return hash + " " + m.styles.subject.Render(m.tipCommit.Subject)
+	left := m.styles.refButton.Render(m.ref.Name)
+	if m.ref.Kind == git.RefTag {
+		// A tag may share its name with a branch; say which one this is.
+		left += m.styles.dim.Render(" (tag)")
+	}
+
+	switch {
+	case m.tipErr != nil:
+		return left + "  " + m.styles.dim.Render("(unresolved)")
+	case m.tipCommit == nil:
+		return left + "  " + m.styles.dim.Render("…")
+	}
+	hash := shortHash(m.tipCommit.Hash)
+	room := m.maxWidth() - lipgloss.Width(left) - 2 - len(hash) - 1
+	subject := truncate(m.tipCommit.Subject, room)
+	return left + "  " + m.styles.hash.Render(hash) + " " + m.styles.subject.Render(subject)
 }
 
 // tabBar is the horizontal tab selector with an underline rule beneath it. Only
@@ -93,11 +110,15 @@ func (m Model) tabBar() string {
 	return lipgloss.JoinVertical(lipgloss.Left, bar, rule)
 }
 
-// contentView renders the active tab's body (or the ref picker when open),
-// fitted to height lines.
+// contentView renders the active tab's body (or the ref picker when open, or
+// a status note while the repository or revision is not ready), fitted to
+// height lines.
 func (m Model) contentView(height int) string {
+	if note, ok := m.screenStatus(); ok {
+		return fitHeight(note, height)
+	}
 	if m.pickerOpen {
-		return fitHeight(m.picker.view(m.styles), height)
+		return fitHeight(m.pickerView(), height)
 	}
 	switch m.tab {
 	case tabCode:
@@ -105,87 +126,155 @@ func (m Model) contentView(height int) string {
 	case tabHistory:
 		return m.historyView(height)
 	default:
+		if m.readmeRev != m.rev {
+			return fitHeight(m.styles.dim.Render("Loading…"), height)
+		}
 		return fitHeight(m.readme.View(), height)
 	}
 }
 
+// screenStatus is the note shown in place of every tab while there is no
+// revision to browse: the repository is opening or failed to open, it has no
+// commits, or the selected ref is being (or failed to be) resolved.
+func (m Model) screenStatus() (string, bool) {
+	switch {
+	case m.openErr != nil:
+		return m.styles.dim.Render("Failed to open repository:\n" + m.openErr.Error()), true
+	case m.git == nil:
+		return m.styles.dim.Render("Opening repository…"), true
+	case m.pickerOpen:
+		return "", false // the picker works without a pinned revision
+	case m.ref.Full == "" && m.headErr != nil:
+		return m.styles.dim.Render("Failed to read HEAD:\n" + m.headErr.Error()), true
+	case m.ref.Full == "" && m.noHead && m.refsLoaded && m.refsErr != nil:
+		return m.styles.dim.Render("Failed to list refs:\n" + m.refsErr.Error()), true
+	case m.tipErr != nil:
+		return m.styles.dim.Render("Failed to resolve " + m.ref.Name + ":\n" + m.tipErr.Error()), true
+	case m.rev == "":
+		return m.styles.dim.Render("Loading…"), true
+	}
+	return "", false
+}
+
+// pickerView renders the ref dropdown, windowed to the content height.
+func (m Model) pickerView() string {
+	switch {
+	case !m.refsLoaded:
+		return m.styles.picker.Render(m.styles.dim.Render("loading branches and tags…"))
+	case m.picker.empty() && m.refsErr != nil:
+		return m.styles.picker.Render(m.styles.dim.Render("Failed to list refs:\n" + m.refsErr.Error()))
+	case m.picker.empty():
+		return m.styles.picker.Render(m.styles.dim.Render("no branches or tags"))
+	}
+	lines, _ := m.picker.lines(m.styles)
+	body := window(lines, m.pickerScroll, min(m.pickerListHeight(), len(lines)))
+	if m.refsErr != nil {
+		body = append(body, m.styles.dim.Render("(some refs failed to load)"))
+	}
+	return m.styles.picker.Render(strings.Join(body, "\n"))
+}
+
+// pickerListHeight is how many picker rows fit inside its border.
+func (m Model) pickerListHeight() int {
+	return max(m.contentH-2, 1)
+}
+
 // codeView renders the file browser: a path breadcrumb and the directory
-// listing, windowed around the cursor.
+// listing, windowed to keep the cursor in view.
 func (m Model) codeView(height int) string {
+	if m.codeKey != codeKey(m.rev, m.codePath) {
+		return fitHeight(m.styles.dim.Render("Loading…"), height)
+	}
 	if m.codeErr != nil {
 		return fitHeight(m.styles.dim.Render("Failed to load tree:\n"+m.codeErr.Error()), height)
 	}
 
 	crumb := m.styles.dim.Render("/" + m.codePath)
-	listH := height - 1
-	if listH < 1 {
-		listH = 1
-	}
+	listH := m.codeListHeight()
 
-	if len(m.codeEntries) == 0 {
-		body := fitHeight(m.styles.dim.Render("(empty)"), listH)
-		return lipgloss.JoinVertical(lipgloss.Left, crumb, body)
+	lines, _, _ := m.codeLines()
+	if lines == nil {
+		return lipgloss.JoinVertical(lipgloss.Left, crumb, fitHeight(m.styles.dim.Render("(empty)"), listH))
 	}
-
-	rows := make([]string, len(m.codeEntries))
-	for i, e := range m.codeEntries {
-		rows[i] = m.entryRow(e, i == m.codeCursor)
-	}
-	body := strings.Join(window(rows, m.codeCursor, listH), "\n")
-	return lipgloss.JoinVertical(lipgloss.Left, crumb, body)
+	return lipgloss.JoinVertical(lipgloss.Left, crumb, strings.Join(window(lines, m.codeScroll, listH), "\n"))
 }
 
-// entryRow renders one Code listing row: a cursor marker, the name (directories
-// styled and suffixed with "/"), and the size for files.
+// codeListHeight is how many listing rows fit under the breadcrumb.
+func (m Model) codeListHeight() int {
+	return max(m.contentH-1, 1)
+}
+
+// codeLines renders every listing row, returning the rows and the cursor's
+// line (as a start..end span for follow). It returns nil when there is no
+// loaded, non-empty listing for the pinned revision.
+func (m Model) codeLines() (lines []string, start, end int) {
+	if m.codeKey != codeKey(m.rev, m.codePath) || m.codeErr != nil || len(m.codeEntries) == 0 {
+		return nil, 0, 0
+	}
+	lines = make([]string, len(m.codeEntries))
+	for i, e := range m.codeEntries {
+		lines[i] = m.entryRow(e, i == m.codeCursor)
+	}
+	return lines, m.codeCursor, m.codeCursor
+}
+
+// entryRow renders one Code listing row: a cursor marker and the name, with
+// directories styled and suffixed with "/".
 func (m Model) entryRow(e git.TreeEntry, active bool) string {
 	marker := "  "
 	if active {
 		marker = m.styles.cursor.Render("> ")
 	}
-
+	label := e.Name
+	style := m.styles.entryFile
 	if e.Kind == git.EntryDir {
-		return marker + m.styles.entryDir.Render(e.Name+"/")
+		label += "/"
+		style = m.styles.entryDir
 	}
-
-	name := m.styles.entryFile.Render(e.Name)
-	size := m.styles.entrySize.Render(fmtSize(e.Size))
-	gap := m.maxWidth() - lipgloss.Width(marker) - lipgloss.Width(name) - lipgloss.Width(size)
-	if gap < 1 {
-		return marker + name
-	}
-	return marker + name + strings.Repeat(" ", gap) + size
+	return marker + style.Render(truncate(label, m.maxWidth()-2))
 }
 
-// historyView renders the commit log, windowed around the cursor.
+// historyView renders the commit log, windowed to keep the active commit and
+// its expanded body in view.
 func (m Model) historyView(height int) string {
-	if m.histErr != nil {
+	switch {
+	case m.histRev != m.rev:
+		return fitHeight(m.styles.dim.Render("Loading…"), height)
+	case m.histErr != nil:
 		return fitHeight(m.styles.dim.Render("Failed to load history:\n"+m.histErr.Error()), height)
-	}
-	if len(m.commits) == 0 {
+	case len(m.commits) == 0:
 		return fitHeight(m.styles.dim.Render("(no commits)"), height)
 	}
 
-	// A multi-page history reserves the bottom line for a page indicator.
-	status := m.historyStatus()
-	listH := height
-	if status != "" {
-		listH = height - 1
-		if listH < 1 {
-			listH = 1
-		}
+	lines, _, _ := m.historyLines()
+	body := strings.Join(window(lines, m.histScroll, m.historyListHeight()), "\n")
+	if !m.multiPage() {
+		return body
 	}
+	// A multi-page history reserves the bottom line for a page indicator.
+	return lipgloss.JoinVertical(lipgloss.Left, body, m.styles.dim.Render(fmt.Sprintf("page %d", m.histPage+1)))
+}
 
-	// Each commit is one row. A commit with a message body shows a dim "…"
-	// marker at the right while collapsed; the commit under the cursor drops
-	// the marker and expands its full body below instead, fenced by a blank
-	// line above and below. cursorLine tracks the active commit's row so the
-	// window scrolls to keep it (and its expanded body) in view.
-	var lines []string
-	cursorLine := 0
+// historyListHeight is how many commit lines fit above the page indicator.
+func (m Model) historyListHeight() int {
+	if m.multiPage() {
+		return max(m.contentH-1, 1)
+	}
+	return max(m.contentH, 1)
+}
+
+// historyLines renders the loaded page: one row per commit, with the active
+// commit's body expanded below its row, fenced by a blank line above and
+// below. start..end spans the active commit's row and body, which follow keeps
+// in view. It returns nil when no page is loaded for the pinned revision.
+func (m Model) historyLines() (lines []string, start, end int) {
+	if m.histRev != m.rev || m.histErr != nil || len(m.commits) == 0 {
+		return nil, 0, 0
+	}
 	for i, c := range m.commits {
 		active := i == m.histCursor
 		if active {
-			cursorLine = len(lines)
+			start = len(lines)
 		}
 		lines = append(lines, m.commitRow(c, active))
 		if active {
@@ -194,22 +283,10 @@ func (m Model) historyView(height int) string {
 				lines = append(lines, body...)
 				lines = append(lines, "")
 			}
+			end = len(lines) - 1
 		}
 	}
-	body := strings.Join(window(lines, cursorLine, listH), "\n")
-	if status == "" {
-		return body
-	}
-	return lipgloss.JoinVertical(lipgloss.Left, body, status)
-}
-
-// historyStatus is a one-line page indicator shown under the commit list when
-// the history spans more than one page. It is empty on a single-page history.
-func (m Model) historyStatus() string {
-	if m.histPage == 0 && m.histNextStart == "" {
-		return ""
-	}
-	return m.styles.dim.Render(fmt.Sprintf("page %d", m.histPage+1))
+	return lines, start, end
 }
 
 // commitRow renders one History row: a cursor marker, short hash, date and
@@ -221,13 +298,20 @@ func (m Model) commitRow(c git.Commit, active bool) string {
 	if active {
 		marker = m.styles.cursor.Render("> ")
 	}
-	hash := m.styles.hash.Render(shortHash(c.Hash))
-	date := m.styles.entrySize.Render(c.When.When.Format("2006-01-02"))
-	subject := m.styles.subject.Render(c.Subject)
-	if !active && hasBody(c) {
+	hash := shortHash(c.Hash)
+	date := c.Committer.When.Format(dateLayout)
+	prefix := 2 + len(hash) + 1 + len(date) + 2
+
+	more := !active && hasBody(c)
+	room := m.maxWidth() - prefix
+	if more {
+		room -= 2 // " …"
+	}
+	subject := m.styles.subject.Render(truncate(c.Subject, room))
+	if more {
 		subject += " " + m.styles.commitMore.Render("…")
 	}
-	return marker + hash + " " + date + "  " + subject
+	return marker + m.styles.hash.Render(hash) + " " + m.styles.entryDate.Render(date) + "  " + subject
 }
 
 // commitBody renders a commit's message body as indented, dimmed lines, or nil
@@ -238,10 +322,7 @@ func (m Model) commitBody(c git.Commit) []string {
 		return nil
 	}
 	const indent = "      " // aligns under the subject, past "> " + hash
-	width := m.maxWidth() - len(indent)
-	if width < 1 {
-		width = 1
-	}
+	width := max(m.maxWidth()-len(indent), 1)
 	wrapped := m.styles.commitBody.Width(width).Render(c.Body)
 	raw := strings.Split(wrapped, "\n")
 	out := make([]string, len(raw))
@@ -256,45 +337,54 @@ func hasBody(c git.Commit) bool {
 	return strings.TrimSpace(c.Body) != ""
 }
 
-// footerView is the one-line key hint, tailored to whether the picker is open.
+// footerView is the one-line key hint, tailored to the screen's state.
 func (m Model) footerView() string {
 	var hints []string
-	if m.pickerOpen {
+	switch {
+	case m.pickerOpen:
 		hints = []string{"↑/↓ move", "enter select", "esc cancel"}
-	} else {
+	case m.git == nil:
+		hints = []string{"esc back"}
+	case m.uninitialized():
+		if m.remoteAddr != "" {
+			hints = append(hints, "c copy remote")
+		}
+		hints = append(hints, "esc back")
+	default:
 		hints = []string{"tab switch", "b branch/tag"}
-		if m.tab == tabHistory && (m.histPage > 0 || m.histNextStart != "") {
+		if m.tab == tabHistory && m.multiPage() {
 			hints = append(hints, "←/→ h/l page")
 		}
-		hints = append(hints, "c copy remote", "esc back")
+		if m.remoteAddr != "" {
+			hints = append(hints, "c copy remote")
+		}
+		hints = append(hints, "esc back")
 	}
 	return m.styles.footer.Render(strings.Join(hints, " • "))
 }
 
 // maxWidth is the usable content width (never below 1).
 func (m Model) maxWidth() int {
-	if m.width < 1 {
-		return 1
-	}
-	return m.width
+	return max(m.width, 1)
 }
 
-// window returns exactly height lines from lines, scrolled so cursor stays
-// visible, padding with blank lines when there are fewer than height.
-func window(lines []string, cursor, height int) []string {
-	if height < 1 {
-		height = 1
+// truncate shortens plain text to at most width cells, marking the cut with
+// "…". A non-positive width yields "".
+func truncate(s string, width int) string {
+	if width <= 0 {
+		return ""
 	}
-	start := 0
-	if cursor >= height {
-		start = cursor - height + 1
-	}
-	end := start + height
-	if end > len(lines) {
-		end = len(lines)
-	}
+	return ansi.Truncate(s, width, "…")
+}
+
+// window returns exactly height lines from lines starting at offset, padding
+// with blank lines when fewer remain.
+func window(lines []string, offset, height int) []string {
+	height = max(height, 1)
+	offset = max(min(offset, len(lines)), 0)
+	end := min(offset+height, len(lines))
 	out := make([]string, 0, height)
-	out = append(out, lines[start:end]...)
+	out = append(out, lines[offset:end]...)
 	for len(out) < height {
 		out = append(out, "")
 	}
@@ -303,9 +393,7 @@ func window(lines []string, cursor, height int) []string {
 
 // fitHeight pads or truncates s to exactly height lines.
 func fitHeight(s string, height int) string {
-	if height < 1 {
-		height = 1
-	}
+	height = max(height, 1)
 	lines := strings.Split(s, "\n")
 	if len(lines) > height {
 		lines = lines[:height]

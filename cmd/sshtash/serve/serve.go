@@ -79,8 +79,8 @@ func run(ctx context.Context, host, port, hostKeyPath string) error {
 			// Executed in reverse order: logging is outermost, the TUI
 			// handler is innermost. Rate limiting / access control
 			// middleware will slot in between here later.
-			bubbletea.Middleware(teaHandler(svc, open)), //nolint:contextcheck // per-session loads use a background context by design
-			activeterm.Middleware(),                     // Bubble Tea apps usually require a PTY.
+			bubbletea.Middleware(teaHandler(svc, open, remoteAddr(host, port))), //nolint:contextcheck // per-session loads use a background context by design
+			activeterm.Middleware(), // Bubble Tea apps usually require a PTY.
 			logging.Middleware(),
 		),
 	)
@@ -118,19 +118,30 @@ func run(ctx context.Context, host, port, hostKeyPath string) error {
 	return nil
 }
 
+// remoteAddr returns the clone address for a repository served by this
+// server. Git transport is not implemented yet, so nothing answers at this
+// address; it is the address the server will serve repositories at once it is.
+func remoteAddr(host, port string) func(metadata.Repo) string {
+	base := "ssh://" + net.JoinHostPort(host, port)
+	return func(repo metadata.Repo) string {
+		return base + "/" + repo.Path + ".git"
+	}
+}
+
 // teaHandler returns a bubbletea.Handler that maps an SSH session to a Bubble
 // Tea model. The metadata service is shared across sessions (it is safe for
 // concurrent use); the handler only translates the SSH PTY into
 // frontend.Options. All UI logic lives in the transport-agnostic model.
-func teaHandler(svc *metadata.Service, open detail.Opener) bubbletea.Handler {
+func teaHandler(svc *metadata.Service, open detail.Opener, addr func(metadata.Repo) string) bubbletea.Handler {
 	return func(s ssh.Session) (tea.Model, []tea.ProgramOption) {
 		pty, _, _ := s.Pty()
 		m := frontend.New(frontend.Options{
-			Term:   pty.Term,
-			Width:  pty.Window.Width,
-			Height: pty.Window.Height,
-			Repos:  svc,
-			Open:   open,
+			Term:       pty.Term,
+			Width:      pty.Window.Width,
+			Height:     pty.Window.Height,
+			Repos:      svc,
+			Open:       open,
+			RemoteAddr: addr,
 		})
 		return m, []tea.ProgramOption{}
 	}

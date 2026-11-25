@@ -4,8 +4,6 @@
 package detail
 
 import (
-	"strings"
-
 	"github.com/onee-only/sshtash/internal/git"
 )
 
@@ -19,15 +17,16 @@ type refPicker struct {
 }
 
 // newRefPicker builds a picker from the branch and tag lists, with the cursor
-// placed on the currently selected ref when present.
-func newRefPicker(branches, tags []git.Ref, current string) refPicker {
+// placed on the currently selected ref (matched by full name, so a branch and
+// a tag sharing a short name are told apart) when present.
+func newRefPicker(branches, tags []git.Ref, currentFull string) refPicker {
 	refs := make([]git.Ref, 0, len(branches)+len(tags))
 	refs = append(refs, branches...)
 	refs = append(refs, tags...)
 
 	p := refPicker{refs: refs}
 	for i, r := range refs {
-		if r.Name == current {
+		if r.Full == currentFull {
 			p.cursor = i
 			break
 		}
@@ -48,47 +47,35 @@ func (p refPicker) selected() (git.Ref, bool) {
 
 // move shifts the cursor by delta, clamped to the list bounds.
 func (p refPicker) move(delta int) refPicker {
-	p.cursor += delta
-	if p.cursor < 0 {
-		p.cursor = 0
-	}
-	if p.cursor >= len(p.refs) {
-		p.cursor = len(p.refs) - 1
-	}
+	p.cursor = max(min(p.cursor+delta, len(p.refs)-1), 0)
 	return p
 }
 
-// view renders the dropdown box. Group headers ("Branches"/"Tags") are drawn
-// before the first ref of each kind so the two namespaces stay visually
-// separate even though the cursor treats the list as flat.
-func (p refPicker) view(st styles) string {
-	if p.empty() {
-		return st.picker.Render(st.dim.Render("no branches or tags"))
-	}
-
-	var b strings.Builder
+// lines renders the dropdown's rows (without its border) and returns the line
+// index of the cursor row. Group headers ("Branches"/"Tags") are drawn before
+// the first ref of each kind, with a blank line between groups, so the two
+// namespaces stay visually separate even though the cursor treats the list as
+// flat.
+func (p refPicker) lines(st styles) (lines []string, cursorLine int) {
 	prevKind := git.RefKind(-1)
 	for i, r := range p.refs {
 		if r.Kind != prevKind {
 			if i > 0 {
-				b.WriteByte('\n')
+				lines = append(lines, "")
 			}
-			b.WriteString(st.pickerHeader.Render(groupLabel(r.Kind)))
-			b.WriteByte('\n')
+			lines = append(lines, st.pickerHeader.Render(groupLabel(r.Kind)))
 			prevKind = r.Kind
 		}
 
-		row := "  " + r.Name
+		name := r.Name
 		if i == p.cursor {
-			row = "> " + r.Name
-			b.WriteString(st.pickerActive.Render(row))
+			cursorLine = len(lines)
+			lines = append(lines, st.pickerActive.Render("> "+name))
 		} else {
-			b.WriteString(st.pickerItem.Render(row))
+			lines = append(lines, st.pickerItem.Render("  "+name))
 		}
-		b.WriteByte('\n')
 	}
-
-	return st.picker.Render(strings.TrimRight(b.String(), "\n"))
+	return lines, cursorLine
 }
 
 // groupLabel is the header shown above a kind's refs.

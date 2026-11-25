@@ -4,43 +4,55 @@
 package detail
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/go-git/go-billy/v6"
 	"github.com/go-git/go-billy/v6/memfs"
+	"github.com/go-git/go-git/v6/plumbing"
 
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
-// newFileTreeModel builds a detail model over the FileTree fixture, sized and
-// with its initial loads applied synchronously.
-func newFileTreeModel(t *testing.T) Model {
+// fixture builds a repository at "repo" inside fs.
+type fixture func(fs billy.Filesystem) error
+
+// builder adapts a Builder-returning fixture.
+func builder(f func(billy.Filesystem, string) *git_util.Builder) fixture {
+	return func(fs billy.Filesystem) error { return f(fs, "repo").Err() }
+}
+
+// newModel builds the fixture, then a detail screen over it, sized 100×30 and
+// with Init's whole load chain (open, HEAD, refs, tip, README) applied
+// synchronously. configure, if given, runs before Init.
+func newModel(t *testing.T, build fixture, repo metadata.Repo, configure ...func(*Model)) Model {
 	t.Helper()
 	fs := memfs.New()
-	if err := git_util.FileTree(fs, "repo").Err(); err != nil {
-		t.Fatalf("FileTree: %v", err)
+	if err := build(fs); err != nil {
+		t.Fatalf("fixture: %v", err)
 	}
-	r, err := git.Open(fs, "repo")
-	if err != nil {
-		t.Fatalf("Open: %v", err)
+	open := func(metadata.Repo) (Git, error) { return git.Open(fs, "repo") }
+	m := New(repo, open, "ssh://example/"+repo.Path, true)
+	m.SetSize(100, 30)
+	for _, c := range configure {
+		c(&m)
 	}
+	return run(m, m.Init())
+}
 
-	repo := metadata.Repo{
+func newFileTreeModel(t *testing.T) Model {
+	t.Helper()
+	m := newModel(t, builder(git_util.FileTree), metadata.Repo{
 		Name:        "file-tree",
 		Path:        "repo",
 		Description: "a nested directory layout fixture",
-	}
-	m := New(repo, r, "ssh://example/file-tree")
-	m.SetSize(100, 30)
-
-	// Apply the loads Init would trigger, synchronously.
-	m = run(m, m.loadRefsCmd())
-	m = run(m, m.loadCommitCmd(m.ref))
-	m = run(m, m.loadReadmeCmd(m.ref))
+	})
 	return m
 }
 
@@ -65,6 +77,16 @@ func run(m Model, cmd tea.Cmd) Model {
 	return m
 }
 
+// press routes a key through Update and runs whatever it starts.
+func press(m Model, names ...string) Model {
+	for _, name := range names {
+		var cmd tea.Cmd
+		m, cmd = m.Update(keyPress(name))
+		m = run(m, cmd)
+	}
+	return m
+}
+
 // keyPress builds a KeyPressMsg for a key name used in the tests.
 func keyPress(name string) tea.KeyPressMsg {
 	switch name {
@@ -72,14 +94,36 @@ func keyPress(name string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyEnter}
 	case "tab":
 		return tea.KeyPressMsg{Code: tea.KeyTab}
+	case "shift+tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
 	case "left":
 		return tea.KeyPressMsg{Code: tea.KeyLeft}
 	case "right":
 		return tea.KeyPressMsg{Code: tea.KeyRight}
+	case "esc":
+		return tea.KeyPressMsg{Code: tea.KeyEscape}
 	default:
 		r := []rune(name)[0]
 		return tea.KeyPressMsg{Code: r, Text: name}
 	}
+}
+
+// switchTo makes t the active tab and runs its load.
+func switchTo(m Model, t tab) Model {
+	m, cmd := m.switchTab(t)
+	return run(m, cmd)
+}
+
+func plainView(m Model) string { return ansi.Strip(m.View()) }
+
+// lineWith returns the first plain view line containing s, or "".
+func lineWith(m Model, s string) string {
+	for _, l := range strings.Split(plainView(m), "\n") {
+		if strings.Contains(l, s) {
+			return l
+		}
+	}
+	return ""
 }
 
 func TestHeaderShowsNameAndDescription(t *testing.T) {
@@ -95,15 +139,12 @@ func TestHeaderShowsNameAndDescription(t *testing.T) {
 
 func TestReadmeRendered(t *testing.T) {
 	m := newFileTreeModel(t)
-	if m.readmeRef != m.ref {
-		t.Fatalf("README not loaded for ref %q (loaded for %q)", m.ref, m.readmeRef)
+	if m.rev == "" || m.readmeRev != m.rev {
+		t.Fatalf("README not loaded for the pinned revision %q (loaded for %q)", m.rev, m.readmeRev)
 	}
 	if !m.readmeFound {
 		t.Fatal("README not found for FileTree fixture, which has README.md")
 	}
-	// The FileTree README is "# tree fixture"; the rendered viewport should
-	// contain its heading text. Styling splits the words across ANSI spans, so
-	// compare against the plain text.
 	if plain := ansi.Strip(m.readme.View()); !strings.Contains(plain, "tree fixture") {
 		t.Errorf("rendered README missing heading text; got:\n%s", plain)
 	}
@@ -117,36 +158,93 @@ func TestTipCommitLoaded(t *testing.T) {
 	if m.tipCommit.Subject != "scaffold project tree" {
 		t.Errorf("tip subject = %q, want %q", m.tipCommit.Subject, "scaffold project tree")
 	}
+	if m.rev != m.tipCommit.Hash {
+		t.Errorf("rev = %q, want it pinned to the tip %q", m.rev, m.tipCommit.Hash)
+	}
 }
 
-func TestSwitchToCodeTab(t *testing.T) {
-	m := newFileTreeModel(t)
-
-	m, cmd := m.switchTab(tabCode)
-	m = run(m, cmd)
-
-	if m.tab != tabCode {
-		t.Fatalf("tab = %d, want tabCode", m.tab)
+func TestOpenFailureIsReported(t *testing.T) {
+	open := func(metadata.Repo) (Git, error) { return nil, errors.New("disk on fire") }
+	m := New(metadata.Repo{Name: "broken", Path: "repo"}, open, "", true)
+	m.SetSize(100, 30)
+	m = run(m, m.Init())
+	plain := plainView(m)
+	if !strings.Contains(plain, "Failed to open repository") || !strings.Contains(plain, "disk on fire") {
+		t.Errorf("open failure not shown; got:\n%s", plain)
 	}
-	view := m.View()
-	for _, want := range []string{"cmd/", "README.md"} {
-		if !strings.Contains(view, want) {
-			t.Errorf("Code tab view missing %q; got:\n%s", want, view)
+	// Only esc does anything until the repository is open.
+	if m = press(m, "tab", "b"); m.pickerOpen || m.tab != tabReadme {
+		t.Errorf("keys acted on an unopened repository: tab=%d picker=%v", m.tab, m.pickerOpen)
+	}
+}
+
+func TestEmptyRepository(t *testing.T) {
+	m := newModel(t, func(fs billy.Filesystem) error { return git_util.InitBareRepo(fs, "repo") },
+		metadata.Repo{Name: "empty", Path: "repo"})
+	plain := plainView(m)
+	if !strings.Contains(plain, "This repository is not initialized.") {
+		t.Errorf("empty repository not reported; got:\n%s", plain)
+	}
+	// The notice replaces the control row and tabs.
+	for _, tab := range []string{"README", "Code", "History"} {
+		if strings.Contains(plain, tab) {
+			t.Errorf("uninitialized view still shows the %s tab:\n%s", tab, plain)
+		}
+	}
+	if m = press(m, "tab", "b"); m.pickerOpen || m.tab != tabReadme {
+		t.Errorf("keys acted on an uninitialized repository: tab=%d picker=%v", m.tab, m.pickerOpen)
+	}
+}
+
+// brokenHead is a repository whose HEAD cannot be read (as opposed to an
+// empty repository, whose HEAD just does not lead to a commit yet).
+type brokenHead struct{ *git.Repository }
+
+func (brokenHead) HeadRef() (*plumbing.Reference, error) { return nil, errors.New("bad sector") }
+
+func TestHeadFailureIsReported(t *testing.T) {
+	fs := memfs.New()
+	if err := git_util.LinearHistory(fs, "repo").Err(); err != nil {
+		t.Fatalf("LinearHistory: %v", err)
+	}
+	open := func(metadata.Repo) (Git, error) {
+		r, err := git.Open(fs, "repo")
+		return brokenHead{r}, err
+	}
+	m := New(metadata.Repo{Name: "linear", Path: "repo"}, open, "", true)
+	m.SetSize(100, 30)
+	m = run(m, m.Init())
+
+	plain := plainView(m)
+	if !strings.Contains(plain, "Failed to read HEAD") || !strings.Contains(plain, "bad sector") {
+		t.Errorf("HEAD failure not shown; got:\n%s", plain)
+	}
+	if m.rev != "" {
+		t.Errorf("rev = %q; a HEAD failure must not fall back to another ref", m.rev)
+	}
+}
+
+// TestCodeTabShowsNamesOnly checks that Code rows show just the entry name:
+// no size, date or commit subject.
+func TestCodeTabShowsNamesOnly(t *testing.T) {
+	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "linear", Path: "repo"})
+	m = switchTo(m, tabCode)
+
+	for _, name := range []string{"README.md", "main.go"} {
+		l := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lineWith(m, name)), ">"))
+		if l != name {
+			t.Errorf("%s row = %q, want just the name", name, l)
 		}
 	}
 }
 
-func TestEnterDirectory(t *testing.T) {
-	m := newFileTreeModel(t)
-	m, cmd := m.switchTab(tabCode)
-	m = run(m, cmd)
+func TestEnterAndLeaveDirectory(t *testing.T) {
+	m := switchTo(newFileTreeModel(t), tabCode)
 
-	// Move the cursor to the "internal" directory and enter it.
 	idx := -1
 	for i, e := range m.codeEntries {
 		if e.Name == "internal" {
 			idx = i
-			break
 		}
 	}
 	if idx < 0 {
@@ -154,76 +252,47 @@ func TestEnterDirectory(t *testing.T) {
 	}
 	m.codeCursor = idx
 
-	enter := m
-	enter, cmd = enter.handleCodeKey(keyPress("enter"))
-	enter = run(enter, cmd)
+	for _, key := range []string{"enter", "l", "right"} {
+		in := press(m, key)
+		if in.tab != tabCode || in.codePath != "internal" {
+			t.Fatalf("%s: tab = %d, codePath = %q; want Code tab in internal", key, in.tab, in.codePath)
+		}
+		if !strings.Contains(plainView(in), "db/") {
+			t.Errorf("%s: entered directory view missing db/; got:\n%s", key, plainView(in))
+		}
+	}
 
-	if enter.codePath != "internal" {
-		t.Fatalf("codePath = %q, want %q", enter.codePath, "internal")
-	}
-	if !strings.Contains(enter.View(), "db/") {
-		t.Errorf("entered directory view missing db/; got:\n%s", enter.View())
-	}
-
-	// l enters and h leaves a directory, without switching tabs.
-	viaL, cmd := m.handleKey(keyPress("l"))
-	viaL = run(viaL, cmd)
-	if viaL.tab != tabCode || viaL.codePath != "internal" {
-		t.Fatalf("l: tab = %d, codePath = %q; want Code tab in %q", viaL.tab, viaL.codePath, "internal")
-	}
-	viaH, cmd := viaL.handleKey(keyPress("h"))
-	viaH = run(viaH, cmd)
-	if viaH.tab != tabCode || viaH.codePath != "" {
-		t.Fatalf("h: tab = %d, codePath = %q; want Code tab at root", viaH.tab, viaH.codePath)
+	in := press(m, "l")
+	for _, key := range []string{"h", "left", "backspace", "-"} {
+		out := press(in, key)
+		if out.tab != tabCode || out.codePath != "" {
+			t.Fatalf("%s: tab = %d, codePath = %q; want Code tab at root", key, out.tab, out.codePath)
+		}
+		// Leaving a directory puts the cursor back on it.
+		if e, ok := out.currentEntry(); !ok || e.Name != "internal" {
+			t.Errorf("%s: cursor on %q after leaving internal/, want internal", key, e.Name)
+		}
 	}
 }
 
 func TestHistoryTab(t *testing.T) {
-	fs := memfs.New()
-	if err := git_util.LinearHistory(fs, "repo").Err(); err != nil {
-		t.Fatalf("LinearHistory: %v", err)
+	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "linear", Path: "repo"})
+	m = switchTo(m, tabHistory)
+	if len(m.commits) != 4 {
+		t.Fatalf("history loaded %d commits, want 4", len(m.commits))
 	}
-	r, err := git.Open(fs, "repo")
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	m := New(metadata.Repo{Name: "linear", Path: "repo"}, r, "")
-	m.SetSize(100, 30)
-	m = run(m, m.loadCommitCmd(m.ref))
-
-	m, cmd := m.switchTab(tabHistory)
-	m = run(m, cmd)
-
-	if len(m.commits) == 0 {
-		t.Fatal("history not loaded")
-	}
-	if !strings.Contains(m.View(), "print greeting") {
-		t.Errorf("history view missing newest subject; got:\n%s", m.View())
+	if !strings.Contains(plainView(m), "add main") {
+		t.Errorf("history view missing a commit; got:\n%s", plainView(m))
 	}
 }
 
 func TestHistoryExpandsActiveCommitBody(t *testing.T) {
-	fs := memfs.New()
-	if err := git_util.DetailedMessages(fs, "repo").Err(); err != nil {
-		t.Fatalf("DetailedMessages: %v", err)
-	}
-	r, err := git.Open(fs, "repo")
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	m := New(metadata.Repo{Name: "bodies", Path: "repo"}, r, "")
-	m.SetSize(100, 30)
-	m = run(m, m.loadCommitCmd(m.ref))
+	m := newModel(t, builder(git_util.DetailedMessages), metadata.Repo{Name: "bodies", Path: "repo"})
+	m = switchTo(m, tabHistory)
 
-	m, cmd := m.switchTab(tabHistory)
-	m = run(m, cmd)
-	if len(m.commits) == 0 {
-		t.Fatal("history not loaded")
-	}
-
-	// The newest commit ("introduce a config struct") has a multi-paragraph
-	// body and is under the cursor by default, so its body expands.
-	plain := ansi.Strip(m.View())
+	// The newest commit has a multi-paragraph body and is under the cursor
+	// by default, so its body expands.
+	plain := plainView(m)
 	if !strings.Contains(plain, "Configuration will grow into flags") {
 		t.Errorf("active commit body not shown; got:\n%s", plain)
 	}
@@ -231,10 +300,10 @@ func TestHistoryExpandsActiveCommitBody(t *testing.T) {
 		t.Errorf("active commit body truncated; got:\n%s", plain)
 	}
 
-	// Moving the cursor onto the next commit ("log a startup line", single
-	// line) collapses the previous body, which now shows the "…" marker.
-	m, _ = m.handleHistoryKey(keyPress("j"))
-	plain = ansi.Strip(m.View())
+	// Moving onto the next (single-line) commit collapses the body, which now
+	// shows the "…" marker.
+	m = press(m, "j")
+	plain = plainView(m)
 	if strings.Contains(plain, "Configuration will grow into flags") {
 		t.Errorf("body still shown after moving off the commit; got:\n%s", plain)
 	}
@@ -243,94 +312,200 @@ func TestHistoryExpandsActiveCommitBody(t *testing.T) {
 	}
 }
 
+// TestHistoryKeepsExpandedBodyInView moves the cursor onto a commit at the
+// bottom of a short window and checks that its expanded body scrolls into
+// view instead of being cut off below the cursor row.
+func TestHistoryKeepsExpandedBodyInView(t *testing.T) {
+	m := newModel(t, builder(git_util.DetailedMessages), metadata.Repo{Name: "bodies", Path: "repo"})
+	m = switchTo(m, tabHistory)
+	m.SetSize(100, 13) // leaves a 4-line content area
+
+	// Commits: config struct (body), startup line, server entry point
+	// (body), initial commit. Move to the third.
+	m = press(m, "j", "j")
+	plain := plainView(m)
+	if !strings.Contains(plain, "add the server entry point") {
+		t.Fatalf("active commit row not shown; got:\n%s", plain)
+	}
+	if !strings.Contains(plain, "This is where the process starts") {
+		t.Errorf("active commit body scrolled out of view; got:\n%s", plain)
+	}
+
+	// Moving back up one row does not jump the window: the previous row
+	// is just above, so it scrolls by as little as needed.
+	m = press(m, "k")
+	if !strings.Contains(plainView(m), "log a startup line") {
+		t.Errorf("cursor row out of view after moving up; got:\n%s", plainView(m))
+	}
+}
+
 func TestHistoryPaginates(t *testing.T) {
-	fs := memfs.New()
-	if err := git_util.LinearHistory(fs, "repo").Err(); err != nil {
-		t.Fatalf("LinearHistory: %v", err)
-	}
-	r, err := git.Open(fs, "repo")
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	m := New(metadata.Repo{Name: "linear", Path: "repo"}, r, "")
-	m.SetSize(100, 30)
-	m.pageSize = 2 // LinearHistory has 4 commits -> two pages
-	m = run(m, m.loadCommitCmd(m.ref))
+	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "linear", Path: "repo"},
+		func(m *Model) { m.pageSize = 2 })
+	m = switchTo(m, tabHistory)
 
-	m, cmd := m.switchTab(tabHistory)
-	m = run(m, cmd)
-
-	// First page: the two newest commits, with a next page available.
-	if len(m.commits) != 2 {
-		t.Fatalf("page 0 loaded %d commits, want 2", len(m.commits))
+	if len(m.commits) != 2 || m.histPage != 0 || !m.histHasNext {
+		t.Fatalf("page 0: %d commits, page %d, hasNext %v; want 2, 0, true", len(m.commits), m.histPage, m.histHasNext)
 	}
-	if m.histPage != 0 {
-		t.Fatalf("histPage = %d, want 0", m.histPage)
-	}
-	if m.histNextStart == "" {
-		t.Fatal("no next page recorded for a 4-commit, size-2 history")
-	}
-	// "expand readme" is page 0's second commit and is not the tip (which the
-	// control row always shows), so it is a clean page-0-only marker.
-	if plain := ansi.Strip(m.View()); !strings.Contains(plain, "expand readme") {
-		t.Errorf("page 0 missing its commits; got:\n%s", plain)
+	if !strings.Contains(plainView(m), "expand readme") {
+		t.Errorf("page 0 missing its commits; got:\n%s", plainView(m))
 	}
 
-	// Page forward with l (routed through handleKey; only tab/shift+tab
-	// switch tabs): the two oldest commits, no further page.
-	m, cmd = m.handleKey(keyPress("l"))
-	m = run(m, cmd)
-	if m.tab != tabHistory {
-		t.Fatalf("l switched tabs on History; tab = %d", m.tab)
+	m = press(m, "l")
+	if m.tab != tabHistory || m.histPage != 1 || m.histHasNext {
+		t.Fatalf("after l: tab %d, page %d, hasNext %v; want History, 1, false", m.tab, m.histPage, m.histHasNext)
 	}
-	if m.histPage != 1 {
-		t.Fatalf("histPage = %d after next, want 1", m.histPage)
-	}
-	if m.histNextStart != "" {
-		t.Errorf("next page recorded past the end; got %q", m.histNextStart)
-	}
-	plain := ansi.Strip(m.View())
-	if !strings.Contains(plain, "initial commit") {
-		t.Errorf("page 1 missing oldest subject; got:\n%s", plain)
-	}
-	if strings.Contains(plain, "expand readme") {
-		t.Errorf("page 1 still shows a page-0 subject; got:\n%s", plain)
+	plain := plainView(m)
+	if !strings.Contains(plain, "initial commit") || strings.Contains(plain, "expand readme") {
+		t.Errorf("page 1 shows the wrong commits; got:\n%s", plain)
 	}
 	if !strings.Contains(plain, "page 2") {
 		t.Errorf("page indicator missing; got:\n%s", plain)
 	}
 
-	// Paging forward again at the end is a no-op.
-	before := m.histPage
-	m, cmd = m.handleKey(keyPress("right"))
-	m = run(m, cmd)
-	if m.histPage != before {
-		t.Errorf("histPage changed past the end: %d -> %d", before, m.histPage)
+	if m = press(m, "right"); m.histPage != 1 {
+		t.Errorf("paged past the end: page %d", m.histPage)
+	}
+	if m = press(m, "h"); m.tab != tabHistory || m.histPage != 0 {
+		t.Fatalf("after h: tab %d, page %d; want History, 0", m.tab, m.histPage)
+	}
+	if m = press(m, "right"); m.histPage != 1 {
+		t.Fatalf("after →: page %d, want 1", m.histPage)
+	}
+	if m = press(m, "left"); m.histPage != 0 {
+		t.Fatalf("after ←: page %d, want 0", m.histPage)
+	}
+	if !strings.Contains(plainView(m), "expand readme") {
+		t.Errorf("returned page 0 missing its commits; got:\n%s", plainView(m))
+	}
+}
+
+// TestStaleRepliesIgnored delivers two History replies out of order and
+// checks that only the latest request's reply is applied.
+func TestStaleRepliesIgnored(t *testing.T) {
+	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "linear", Path: "repo"},
+		func(m *Model) { m.pageSize = 2 })
+	m = switchTo(m, tabHistory)
+
+	older := m.loadLogCmd(1) // e.g. "l" ...
+	newer := m.loadLogCmd(0) // ... then "h" before the first reply arrived
+	newMsg, oldMsg := newer(), older()
+	m, _ = m.Update(newMsg)
+	m, _ = m.Update(oldMsg)
+	if m.histPage != 0 {
+		t.Errorf("late reply for page 1 overwrote the newer page 0; page = %d", m.histPage)
+	}
+}
+
+// TestRevisionPinnedUntilReselected moves the branch after the screen has
+// resolved it and checks that the tabs keep showing the pinned commit until
+// the ref is selected again.
+func TestRevisionPinnedUntilReselected(t *testing.T) {
+	var b *git_util.Builder
+	m := newModel(t, func(fs billy.Filesystem) error {
+		b = git_util.LinearHistory(fs, "repo")
+		return b.Err()
+	}, metadata.Repo{Name: "linear", Path: "repo"})
+	pinned := m.rev
+
+	if err := b.Write("late.txt", "late\n").Commit("pushed after opening").Err(); err != nil {
+		t.Fatalf("commit: %v", err)
 	}
 
-	// Page back to the first page from its recorded start, with h.
-	m, cmd = m.handleKey(keyPress("h"))
-	m = run(m, cmd)
-	if m.tab != tabHistory {
-		t.Fatalf("h switched tabs on History; tab = %d", m.tab)
-	}
-	if m.histPage != 0 {
-		t.Fatalf("histPage = %d after prev, want 0", m.histPage)
+	m = switchTo(m, tabHistory)
+	if m.rev != pinned || m.commits[0].Subject != "print greeting" {
+		t.Errorf("history followed the moved branch: rev %s, newest %q", m.rev, m.commits[0].Subject)
 	}
 
-	// The arrow keys page too.
-	m, cmd = m.handleKey(keyPress("right"))
+	m, cmd := m.selectRef(m.ref)
 	m = run(m, cmd)
-	if m.histPage != 1 {
-		t.Fatalf("histPage = %d after →, want 1", m.histPage)
+	if m.rev == pinned || m.tipCommit.Subject != "pushed after opening" {
+		t.Errorf("re-selecting the ref did not pick up its new tip: tip %q", m.tipCommit.Subject)
 	}
-	m, cmd = m.handleKey(keyPress("left"))
-	m = run(m, cmd)
-	if m.histPage != 0 {
-		t.Fatalf("histPage = %d after ←, want 0", m.histPage)
+	if m.commits[0].Subject != "pushed after opening" {
+		t.Errorf("history not reloaded for the new tip; newest %q", m.commits[0].Subject)
 	}
-	if plain := ansi.Strip(m.View()); !strings.Contains(plain, "expand readme") {
-		t.Errorf("returned page 0 missing its commits; got:\n%s", plain)
+}
+
+// TestPickerDistinguishesBranchAndTag selects a tag that shares its name with
+// a branch and checks that the tag, not the branch, is what gets shown.
+func TestPickerDistinguishesBranchAndTag(t *testing.T) {
+	m := newModel(t, func(fs billy.Filesystem) error {
+		b := git_util.NewBareRepo(fs, "repo").
+			Write("f.txt", "1\n").Commit("tagged commit").Tag("same")
+		def := b.DefaultBranch()
+		return b.Branch("same").Write("f.txt", "2\n").Commit("branch commit").Checkout(def).Err()
+	}, metadata.Repo{Name: "same", Path: "repo"})
+
+	m = press(m, "b")
+	for i, r := range m.picker.refs {
+		if r.Kind == git.RefTag && r.Name == "same" {
+			m.picker.cursor = i
+		}
+	}
+	m = press(m, "enter")
+	if m.ref.Full != "refs/tags/same" || m.tipCommit == nil || m.tipCommit.Subject != "tagged commit" {
+		t.Fatalf("selected tag resolved to %q (tip %+v), want refs/tags/same at tagged commit", m.ref.Full, m.tipCommit)
+	}
+	if !strings.Contains(plainView(m), "same (tag)") {
+		t.Errorf("control row does not mark the tag; got:\n%s", plainView(m))
+	}
+
+	// Reopening the picker puts the cursor on the tag, not the branch.
+	m = press(m, "b")
+	if r, _ := m.picker.selected(); r.Full != "refs/tags/same" {
+		t.Errorf("picker cursor on %q, want refs/tags/same", r.Full)
+	}
+}
+
+// TestPickerScrollsToCursor opens the picker on a repository with more refs
+// than fit and checks the highlighted ref stays visible as the cursor moves.
+func TestPickerScrollsToCursor(t *testing.T) {
+	m := newModel(t, func(fs billy.Filesystem) error {
+		b := git_util.NewBareRepo(fs, "repo").Write("f.txt", "1\n").Commit("base")
+		def := b.DefaultBranch()
+		for i := range 30 {
+			b.Branch(fmt.Sprintf("b%02d", i))
+		}
+		return b.Checkout(def).Err()
+	}, metadata.Repo{Name: "many", Path: "repo"})
+
+	m = press(m, "b")
+	for range 40 {
+		m = press(m, "k")
+	}
+	if !strings.Contains(plainView(m), "> b00") {
+		t.Errorf("cursor at the top ref not visible; got:\n%s", plainView(m))
+	}
+	for range 20 {
+		m = press(m, "j")
+	}
+	if !strings.Contains(plainView(m), "> b20") {
+		t.Errorf("cursor ref b20 not visible; got:\n%s", plainView(m))
+	}
+}
+
+// TestReadmeKeepsScrollOnResize scrolls a long README and checks that a
+// resize re-wraps it without jumping back to the top.
+func TestReadmeKeepsScrollOnResize(t *testing.T) {
+	var long strings.Builder
+	long.WriteString("# long\n\n")
+	for i := range 200 {
+		fmt.Fprintf(&long, "paragraph %d\n\n", i)
+	}
+	m := newModel(t, func(fs billy.Filesystem) error {
+		return git_util.NewBareRepo(fs, "repo").Write("README.md", long.String()).Commit("docs").Err()
+	}, metadata.Repo{Name: "long", Path: "repo"})
+
+	for range 50 {
+		m = press(m, "j")
+	}
+	if m.readme.YOffset() == 0 {
+		t.Fatal("README did not scroll")
+	}
+	m.SetSize(90, 30)
+	if m.readme.YOffset() == 0 {
+		t.Error("resize scrolled the README back to the top")
 	}
 }
 
@@ -339,65 +514,97 @@ func TestOnlyTabKeysSwitchTabs(t *testing.T) {
 	start := m.tab
 
 	for _, k := range []string{"h", "l"} {
-		m, _ = m.handleKey(keyPress(k))
-		if m.tab != start {
+		if m = press(m, k); m.tab != start {
 			t.Fatalf("%q switched tabs: %d -> %d", k, start, m.tab)
 		}
 	}
-
-	m, cmd := m.handleKey(keyPress("tab"))
-	m = run(m, cmd)
-	if m.tab == start {
+	if m = press(m, "tab"); m.tab == start {
 		t.Fatal("tab did not switch tabs")
 	}
-	m, cmd = m.handleKey(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
-	m = run(m, cmd)
-	if m.tab != start {
+	if m = press(m, "shift+tab"); m.tab != start {
 		t.Fatalf("shift+tab did not return to the start tab; tab = %d", m.tab)
 	}
 }
 
 func TestReadmeTabHiddenWhenAbsent(t *testing.T) {
-	fs := memfs.New()
-	if err := git_util.MultiAuthor(fs, "repo").Err(); err != nil {
-		t.Fatalf("MultiAuthor: %v", err)
-	}
-	r, err := git.Open(fs, "repo")
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	m := New(metadata.Repo{Name: "multi", Path: "repo"}, r, "")
-	m.SetSize(100, 30)
-	m = run(m, m.loadCommitCmd(m.ref))
-	m = run(m, m.loadReadmeCmd(m.ref))
-
+	m := newModel(t, builder(git_util.MultiAuthor), metadata.Repo{Name: "multi", Path: "repo"})
 	if m.showReadme() {
 		t.Fatal("README tab still offered for a repo with no README")
 	}
 	if m.tab == tabReadme {
 		t.Fatalf("active tab still README; want it moved off, got %d", m.tab)
 	}
-	if plain := ansi.Strip(m.View()); strings.Contains(plain, "README") {
+	if plain := plainView(m); strings.Contains(plain, "README") {
 		t.Errorf("view still shows the README tab; got:\n%s", plain)
 	}
 }
 
 func TestRefPickerOpens(t *testing.T) {
-	m := newFileTreeModel(t)
-	m, _ = m.openPicker()
+	m := press(newFileTreeModel(t), "b")
 	if !m.pickerOpen {
 		t.Fatal("picker did not open")
 	}
-	view := m.View()
-	if !strings.Contains(view, "Branches") {
-		t.Errorf("open picker view missing Branches header; got:\n%s", view)
+	if !strings.Contains(plainView(m), "Branches") {
+		t.Errorf("open picker view missing Branches header; got:\n%s", plainView(m))
 	}
 }
 
-func TestCopyRemoteCopiesToClipboard(t *testing.T) {
+func TestCopyRemote(t *testing.T) {
 	m := newFileTreeModel(t)
-	_, cmd := m.copyRemote()
-	if cmd == nil {
-		t.Fatal("copyRemote returned no command (expected a clipboard write)")
+	if _, cmd := m.Update(keyPress("c")); cmd == nil {
+		t.Fatal("c returned no command (expected a clipboard write)")
+	}
+	if !strings.Contains(plainView(m), "c copy remote") {
+		t.Error("footer missing the copy hint")
+	}
+
+	m.remoteAddr = ""
+	if _, cmd := m.Update(keyPress("c")); cmd != nil {
+		t.Error("c without a remote address still produced a command")
+	}
+	if strings.Contains(plainView(m), "copy remote") {
+		t.Error("footer offers copying a remote address that does not exist")
+	}
+}
+
+// TestFallbackToTag opens a repository with a tag but no branches (HEAD names
+// a branch that is gone) and checks that the tag is opened instead of the
+// repository being reported as uninitialized.
+func TestFallbackToTag(t *testing.T) {
+	m := newModel(t, func(fs billy.Filesystem) error {
+		b := git_util.NewBareRepo(fs, "repo").
+			Write("f.txt", "1\n").Commit("tagged commit").Tag("v1")
+		def := b.DefaultBranch()
+		if err := b.Err(); err != nil {
+			return err
+		}
+		return b.Repository().Storer.RemoveReference(plumbing.NewBranchReferenceName(def))
+	}, metadata.Repo{Name: "tag-only", Path: "repo"})
+
+	if m.ref.Full != "refs/tags/v1" {
+		t.Fatalf("ref = %+v, want the fallback tag refs/tags/v1", m.ref)
+	}
+	if m.tipCommit == nil || m.tipCommit.Subject != "tagged commit" {
+		t.Fatalf("tip = %+v, want \"tagged commit\"", m.tipCommit)
+	}
+	if plain := plainView(m); strings.Contains(plain, "not initialized") {
+		t.Errorf("a repository with a tag is reported as uninitialized:\n%s", plain)
+	}
+}
+
+// TestReadmeTooLarge checks that a README over readmeMaxSize is reported by
+// name instead of being rendered.
+func TestReadmeTooLarge(t *testing.T) {
+	m := newModel(t, func(fs billy.Filesystem) error {
+		return git_util.NewBareRepo(fs, "repo").
+			Write("README.md", strings.Repeat("a", readmeMaxSize+1)).
+			Commit("huge readme").Err()
+	}, metadata.Repo{Name: "huge", Path: "repo"})
+
+	if m.tab != tabReadme {
+		t.Fatalf("tab = %d, want README (the file exists, it is just too large)", m.tab)
+	}
+	if plain := plainView(m); !strings.Contains(plain, "README.md is too large to display") {
+		t.Errorf("oversized README not reported; got:\n%s", plain)
 	}
 }

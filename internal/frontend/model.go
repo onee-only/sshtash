@@ -36,6 +36,12 @@ type Options struct {
 	// screen. It is injected by the transport, which knows where repositories
 	// live. When nil, activating a repository does nothing.
 	Open detail.Opener
+
+	// RemoteAddr returns the clone address shown for a repository (copied with
+	// "c" on the detail screen). It is injected by the transport, which knows
+	// how it is reachable. When nil, or when it returns "", no address is
+	// offered.
+	RemoteAddr func(repo metadata.Repo) string
 }
 
 const (
@@ -73,9 +79,14 @@ type Model struct {
 
 	// open produces the git reader for a repository the user activates; nil
 	// disables the detail screen. loaded tracks whether detail currently holds
-	// an opened repository.
-	open   detail.Opener
-	loaded bool
+	// a repository's screen.
+	open       detail.Opener
+	remoteAddr func(repo metadata.Repo) string
+	loaded     bool
+
+	// dark is the terminal background as last reported (assumed dark until
+	// the terminal answers), used to style rendered markdown.
+	dark bool
 
 	tooSmall lipgloss.Style
 }
@@ -93,13 +104,15 @@ func New(opts Options) Model {
 	}
 
 	return Model{
-		width:    opts.Width,
-		height:   opts.Height,
-		screen:   screenHello,
-		hello:    hello.New(opts.Term, opts.Width, opts.Height),
-		index:    index.New(loader),
-		open:     opts.Open,
-		tooSmall: lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Align(lipgloss.Center),
+		width:      opts.Width,
+		height:     opts.Height,
+		screen:     screenHello,
+		hello:      hello.New(opts.Term, opts.Width, opts.Height),
+		index:      index.New(loader),
+		open:       opts.Open,
+		remoteAddr: opts.RemoteAddr,
+		dark:       true,
+		tooSmall:   lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Align(lipgloss.Center),
 	}
 }
 
@@ -124,6 +137,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 
+	case tea.BackgroundColorMsg:
+		// Answer to the hello screen's query; record it for the detail
+		// screen's markdown style, then let the hello screen see it too.
+		m.dark = msg.IsDark()
+		if m.loaded {
+			m.detail.SetDark(m.dark)
+		}
+
 	case hello.DoneMsg:
 		// Advance to the repository index and kick off its initial load now.
 		m.screen = screenIndex
@@ -143,24 +164,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m.updateActive(msg)
 }
 
-// openDetail opens the git reader for the activated repository and switches to
-// the detail screen. If no opener is configured or opening fails, it stays on
-// the index (a failed open simply does nothing rather than disrupting the
-// listing).
+// openDetail switches to the detail screen for the activated repository. The
+// screen opens the repository itself, off the UI goroutine, and reports a
+// failure to open in place. Without an opener activation does nothing.
 func (m Model) openDetail(repo metadata.Repo) (tea.Model, tea.Cmd) {
 	if m.open == nil {
 		return m, nil
 	}
-	g, err := m.open(repo)
-	if err != nil {
-		return m, nil
+	var addr string
+	if m.remoteAddr != nil {
+		addr = m.remoteAddr(repo)
 	}
-
-	// A real transport does not yet provide a clone address, so we hand the
-	// detail screen a stub example built from the repository path. The Copy
-	// binding then has something to put on the clipboard.
-	remoteAddr := fmt.Sprintf("ssh://localhost:23234/%s.git", repo.Path)
-	m.detail = detail.New(repo, g, remoteAddr)
+	m.detail = detail.New(repo, m.open, addr, m.dark)
 	m.detail.SetSize(m.width, m.height)
 	m.screen = screenDetail
 	m.loaded = true
