@@ -28,6 +28,9 @@ const (
 	RefBranch RefKind = iota
 	// RefTag is a tag reference (refs/tags/*), lightweight or annotated.
 	RefTag
+	// RefCommit is a single commit picked by hash rather than through a
+	// branch or tag. Branches and Tags never return it; see CommitRef.
+	RefCommit
 )
 
 // Ref is a named reference the UI can offer for selection: a branch or a tag,
@@ -39,10 +42,10 @@ type Ref struct {
 	// may share it); use Full to identify or resolve the ref.
 	Name string
 	// Full is the unambiguous reference name, e.g. "refs/heads/main" or
-	// "refs/tags/v0.1.0". It is what should be passed to Commit to resolve
-	// the ref.
+	// "refs/tags/v0.1.0", or the full commit hash for a RefCommit. It is
+	// what should be passed to Commit to resolve the ref.
 	Full string
-	// Kind is whether this is a branch or a tag.
+	// Kind is whether this is a branch, a tag or a single commit.
 	Kind RefKind
 	// Hash is the hash of the commit the ref resolved to when listed.
 	Hash string
