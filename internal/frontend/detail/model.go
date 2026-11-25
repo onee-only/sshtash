@@ -17,6 +17,12 @@
 // and every tab then reads that commit. The screen therefore always shows one
 // consistent snapshot, even while the branch moves underneath it; selecting
 // the ref again picks up its new tip.
+//
+// Besides branches and tags, a single commit can be selected: from the History
+// tab. Every move to another revision, a branch or tag picked in the ref
+// picker included, is remembered on a back stack, and esc returns to the
+// previous one as it was left (the same commit, tab, directory and History
+// page); q leaves for the repository list directly.
 package detail
 
 import (
@@ -35,9 +41,28 @@ import (
 // logPageSize is how many commits the History tab shows per page.
 const logPageSize = 50
 
-// BackMsg is emitted when the user leaves the detail screen (q or esc). The
-// parent returns to the repository index.
+// backLimit caps how many previous revisions the back stack remembers; the
+// oldest are dropped first.
+const backLimit = 100
+
+// BackMsg is emitted when the user leaves the detail screen (q, or esc with
+// no previous revision to return to). The parent returns to the repository
+// index.
 type BackMsg struct{}
+
+// revState is a revision as the user left it, kept on the back stack: the
+// selected ref and the commit it was pinned to, the active tab, the Code
+// directory and entry under the cursor, and the History page and commit under
+// the cursor.
+type revState struct {
+	ref        git.Ref
+	rev        string // "" if the ref had not resolved yet
+	tab        tab
+	codePath   string
+	codeEntry  string
+	histPage   int
+	histCommit string
+}
 
 // tab identifies which content tab is active.
 type tab int
@@ -92,6 +117,9 @@ type Model struct {
 	pickerOpen   bool
 	pickerScroll int
 
+	// Previous revisions, most recent last (see revState).
+	back []revState
+
 	// README tab: raw markdown, rendered into the viewport.
 	readme      viewport.Model
 	readmeRaw   string
@@ -123,6 +151,8 @@ type Model struct {
 	pageSize    int // commits per page (logPageSize; overridable in tests)
 	histPage    int // current page index (0-based)
 	histHasNext bool
+	histLoad    int    // page the next first load of the tab requests (a restored page)
+	histSelect  string // commit hash to put the cursor on when the page loads
 
 	width    int
 	height   int
@@ -300,7 +330,12 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 
 	switch msg.String() {
-	case "q", "esc":
+	case "q":
+		return m, leave
+	case "esc":
+		if len(m.back) > 0 {
+			return m.goBack()
+		}
 		return m, leave
 	case "c":
 		return m.copyRemote()
@@ -330,11 +365,9 @@ func leave() tea.Msg { return BackMsg{} }
 func (m Model) handlePickerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	switch msg.String() {
 	case "q":
-		m.pickerOpen = false
-		return m, leave
+		return m.closePicker(), leave
 	case "esc", "b":
-		m.pickerOpen = false
-		return m, nil
+		return m.closePicker(), nil
 	case "up", "k":
 		m.picker = m.picker.move(-1)
 		return m, nil
@@ -342,9 +375,10 @@ func (m Model) handlePickerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.picker = m.picker.move(1)
 		return m, nil
 	case "enter":
-		m.pickerOpen = false
-		if ref, ok := m.picker.selected(); ok {
-			return m.selectRef(ref)
+		ref, ok := m.picker.selected()
+		m = m.closePicker()
+		if ok {
+			return m.jumpTo(ref)
 		}
 		return m, nil
 	}
@@ -359,19 +393,78 @@ func (m Model) openPicker() (Model, tea.Cmd) {
 	return m, nil
 }
 
+// closePicker closes the dropdown.
+func (m Model) closePicker() Model {
+	m.pickerOpen = false
+	return m
+}
+
+// jumpTo moves to another revision, remembering the current one on the back
+// stack so esc can return to it. Choosing the ref already shown re-resolves it
+// (picking up a moved branch) without adding to the stack.
+func (m Model) jumpTo(ref git.Ref) (Model, tea.Cmd) {
+	if m.ref.Full != "" && ref.Full != m.ref.Full {
+		if len(m.back) == backLimit {
+			m.back = append(m.back[:0:0], m.back[1:]...)
+		}
+		m.back = append(m.back, m.snapshot())
+	}
+	return m.selectRef(ref)
+}
+
+// snapshot records the current revision as the user is leaving it.
+func (m Model) snapshot() revState {
+	s := revState{ref: m.ref, rev: m.rev, tab: m.tab, codePath: m.codePath}
+	if m.codeKey == codeKey(m.rev, m.codePath) {
+		if e, ok := m.currentEntry(); ok {
+			s.codeEntry = e.Path
+		}
+	}
+	if m.histRev == m.rev && m.histCursor < len(m.commits) {
+		s.histPage = m.histPage
+		s.histCommit = m.commits[m.histCursor].Hash
+	}
+	return s
+}
+
+// goBack returns to the most recent revision on the back stack, pinned to the
+// same commit it showed (even if its branch has moved since) and with its tab,
+// Code directory and History page restored once they load.
+func (m Model) goBack() (Model, tea.Cmd) {
+	s := m.back[len(m.back)-1]
+	m.back = m.back[:len(m.back)-1]
+
+	pin := s.rev
+	if pin == "" {
+		pin = s.ref.Full
+	}
+	m, cmd := m.pin(s.ref, pin)
+	m.tab = s.tab
+	m.codePath, m.codeSelect = s.codePath, s.codeEntry
+	m.histLoad, m.histSelect = s.histPage, s.histCommit
+	return m, cmd
+}
+
 // selectRef makes ref the active revision and resolves it to the commit it
 // points at now; the tabs load once that commit is known (see loadPinned).
 // Selecting the current ref again re-resolves it, picking up a moved branch.
 func (m Model) selectRef(ref git.Ref) (Model, tea.Cmd) {
+	return m.pin(ref, ref.Full)
+}
+
+// pin makes ref the active revision, resolving rev (its full name, or the
+// commit it was pinned to before) to the commit every tab then reads.
+func (m Model) pin(ref git.Ref, rev string) (Model, tea.Cmd) {
 	if ref.Full != m.ref.Full {
 		m.codePath, m.codeSelect = "", ""
 	}
+	m.histLoad, m.histSelect = 0, ""
 	m.ref = ref
 	m.rev = ""
 	m.tipCommit, m.tipErr = nil, nil
 	// Replies still in flight were requested for the previous revision.
 	m.req.readme, m.req.tree, m.req.log = 0, 0, 0
-	return m, m.resolveCmd(ref.Full)
+	return m, m.resolveCmd(rev)
 }
 
 // loadPinned starts the loads for a freshly pinned revision: the README (so
@@ -474,10 +567,22 @@ func (m Model) handleCodeKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleHistoryKey moves the cursor in the commit list and pages the history
-// forward (right / l) and backward (left / h).
+// handleHistoryKey moves the cursor in the commit list, pages the history
+// forward (right / l) and backward (left / h), and opens the commit under the
+// cursor in the Code tab (enter / space).
 func (m Model) handleHistoryKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	switch msg.String() {
+	case "enter", "space":
+		if m.histRev != m.rev || m.histCursor >= len(m.commits) {
+			return m, nil
+		}
+		hash := m.commits[m.histCursor].Hash
+		if hash == m.rev {
+			return m, nil // already showing this commit
+		}
+		m, cmd := m.jumpTo(git.CommitRef(hash))
+		m.tab = tabCode
+		return m, cmd
 	case "up", "k":
 		if m.histCursor > 0 {
 			m.histCursor--
@@ -521,7 +626,7 @@ func (m *Model) ensureTabLoaded() tea.Cmd {
 		}
 	case tabHistory:
 		if m.histRev != m.rev {
-			return m.loadLogCmd(0)
+			return m.loadLogCmd(m.histLoad)
 		}
 	}
 	return nil
@@ -542,14 +647,21 @@ func (m *Model) applyTree(msg treeLoadedMsg) {
 	m.codeSelect = ""
 }
 
-// applyLog stores a freshly loaded History page, resetting the cursor to the
-// top.
+// applyLog stores a freshly loaded History page, placing the cursor on the
+// commit requested by histSelect (when returning to a revision) or at the top.
 func (m *Model) applyLog(msg logLoadedMsg) {
 	m.commits, m.histErr = msg.commits, msg.err
 	m.histCursor, m.histScroll = 0, 0
 	m.histRev = msg.rev
 	m.histPage = msg.page
 	m.histHasNext = msg.hasNext
+	for i, c := range m.commits {
+		if c.Hash == m.histSelect {
+			m.histCursor = i
+			break
+		}
+	}
+	m.histLoad, m.histSelect = 0, ""
 }
 
 // currentEntry returns the Code entry under the cursor.

@@ -365,13 +365,20 @@ func (m Model) footerView() string {
 		hints = append(hints, "esc back")
 	default:
 		hints = []string{"tab switch", "b branch/tag"}
-		if m.tab == tabHistory && m.multiPage() {
-			hints = append(hints, "←/→ h/l page")
+		if m.tab == tabHistory {
+			hints = append(hints, "enter view rev")
+			if m.multiPage() {
+				hints = append(hints, "←/→ h/l page")
+			}
 		}
 		if m.remoteAddr != "" {
 			hints = append(hints, "c copy remote")
 		}
-		hints = append(hints, "esc back")
+		if len(m.back) > 0 {
+			hints = append(hints, "esc prev rev", "q list")
+		} else {
+			hints = append(hints, "esc back")
+		}
 	}
 	return m.styles.footer.Render(strings.Join(hints, " • "))
 }
