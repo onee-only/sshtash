@@ -126,6 +126,11 @@ var fixtures = func() []fixture {
 			"A hundred and twenty commits on a single line, one a day, so the history runs over several pages and paging through it can be tried.",
 			git_util.LongHistory,
 		},
+		{
+			"long-readme", "long-readme",
+			"A README hundreds of lines long, with tables, lists and code in several languages, so the README view has to scroll.",
+			git_util.LongReadme,
+		},
 	}
 
 	out := make([]fixture, 0, len(specs)+2)

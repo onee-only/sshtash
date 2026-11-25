@@ -6,6 +6,7 @@ package stub
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/onee-only/sshtash/internal/git"
@@ -81,4 +82,38 @@ func TestLongHistory(t *testing.T) {
 	if len(commits) != git_util.LongHistoryCommits {
 		t.Errorf("long-history has %d commits, want %d", len(commits), git_util.LongHistoryCommits)
 	}
+}
+
+// TestLongReadme checks that the long-readme repository's README is the long
+// one, committed whole.
+func TestLongReadme(t *testing.T) {
+	fs, _, err := Build()
+	if errors.Is(err, git_util.ErrGitUnavailable) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	r, err := git.Open(fs, "long-readme")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	entries, err := r.Tree("HEAD", "")
+	if err != nil {
+		t.Fatalf("Tree: %v", err)
+	}
+	for _, e := range entries {
+		if e.Name != "README.md" {
+			continue
+		}
+		content, err := r.Blob(e.Hash, 1<<20)
+		if err != nil {
+			t.Fatalf("Blob: %v", err)
+		}
+		if lines := strings.Count(string(content), "\n"); lines < 300 {
+			t.Errorf("README.md has %d lines, want at least 300", lines)
+		}
+		return
+	}
+	t.Fatal("long-readme has no README.md")
 }

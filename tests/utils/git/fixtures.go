@@ -4,6 +4,7 @@
 package git_util
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -185,6 +186,25 @@ func LongHistory(fs billy.Filesystem, rel string) *Builder {
 		b = b.At(day).Write("CHANGELOG.md", log).Commit(fmt.Sprintf("add changelog entry %d", i))
 	}
 	return b
+}
+
+// longReadme is the README LongReadme commits. It lives in its own file
+// because it is long and full of code fences, which a Go raw string cannot
+// hold.
+//
+//go:embed testdata/long-readme.md
+var longReadme string
+
+// LongReadme builds a repo whose README is several hundred lines of varied
+// Markdown (headings, lists, tables, quotes, task lists and fenced code in
+// several languages), so the README view has to scroll and its rendering can
+// be checked against most of what a real project README uses.
+func LongReadme(fs billy.Filesystem, rel string) *Builder {
+	return NewBareRepo(fs, rel).
+		Write("README.md", longReadme).
+		Write("LICENSE", "MIT License\n").
+		Write("cmd/lantern/main.go", "package main\n\nfunc main() {}\n").
+		Commit("write the README")
 }
 
 // Merge fixtures are the one special case that does not use the go-git Builder.
