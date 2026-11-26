@@ -317,6 +317,9 @@ func TestFileViewMissingAtRevision(t *testing.T) {
 	if !strings.Contains(plainView(m), "kept.txt") {
 		t.Errorf("root listing not shown:\n%s", plainView(m))
 	}
+	if want := "/  · gone/deep/old.txt not found at " + shortHash(m.rev); !strings.Contains(plainView(m), want) {
+		t.Errorf("view lacks %q:\n%s", want, plainView(m))
+	}
 }
 
 // TestFileViewHints checks the hints follow what the file can do.

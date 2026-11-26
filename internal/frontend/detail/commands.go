@@ -4,6 +4,7 @@
 package detail
 
 import (
+	"errors"
 	"strings"
 	"sync/atomic"
 
@@ -75,9 +76,10 @@ type (
 	treeLoadedMsg struct {
 		id      uint64
 		rev     string
-		dir     string
+		dir     string // the directory listed
 		entries []git.TreeEntry
 		err     error
+		missing string // the directory asked for, when it was not found and dir is its nearest ancestor
 	}
 	logLoadedMsg struct {
 		id      uint64
@@ -188,13 +190,31 @@ func (m *Model) loadReadmeCmd() tea.Cmd {
 	}
 }
 
-// loadTreeCmd lists the entries under dir at the pinned revision.
+// loadTreeCmd lists the entries under dir at the pinned revision. A dir the
+// revision does not have is replaced by its nearest ancestor that it does.
 func (m *Model) loadTreeCmd(dir string) tea.Cmd {
 	id := track(&m.req.tree)
 	g, rev := m.git, m.rev
 	return func() tea.Msg {
+		msg := treeLoadedMsg{id: id, rev: rev}
+		msg.dir, msg.entries, msg.err = nearestTree(g, rev, dir)
+		if msg.dir != dir {
+			msg.missing = dir
+		}
+		return msg
+	}
+}
+
+// nearestTree lists dir at rev or, if rev does not have it, its nearest
+// ancestor that it does, returning the directory listed. Errors other than a
+// missing path are returned as they are, for dir itself.
+func nearestTree(g Git, rev, dir string) (string, []git.TreeEntry, error) {
+	for {
 		entries, err := g.Tree(rev, dir)
-		return treeLoadedMsg{id: id, rev: rev, dir: dir, entries: entries, err: err}
+		if dir == "" || !errors.Is(err, git.ErrPathNotFound) {
+			return dir, entries, err
+		}
+		dir = parentDir(dir)
 	}
 }
 

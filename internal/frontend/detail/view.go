@@ -261,6 +261,9 @@ func (m Model) codeView(height int) string {
 	}
 
 	crumb := m.styles.dim.Render("/" + m.codePath)
+	if m.codeMissing != "" {
+		crumb += m.styles.dim.Render("  · " + m.missingNote())
+	}
 	listH := m.codeListHeight()
 
 	lines, _, _ := m.codeLines()
@@ -268,6 +271,16 @@ func (m Model) codeView(height int) string {
 		return lipgloss.JoinVertical(lipgloss.Left, crumb, fitHeight(m.styles.dim.Render("(empty)"), listH))
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, crumb, strings.Join(window(lines, m.codeScroll, listH), "\n"))
+}
+
+// missingNote says which path the revision lacks, relative to the directory
+// shown in its place.
+func (m Model) missingNote() string {
+	rel := m.codeMissing
+	if m.codePath != "" {
+		rel = strings.TrimPrefix(rel, m.codePath+"/")
+	}
+	return rel + " not found at " + shortHash(m.rev)
 }
 
 // codeListHeight is how many listing rows fit under the breadcrumb.

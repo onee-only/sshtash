@@ -160,7 +160,10 @@ func (m *Model) loadFileCmd() tea.Cmd {
 		}
 		if entry == nil {
 			msg.missing = true
-			msg.dir = existingDir(g, rev, parentDir(p), err == nil)
+			msg.dir = parentDir(p)
+			if err != nil { // the directory is gone too
+				msg.dir, _, _ = nearestTree(g, rev, msg.dir)
+			}
 			return msg
 		}
 		msg.entry = *entry
@@ -171,21 +174,6 @@ func (m *Model) loadFileCmd() tea.Cmd {
 	}
 }
 
-// existingDir returns dir, or its nearest ancestor, that exists at rev. known
-// says dir itself is already known to exist.
-func existingDir(g Git, rev, dir string, known bool) string {
-	if known {
-		return dir
-	}
-	for dir != "" {
-		dir = parentDir(dir)
-		if _, err := g.Tree(rev, dir); err == nil {
-			return dir
-		}
-	}
-	return ""
-}
-
 // applyFile stores a loaded file and lays it out in the viewport. A file
 // that no longer exists closes the view, listing its nearest existing
 // directory in the Code tab.
@@ -194,6 +182,7 @@ func (m Model) applyFile(msg fileLoadedMsg) (Model, tea.Cmd) {
 		m.stopHighlight()
 		m.file = fileState{}
 		m.tab = tabCode
+		m.codeMissing = msg.path
 		return m.showInCode(msg.dir, childOn(msg.dir, msg.path))
 	}
 

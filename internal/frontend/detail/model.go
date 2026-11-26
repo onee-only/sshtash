@@ -152,6 +152,7 @@ type Model struct {
 	codeKey     string // codeKey(rev, dir) the listing was loaded for
 	codeErr     error
 	codeSelect  string // entry path to put the cursor on when the listing loads
+	codeMissing string // path the revision lacks, shown as a note until the next key
 
 	// History tab: one page of the commit log at a time, served by the
 	// pinned revision's pager.
@@ -387,6 +388,7 @@ func (m Model) uninitialized() bool {
 // handleKey routes a key press, first to the picker when it is open, then to
 // screen-level shortcuts, then to the active tab's content.
 func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	m.codeMissing = "" // a note on a missing path lasts until the next key
 	if m.pickerOpen {
 		return m.handlePickerKey(msg)
 	}
@@ -773,8 +775,15 @@ func (m *Model) ensureTabLoaded() tea.Cmd {
 
 // applyTree stores a loaded directory listing, placing the cursor on the
 // entry requested by codeSelect (the directory just left) or at the top.
+//
+// A listing of an ancestor in place of a missing directory moves the Code tab
+// there, with the cursor on the way to the missing one and a note saying so.
 func (m *Model) applyTree(msg treeLoadedMsg) {
 	m.codeEntries, m.codeErr = msg.entries, msg.err
+	if msg.missing != "" {
+		m.codePath, m.codeMissing = msg.dir, msg.missing
+		m.codeSelect = childOn(msg.dir, msg.missing)
+	}
 	m.codeKey = codeKey(msg.rev, msg.dir)
 	m.codeCursor, m.codeScroll = 0, 0
 	for i, e := range m.codeEntries {
