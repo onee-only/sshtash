@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -68,6 +69,9 @@ type fileState struct {
 	// narrow is whether the viewport's blame column was laid out without the
 	// author, so a resize across blameWideMin lays it out again.
 	narrow bool
+	// pad is appended to the widest line while lines do not wrap, so the
+	// viewport lets it scroll to the line's end (see sidePad).
+	pad string
 
 	fileContent // the loaded content; the zero value while it loads
 }
@@ -80,6 +84,7 @@ type fileContent struct {
 	kind   fileKind
 	size   int          // bytes
 	lines  []string     // text lines, tabs expanded (fileText)
+	widest int          // the index of the widest line
 	raw    string       // the text as stored, kept for Markdown rendering
 	target string       // the symlink target, or the submodule's commit
 	lexer  chroma.Lexer // the text's language; nil when it is not highlighted
@@ -223,6 +228,7 @@ func readContent(key, p string, e git.TreeEntry, data []byte, err error) fileCon
 		text := string(data)
 		f.kind = fileText
 		f.lines = textLines(text)
+		f.widest = widestLine(f.lines)
 		f.lexer = highlight.Detect(p, text)
 		if isMarkdown(p) {
 			f.raw = text
@@ -435,11 +441,37 @@ func (m *Model) layoutFile(reset bool) {
 		if f.colored != nil {
 			lines = f.colored
 		}
+		if f.pad = sidePad(vp, f.wrap); f.pad != "" {
+			lines = slices.Clone(lines)
+			lines[f.widest] += f.pad
+		}
 		vp.SetContentLines(lines)
 	default:
 		vp.SetContent(m.styles.dim.Render(fileNote(f)))
 	}
 	vp.SetYOffset(y)
+}
+
+// sidePad is what to append to the widest line so the viewport can scroll to
+// its end: the viewport stops sideways scrolling once the widest line's end
+// reaches the viewport's right edge less the gutter's width, which hides the
+// last cells of the line. Wrapped lines need none.
+func sidePad(vp *viewport.Model, wrap bool) string {
+	if wrap || vp.LeftGutterFunc == nil {
+		return ""
+	}
+	return strings.Repeat(" ", ansi.StringWidth(vp.LeftGutterFunc(viewport.GutterContext{})))
+}
+
+// widestLine is the index of the widest of lines, the first of equals.
+func widestLine(lines []string) int {
+	widest, most := 0, -1
+	for i, l := range lines {
+		if w := ansi.StringWidth(l); w > most {
+			widest, most = i, w
+		}
+	}
+	return widest
 }
 
 // lineNumbers is the gutter for a text file of total lines: right-aligned

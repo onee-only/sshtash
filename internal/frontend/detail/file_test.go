@@ -498,3 +498,24 @@ func TestHelpKeyTypedInHashBox(t *testing.T) {
 		t.Errorf("help open %v, input %q; want ? typed into the box", m.helpOpen, m.hashInput.Value())
 	}
 }
+
+// TestFileViewPanReachesLineEnd checks the widest line of long.txt can be
+// scrolled to its end despite the gutter (see sidePad).
+func TestFileViewPanReachesLineEnd(t *testing.T) {
+	if m := panRight(openPath(t, newFileKindsModel(t), "src/long.txt")); !panAtEnd(m) {
+		t.Errorf("panned to the end: %q, want the line's last digits", lineWith(m, "2 │"))
+	}
+}
+
+// panRight pans the file view far enough right to reach long.txt's end.
+func panRight(m Model) Model {
+	for range 60 {
+		m = press(m, "l")
+	}
+	return m
+}
+
+// panAtEnd reports whether the view shows the end of long.txt's long line.
+func panAtEnd(m Model) bool {
+	return strings.HasSuffix(strings.TrimRight(lineWith(m, "2 │"), " "), "0123456789")
+}
