@@ -83,10 +83,12 @@ func TestBlameRunsGroupLines(t *testing.T) {
 	if l := lineWith(m, "func main() {"); !strings.HasPrefix(l, greeting) {
 		t.Errorf("first line of the run = %q, want it labelled %s", l, greeting)
 	}
+	m = press(m, "G") // the cursor would label the first line otherwise kept
 	guide := strings.Repeat(" ", blameWidth(false)-len(" │ ")-1) + " │ "
 	if l := lineWith(m, `println("hi")`); !strings.HasPrefix(l, "│"+guide) {
 		t.Errorf("middle line of the run = %q, want the guide", l)
 	}
+	m = press(m, "k")
 	if l := lineWith(m, "5 │ }"); !strings.HasPrefix(l, "└"+guide) {
 		t.Errorf("last line of the run = %q, want the guide's end", l)
 	}
@@ -102,6 +104,72 @@ func TestBlameOffForOtherFile(t *testing.T) {
 	}
 	if l := lineWith(m, "package main"); !strings.HasPrefix(l, "1 │") {
 		t.Errorf("next file has a blame column: %q", l)
+	}
+}
+
+// TestBlameCursor checks the arrows move a cursor over the lines while blame
+// is shown, its line showing its commit even inside a run, and the view
+// follows it.
+func TestBlameCursor(t *testing.T) {
+	m := press(openPath(t, newMultiAuthorModel(t), "poem.txt"), "a")
+	if m.file.line != 0 {
+		t.Fatalf("cursor on line %d, want the top line", m.file.line)
+	}
+	m = press(m, "j", "j")
+	if m.file.line != 2 {
+		t.Fatalf("cursor on line %d after j j, want 2", m.file.line)
+	}
+	// Line three is in the run that starts on line one, so only the cursor
+	// labels it.
+	if l := lineWith(m, "│ line three"); !strings.HasPrefix(l, hashOf(t, m, "alice writes the poem")+" Alice") {
+		t.Errorf("cursor row = %q, want its commit", l)
+	}
+	if l := lineWith(m, "│ line one"); !strings.HasPrefix(l, hashOf(t, m, "alice writes the poem")) {
+		t.Errorf("first row = %q, still want the run's label", l)
+	}
+	if m = press(m, "k", "k", "k"); m.file.line != 0 {
+		t.Errorf("cursor on line %d past the top, want 0", m.file.line)
+	}
+	if footer := lineWith(m, "esc/q close"); !strings.Contains(footer, "enter open commit") || !strings.Contains(footer, "↑/↓ line") {
+		t.Errorf("hints = %q, want the cursor's keys", footer)
+	}
+
+	m = openPath(t, newModel(t, moveFixture, metadata.Repo{Name: "move", Path: "repo"}), "kept.txt")
+	m = press(jumpToTag(t, m), "a", "G") // 100 lines at the tag
+	if m.file.line != 99 || !strings.Contains(plainView(m), "100 │ ") {
+		t.Errorf("G: cursor on line %d, want the last one in view:\n%s", m.file.line, plainView(m))
+	}
+	if m = press(m, "g"); m.file.line != 0 || m.fileVP.YOffset() != 0 {
+		t.Errorf("g: cursor on line %d at offset %d, want the top", m.file.line, m.fileVP.YOffset())
+	}
+}
+
+// TestBlameOpensCommit checks enter on a line moves to the commit that last
+// changed it, showing the same file with blame on and the cursor kept, and
+// that going back restores the blamed file as it was.
+func TestBlameOpensCommit(t *testing.T) {
+	m := press(openPath(t, newMultiAuthorModel(t), "poem.txt"), "a", "j")
+	head := m.rev
+	bob := hashOf(t, m, "bob edits line two")
+	m = press(m, "enter")
+	if git.ShortHash(m.rev) != bob || m.file.path != "poem.txt" || !m.fileLoaded() {
+		t.Fatalf("at %s with %q open (loaded %v), want poem.txt at bob's commit %s", git.ShortHash(m.rev), m.file.path, m.fileLoaded(), bob)
+	}
+	if !m.blameShown() || !m.file.blamed || m.file.line != 1 {
+		t.Fatalf("blame shown %v blamed %v, cursor %d; want blame on and the cursor on line 1", m.blameShown(), m.file.blamed, m.file.line)
+	}
+	if strings.Contains(plainView(m), "line four") {
+		t.Error("the file shows a line added after the commit")
+	}
+
+	// Bob's commit is the one shown now: nowhere to go.
+	if m = press(m, "space"); git.ShortHash(m.rev) != bob || !strings.Contains(lineWith(m, "/poem.txt"), "Already at "+bob) {
+		t.Errorf("space on the shown commit: at %s, path line %q", git.ShortHash(m.rev), lineWith(m, "/poem.txt"))
+	}
+
+	m = press(m, "esc", "esc")
+	if m.rev != head || m.file.path != "poem.txt" || !m.blameShown() || m.file.line != 1 {
+		t.Errorf("back at %s with %q, blame %v, cursor %d; want the blamed file as left", git.ShortHash(m.rev), m.file.path, m.blameShown(), m.file.line)
 	}
 }
 

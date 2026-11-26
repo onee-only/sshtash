@@ -67,6 +67,7 @@ type revState struct {
 	filePath   string // the open file, "" when none
 	fileLine   int    // the open file's first visible line
 	fileBlame  bool   // the open file showed its blame
+	fileCursor int    // the open file's blame cursor line
 }
 
 // tab identifies which content tab is active.
@@ -588,7 +589,7 @@ func (m Model) snapshot() revState {
 		if m.fileLoaded() {
 			s.fileLine = m.fileVP.YOffset()
 		}
-		s.fileBlame = m.file.blame
+		s.fileBlame, s.fileCursor = m.file.blame, m.file.line
 	}
 	return s
 }
@@ -608,7 +609,7 @@ func (m Model) goBack() (Model, tea.Cmd) {
 	m.tab = s.tab
 	m.codePath, m.codeSelect = s.codePath, s.codeEntry
 	m.histLoad, m.histSelect = s.histPage, s.histCommit
-	m.file = fileState{path: s.filePath, restore: s.fileLine, blame: s.fileBlame}
+	m.file = fileState{path: s.filePath, restore: s.fileLine, blame: s.fileBlame, line: s.fileCursor}
 	return m, cmd
 }
 

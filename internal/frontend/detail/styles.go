@@ -38,8 +38,9 @@ type styles struct {
 	entryDate lipgloss.Style // commit dates in History, fainter than subjects
 	cursor    lipgloss.Style // the row cursor marker
 
-	filePath   lipgloss.Style // the open file's path, in place of the tab bar
-	lineNumber lipgloss.Style // the file view's line number gutter
+	filePath    lipgloss.Style // the open file's path, in place of the tab bar
+	lineNumber  lipgloss.Style // the file view's line number gutter
+	blameCursor lipgloss.Style // the blame column on the cursor's line
 
 	findHit     lipgloss.Style // a match of the file view's find
 	findCurrent lipgloss.Style // the current match
@@ -123,6 +124,9 @@ func defaultStyles() styles {
 			Bold(true),
 		lineNumber: lipgloss.NewStyle().
 			Foreground(subtle),
+		blameCursor: lipgloss.NewStyle().
+			Foreground(palette.Bright).
+			Background(accent),
 
 		findHit: lipgloss.NewStyle().
 			Foreground(palette.Bright).

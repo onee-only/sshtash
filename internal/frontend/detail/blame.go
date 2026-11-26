@@ -26,7 +26,11 @@ import (
 // at another revision of the same file.
 //
 // While the column is shown, find and rendering Markdown are not offered:
-// blame has to be turned off first.
+// blame has to be turned off first. The arrows move a cursor over the lines
+// rather than scroll, and the cursor's line always shows its commit,
+// highlighted. enter (or space) moves to that commit, keeping the file, the
+// cursor and blame on; esc then comes back as on any move to another
+// revision.
 
 const (
 	// blameAuthorWidth is how many columns the author's name gets.
@@ -115,6 +119,118 @@ func (m *Model) toggleBlame() {
 		m.fileVP.GotoTop()
 	}
 	m.layoutFile(true)
+	if m.file.blame {
+		m.moveCursor(m.topLine())
+	}
+}
+
+// handleBlameKey handles the keys that act on the blame cursor; ok is false
+// for the others.
+func (m Model) handleBlameKey(msg tea.KeyPressMsg) (_ Model, _ tea.Cmd, ok bool) {
+	line, page := m.file.line, max(m.fileVP.Height(), 1)
+	switch msg.String() {
+	case "up", "k":
+		line--
+	case "down", "j":
+		line++
+	case "pgup":
+		line -= page
+	case "pgdown":
+		line += page
+	case "ctrl+u":
+		line -= max(page/2, 1)
+	case "ctrl+d":
+		line += max(page/2, 1)
+	case "g", "home":
+		line = 0
+	case "G", "end":
+		line = len(m.file.lines) - 1
+	case "enter", "space":
+		m, cmd := m.openBlamed()
+		return m, cmd, true
+	case ":", "r":
+		// Find and rendering would hide the column; it goes first.
+		if msg.String() == ":" || m.file.markdown() {
+			m.fileNotice = "Turn blame off (a) first."
+		}
+		return m, nil, true
+	default:
+		return m, nil, false
+	}
+	m.moveCursor(line)
+	return m, nil, true
+}
+
+// moveCursor puts the blame cursor on line, within the file, and scrolls it
+// into view.
+func (m *Model) moveCursor(line int) {
+	m.file.line = max(min(line, len(m.file.lines)-1), 0)
+	m.fileVP.LeftGutterFunc = m.textGutter()
+	m.revealCursor()
+}
+
+// revealCursor scrolls the view as little as it takes to show the blame
+// cursor's line, all its rows when it wraps and fits.
+func (m *Model) revealCursor() {
+	if !m.blameShown() {
+		return
+	}
+	vp, l := &m.fileVP, m.file.line
+	start, end, total := l, l, len(m.file.lines)
+	if starts := m.rowStarts(); starts != nil {
+		total = starts[len(starts)-1] + m.lineRows(len(starts)-1)
+		start = starts[l]
+		end = start + m.lineRows(l) - 1
+	}
+	vp.SetYOffset(follow(vp.YOffset(), start, end, total, vp.Height()))
+}
+
+// lineRows is how many rows line i of the open file wraps to.
+func (m Model) lineRows(i int) int {
+	cw := m.contentWidth()
+	return max(1, (ansi.StringWidth(m.file.lines[i])+cw-1)/cw)
+}
+
+// topLine is the line at the top of the file view.
+func (m Model) topLine() int {
+	y := m.fileVP.YOffset()
+	starts := m.rowStarts()
+	if starts == nil {
+		return y
+	}
+	return max(sort.Search(len(starts), func(i int) bool { return starts[i] > y })-1, 0)
+}
+
+// blameHunk is the hunk of the open file's blame that line i is in.
+func (m Model) blameHunk(i int) (git.BlameHunk, bool) {
+	return hunkAt(m.file.hunks, i)
+}
+
+// hunkAt is the hunk of hunks, in line order, that line i is in.
+func hunkAt(hunks []git.BlameHunk, i int) (git.BlameHunk, bool) {
+	j := sort.Search(len(hunks), func(j int) bool { return hunks[j].Start+hunks[j].Count > i })
+	if j == len(hunks) || hunks[j].Start > i {
+		return git.BlameHunk{}, false
+	}
+	return hunks[j], true
+}
+
+// openBlamed moves to the commit that last changed the cursor's line, showing
+// the file there with blame still on. The cursor and the scroll position are
+// kept, as near as the file at that commit allows.
+func (m Model) openBlamed() (Model, tea.Cmd) {
+	h, ok := m.blameHunk(m.file.line)
+	if !ok {
+		return m, nil
+	}
+	if h.Commit == m.rev {
+		m.fileNotice = "Already at " + git.ShortHash(h.Commit) + "."
+		return m, nil
+	}
+	y := m.fileVP.YOffset()
+	m, cmd := m.jumpTo(git.CommitRef(h.Commit))
+	m.file.restore = y
+	return m, cmd
 }
 
 // kindName names a kind of file that is not text, for notes.
@@ -149,9 +265,11 @@ func blameWidth(narrow bool) int {
 // blameLabel is the blame column for line i of the open file. The first line
 // of each run of lines one commit last changed names the commit; the rest of
 // the run hangs off it on a guide, "│" down to a "└" on its last line, so a
-// run reads as one block. soft is a wrapped continuation row of the line,
-// which only carries the guide on. hunks are in line order.
-func (m Model) blameLabel(hunks []git.BlameHunk, i int, soft, narrow bool) string {
+// run reads as one block. On the cursor's line the column names the line's
+// commit wherever its run starts, highlighted. soft is a wrapped
+// continuation row of the line, which only carries the guide on. hunks are
+// in line order.
+func (m Model) blameLabel(hunks []git.BlameHunk, i int, soft, narrow, cursor bool) string {
 	width := blameWidth(narrow) - len(" │ ")
 	rule := m.styles.lineNumber.Render(" │ ")
 	h, ok := hunkAt(hunks, i)
@@ -160,6 +278,17 @@ func (m Model) blameLabel(hunks []git.BlameHunk, i int, soft, narrow bool) strin
 		return m.styles.lineNumber.Render(mark) + strings.Repeat(" ", width-1) + rule
 	}
 	switch {
+	case cursor && !soft:
+		text := ""
+		if ok {
+			text = git.ShortHash(h.Commit) + " "
+			if !narrow {
+				author := widget.Truncate(h.Author, blameAuthorWidth)
+				text += author + strings.Repeat(" ", blameAuthorWidth-ansi.StringWidth(author)) + " "
+			}
+			text += h.When.Format(dateLayout)
+		}
+		return m.styles.blameCursor.Render(text+strings.Repeat(" ", width-ansi.StringWidth(text))) + rule
 	case !ok, soft && i == last:
 		return strings.Repeat(" ", width) + rule
 	case soft, i > h.Start && i < last:
@@ -173,15 +302,6 @@ func (m Model) blameLabel(hunks []git.BlameHunk, i int, soft, narrow bool) strin
 		out += m.styles.entryFile.Render(author) + strings.Repeat(" ", blameAuthorWidth-ansi.StringWidth(author)) + " "
 	}
 	return out + m.styles.entryDate.Render(h.When.Format(dateLayout)) + rule
-}
-
-// hunkAt is the hunk of hunks, in line order, that line i is in.
-func hunkAt(hunks []git.BlameHunk, i int) (git.BlameHunk, bool) {
-	j := sort.Search(len(hunks), func(j int) bool { return hunks[j].Start+hunks[j].Count > i })
-	if j == len(hunks) || hunks[j].Start > i {
-		return git.BlameHunk{}, false
-	}
-	return hunks[j], true
 }
 
 // blameInfo is the blame's state for the path line: "" once it is shown (or

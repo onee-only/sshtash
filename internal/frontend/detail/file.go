@@ -65,9 +65,10 @@ type fileState struct {
 
 	wrap     bool // soft-wrap long lines instead of scrolling sideways
 	rendered bool // show Markdown rendered rather than as source
-	// blame is whether the blame column is on (see blame.go). It is kept
-	// across revisions, not files.
+	// blame is whether the blame column is on (see blame.go), and line the
+	// line its cursor is on. Both are kept across revisions, not files.
 	blame   bool
+	line    int
 	restore int // line to scroll to once the content loads (going back)
 	// narrow is whether the viewport's blame column was laid out without the
 	// author, so a resize across blameWideMin lays it out again.
@@ -262,9 +263,11 @@ func (m Model) applyFile(msg fileLoadedMsg) (Model, tea.Cmd) {
 	}
 	m.stopHighlight()
 	m.file.fileContent = msg.content
+	m.file.line = max(min(m.file.line, len(m.file.lines)-1), 0)
 	m.layoutFile(true)
 	m.fileVP.SetYOffset(m.file.restore)
 	m.file.restore = 0
+	m.revealCursor()
 	return m, nil
 }
 
@@ -442,11 +445,8 @@ func (m *Model) layoutFile(reset bool) {
 		// shown.
 		vp.SetContent(f.md)
 	case f.kind == fileText:
-		vp.LeftGutterFunc = m.lineNumbers(len(f.lines))
-		if m.blameShown() {
-			f.narrow = m.blameNarrow()
-			vp.LeftGutterFunc = m.blameGutter(f.hunks, f.narrow, vp.LeftGutterFunc)
-		}
+		f.narrow = m.blameNarrow()
+		vp.LeftGutterFunc = m.textGutter()
 		vp.SoftWrap = f.wrap
 		if !f.wrap {
 			vp.SetHorizontalStep(fileHorizontalStep)
@@ -506,10 +506,16 @@ func (m Model) lineNumbers(total int) viewport.GutterFunc {
 	}
 }
 
-// blameGutter puts the blame column in front of the gutter numbers draws.
-func (m Model) blameGutter(hunks []git.BlameHunk, narrow bool, numbers viewport.GutterFunc) viewport.GutterFunc {
+// textGutter is the gutter of a text file: the line numbers, led by the blame
+// column when it is shown.
+func (m Model) textGutter() viewport.GutterFunc {
+	numbers := m.lineNumbers(len(m.file.lines))
+	if !m.blameShown() {
+		return numbers
+	}
+	hunks, narrow, cursor := m.file.hunks, m.file.narrow, m.file.line
 	return func(c viewport.GutterContext) string {
-		return m.blameLabel(hunks, c.Index, c.Soft, narrow) + numbers(c)
+		return m.blameLabel(hunks, c.Index, c.Soft, narrow, c.Index == cursor) + numbers(c)
 	}
 }
 
@@ -538,6 +544,11 @@ func fileNote(f *fileState) string {
 
 // handleFileKey scrolls the file view and toggles its display modes.
 func (m Model) handleFileKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	if m.blameShown() {
+		if m, cmd, ok := m.handleBlameKey(msg); ok {
+			return m, cmd
+		}
+	}
 	vp := &m.fileVP
 	switch msg.String() {
 	case "up", "k":
@@ -568,20 +579,12 @@ func (m Model) handleFileKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "a":
 		m.toggleBlame()
 	case ":":
-		if m.blameShown() {
-			m.fileNotice = "Turn blame off (a) first."
-			return m, nil
-		}
 		return m.startFind()
 	case "n":
 		m.moveHit(1)
 	case "N":
 		m.moveHit(-1)
 	case "r":
-		if m.blameShown() && m.file.markdown() {
-			m.fileNotice = "Turn blame off (a) first."
-			return m, nil
-		}
 		if m.fileLoaded() && m.file.markdown() {
 			m.file.rendered = !m.file.rendered
 			if m.file.rendered {
@@ -721,6 +724,9 @@ func (m Model) fileView(height int) string {
 // fileHints are the key hints for the file view.
 func (m Model) fileHints() []keyhint.Binding {
 	hints := []keyhint.Binding{keyhint.Bind("↑/↓", "scroll")}
+	if m.blameShown() {
+		hints = []keyhint.Binding{keyhint.Bind("↑/↓", "line"), keyhint.Bind("enter", "open commit").Dropped(1)}
+	}
 	loaded := m.fileLoaded()
 	text := loaded && m.file.kind == fileText
 	if loaded && m.file.scrollsSideways() {
