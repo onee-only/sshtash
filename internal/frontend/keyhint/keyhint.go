@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+
+	"github.com/onee-only/sshtash/internal/frontend/util/palette"
 )
 
 // Binding is a key (or several, as "↑/k") and what it does.
@@ -32,11 +34,10 @@ type Styles struct {
 
 // DefaultStyles returns the standard key hint styling.
 func DefaultStyles() Styles {
-	subtle := lipgloss.Color("8") // bright black / gray
 	return Styles{
 		Key:  lipgloss.NewStyle().Bold(true),
-		Desc: lipgloss.NewStyle().Foreground(subtle),
-		Sep:  lipgloss.NewStyle().Foreground(subtle).Faint(true),
+		Desc: lipgloss.NewStyle().Foreground(palette.Subtle),
+		Sep:  lipgloss.NewStyle().Foreground(palette.Subtle).Faint(true),
 	}
 }
 

@@ -10,6 +10,7 @@ package hello
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -17,6 +18,8 @@ import (
 	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/onee-only/sshtash/internal/frontend/util/palette"
 )
 
 // DoneMsg is emitted when the user accepts the diagnostics screen (enter). The
@@ -64,12 +67,12 @@ type styles struct {
 
 func defaultStyles() styles {
 	return styles{
-		title:     lipgloss.NewStyle().Foreground(lipgloss.Color("10")).Bold(true).Padding(0, 1),
-		key:       lipgloss.NewStyle().Foreground(lipgloss.Color("8")),
-		value:     lipgloss.NewStyle().Foreground(lipgloss.Color("15")),
-		supported: lipgloss.NewStyle().Foreground(lipgloss.Color("10")),
-		pending:   lipgloss.NewStyle().Foreground(lipgloss.Color("8")).Italic(true),
-		hint:      lipgloss.NewStyle().Foreground(lipgloss.Color("12")),
+		title:     lipgloss.NewStyle().Foreground(palette.Green).Bold(true).Padding(0, 1),
+		key:       lipgloss.NewStyle().Foreground(palette.Subtle),
+		value:     lipgloss.NewStyle().Foreground(palette.Bright),
+		supported: lipgloss.NewStyle().Foreground(palette.Green),
+		pending:   lipgloss.NewStyle().Foreground(palette.Subtle).Italic(true),
+		hint:      lipgloss.NewStyle().Foreground(palette.Accent),
 	}
 }
 
@@ -77,15 +80,7 @@ func defaultStyles() styles {
 // front (e.g. from the SSH PTY); they are refined by terminal queries and
 // resize events.
 func New(term string, width, height int) Model {
-	return Model{
-		term:         term,
-		width:        width,
-		height:       height,
-		background:   "",
-		colorProfile: "",
-		version:      "",
-		styles:       defaultStyles(),
-	}
+	return Model{term: term, width: width, height: height, styles: defaultStyles()}
 }
 
 // Init issues the terminal capability queries. Their answers arrive later as
@@ -141,7 +136,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		switch {
 		case m.kittyGraphics:
 			m.graphics = "OK (kitty)"
-		case containsInt(msg, 4): // DA1 attribute 4 == Sixel graphics.
+		case slices.Contains(msg, 4): // DA1 attribute 4 == Sixel graphics.
 			m.graphics = "OK (sixel)"
 		default:
 			m.graphics = "NO SUPPORT"
@@ -168,10 +163,11 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	return m, nil
 }
 
+// pending is how a value still being queried is shown.
+const pending = "(querying…)"
+
 // View renders the diagnostics table.
 func (m Model) View() string {
-	pending := m.styles.pending.Render("(querying…)")
-
 	term := m.term
 	if term == "" {
 		term = m.styles.pending.Render("(unknown)")
@@ -184,44 +180,43 @@ func (m Model) View() string {
 		term += " " + m.styles.key.Render("("+m.version+")")
 	}
 
-	bg := pending
-	if m.background != "" {
-		bg = m.styles.value.Render(m.background)
-	}
-	profile := pending
-	if m.colorProfile != "" {
-		profile = m.styles.value.Render(m.colorProfile)
-	}
-	rows := [][2]string{
-		{"Terminal", term},
-		{"Size", m.styles.value.Render(fmt.Sprintf("%d×%d", m.width, m.height))},
-		{"Background", bg},
-		{"Color profile", profile},
-	}
-
-	caps := [][2]string{
-		{"Graphics", m.capValue(m.graphics)},
-		{"Keyboard", m.capValue(m.keyboard)},
-		{"Sync output", m.capValue(m.sync)},
-		{"Hyperlink", m.capValue(m.hyperlinkSupport())},
-	}
-
-	var lines []string
-	lines = append(lines, m.styles.title.Render("TTY diagnostics"), "")
-	for _, r := range rows {
-		key := m.styles.key.Width(16).Render(r[0])
-		lines = append(lines, "  "+key+r[1])
-	}
+	lines := []string{m.styles.title.Render("TTY diagnostics"), ""}
+	lines = append(lines, m.table(
+		"Terminal", term,
+		"Size", m.styles.value.Render(fmt.Sprintf("%d×%d", m.width, m.height)),
+		"Background", m.queried(m.background),
+		"Color profile", m.queried(m.colorProfile),
+	)...)
 	lines = append(lines, "", "  "+m.styles.key.Render("Color Palette"))
 	lines = append(lines, m.paletteView()...)
 	lines = append(lines, "", "  "+m.styles.key.Render("Capabilities"))
-	for _, c := range caps {
-		key := m.styles.key.Width(16).Render(c[0])
-		lines = append(lines, "  "+key+c[1])
-	}
+	lines = append(lines, m.table(
+		"Graphics", m.capValue(m.graphics),
+		"Keyboard", m.capValue(m.keyboard),
+		"Sync output", m.capValue(m.sync),
+		"Hyperlink", m.capValue(m.hyperlinkSupport()),
+	)...)
 	lines = append(lines, "", m.styles.hint.Render("  Press enter or space to continue."))
 
 	return lipgloss.JoinVertical(lipgloss.Left, lines...)
+}
+
+// table renders key, value pairs as indented rows with the values aligned.
+func (m Model) table(pairs ...string) []string {
+	key := m.styles.key.Width(16)
+	rows := make([]string, 0, len(pairs)/2)
+	for i := 0; i+1 < len(pairs); i += 2 {
+		rows = append(rows, "  "+key.Render(pairs[i])+pairs[i+1])
+	}
+	return rows
+}
+
+// queried styles a value answered by a terminal query, or the pending note.
+func (m Model) queried(v string) string {
+	if v == "" {
+		return m.styles.pending.Render(pending)
+	}
+	return m.styles.value.Render(v)
 }
 
 // capValue styles a capability result: dim italic while pending, green when
@@ -229,7 +224,7 @@ func (m Model) View() string {
 func (m Model) capValue(v string) string {
 	switch {
 	case v == "":
-		return m.styles.pending.Render("(querying…)")
+		return m.styles.pending.Render(pending)
 	case strings.HasPrefix(v, "OK"):
 		return m.styles.supported.Render(v)
 	default:
@@ -259,16 +254,6 @@ func (m Model) hyperlinkSupport() string {
 		}
 	}
 	return "NO SUPPORT"
-}
-
-// containsInt reports whether xs contains x.
-func containsInt(xs []int, x int) bool {
-	for _, v := range xs {
-		if v == x {
-			return true
-		}
-	}
-	return false
 }
 
 // paletteView renders the 16 ANSI colors as a fastfetch-style swatch: the eight

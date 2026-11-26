@@ -7,6 +7,8 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
+	"github.com/onee-only/sshtash/internal/frontend/util/palette"
+	"github.com/onee-only/sshtash/internal/frontend/util/widget"
 )
 
 // itemStyles bundles the lipgloss styles used to render a single row.
@@ -18,33 +20,25 @@ type itemStyles struct {
 	updated lipgloss.Style
 }
 
-// styles holds all styling for the repo index model. Kept in one place so the
-// look can be tweaked (and later themed) without touching render logic.
+// styles holds all styling for the repo index model.
 type styles struct {
 	title        lipgloss.Style
 	sort         lipgloss.Style
 	empty        lipgloss.Style
 	keys         keyhint.Styles
 	searchLabel  lipgloss.Style
-	pageActive   lipgloss.Style
-	pageDisabled lipgloss.Style
-	pageNumber   lipgloss.Style
+	page         widget.PageStyles
 	itemNormal   itemStyles
 	itemSelected itemStyles
 }
 
-// defaultStyles returns the standard styling. Colors use ANSI indices so they
-// adapt to the connecting terminal's palette.
+// defaultStyles returns the standard styling.
 func defaultStyles() styles {
-	var (
-		subtle = lipgloss.Color("8")  // bright black / gray
-		accent = lipgloss.Color("12") // blue
-		green  = lipgloss.Color("10")
-	)
+	subtle, accent := palette.Subtle, palette.Accent
 
 	normal := itemStyles{
 		base:    lipgloss.NewStyle().PaddingLeft(2),
-		title:   lipgloss.NewStyle().Foreground(lipgloss.Color("15")),
+		title:   lipgloss.NewStyle().Foreground(palette.Bright),
 		created: lipgloss.NewStyle().Foreground(subtle),
 		desc:    lipgloss.NewStyle().Foreground(subtle),
 		updated: lipgloss.NewStyle().Foreground(subtle),
@@ -57,13 +51,13 @@ func defaultStyles() styles {
 			BorderForeground(accent),
 		title:   lipgloss.NewStyle().Foreground(accent).Bold(true),
 		created: lipgloss.NewStyle().Foreground(subtle),
-		desc:    lipgloss.NewStyle().Foreground(lipgloss.Color("7")),
+		desc:    lipgloss.NewStyle().Foreground(palette.Text),
 		updated: lipgloss.NewStyle().Foreground(accent),
 	}
 
 	return styles{
 		title: lipgloss.NewStyle().
-			Foreground(green).
+			Foreground(palette.Green).
 			Bold(true),
 		sort: lipgloss.NewStyle().
 			Foreground(subtle),
@@ -74,12 +68,11 @@ func defaultStyles() styles {
 		searchLabel: lipgloss.NewStyle().
 			Foreground(accent).
 			Bold(true),
-		pageActive: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("15")), // white: this page move is possible
-		pageDisabled: lipgloss.NewStyle().
-			Foreground(subtle), // dimmed: no page in that direction
-		pageNumber: lipgloss.NewStyle().
-			Foreground(subtle),
+		page: widget.PageStyles{
+			Active:   lipgloss.NewStyle().Foreground(palette.Bright),
+			Disabled: lipgloss.NewStyle().Foreground(subtle),
+			Number:   lipgloss.NewStyle().Foreground(subtle),
+		},
 		itemNormal:   normal,
 		itemSelected: selected,
 	}

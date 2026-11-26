@@ -2,17 +2,12 @@
 // Copyright (C) 2026 oneee
 
 // Package index implements the repository index screen. It wraps a bubbles
-// list.Model and is responsible only for presentation: the actual repository
-// listing is provided via a Loader so the same screen works whether repos come
-// from disk, a database, or a test fixture.
-//
-// The structure follows soft-serve's selection page (list + custom item +
-// custom delegate) but is deliberately smaller: no tabs, readme pane, or
-// access control, which can be layered on later.
+// list.Model with a custom item delegate and is responsible only for
+// presentation: the listing comes from a Loader, so the screen does not know
+// where repositories are stored.
 package index
 
 import (
-	"fmt"
 	"strings"
 
 	"charm.land/bubbles/v2/list"
@@ -39,8 +34,11 @@ const maxListWidth = 88
 // same amount so they line up with the list's text column.
 const listIndent = 2
 
-// reposLoadedMsg is emitted when the Loader finishes.
+// reposLoadedMsg is emitted when the Loader finishes. id is the load it
+// answers, so a reply overtaken by a newer load (the sort or filter changed
+// meanwhile) is dropped.
 type reposLoadedMsg struct {
+	id    uint64
 	repos []metadata.Repo
 	err   error
 }
@@ -58,6 +56,7 @@ type Model struct {
 
 	list    list.Model
 	loading bool
+	loadID  uint64 // the latest load; only its reply is applied
 	err     error
 
 	sort  sortMode
@@ -118,18 +117,19 @@ func (m Model) titleView() string {
 }
 
 // Init kicks off the initial repository load.
-func (m Model) Init() tea.Cmd {
+func (m *Model) Init() tea.Cmd {
 	return m.loadCmd()
 }
 
-// loadCmd runs the loader off the UI goroutine using the current sort and
-// filter options.
-func (m Model) loadCmd() tea.Cmd {
-	loader := m.loader
-	opts := m.listOptions()
+// loadCmd starts a load with the current sort and filter options, off the UI
+// goroutine, superseding any load still running.
+func (m *Model) loadCmd() tea.Cmd {
+	m.loadID++
+	m.loading = true
+	id, loader, opts := m.loadID, m.loader, m.listOptions()
 	return func() tea.Msg {
 		repos, err := loader(opts)
-		return reposLoadedMsg{repos: repos, err: err}
+		return reposLoadedMsg{id: id, repos: repos, err: err}
 	}
 }
 
@@ -147,7 +147,7 @@ func (m Model) IsFiltering() bool {
 func (m *Model) SetSize(width, height int) {
 	m.width = width
 	m.height = height
-	m.list.SetSize(m.listWidth(), m.listHeight())
+	m.relayout()
 }
 
 // titleHeight is the number of lines the title line occupies, including the
@@ -181,6 +181,9 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, nil
 
 	case reposLoadedMsg:
+		if msg.id != m.loadID {
+			return m, nil
+		}
 		m.loading = false
 		m.err = msg.err
 		if msg.err == nil {
@@ -215,11 +218,9 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			m.relayout()
 			return m, nil
 		case "r":
-			m.loading = true
 			return m, m.loadCmd()
 		case "o":
 			m.sort = m.sort.next()
-			m.loading = true
 			return m, m.loadCmd()
 		}
 	}
@@ -247,7 +248,6 @@ func (m Model) updateFiltering(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.filter.Blur()
 		m.query = strings.TrimSpace(m.filter.Value())
 		m.relayout()
-		m.loading = true
 		return m, m.loadCmd()
 	case "esc":
 		m.filtering = false
@@ -310,15 +310,9 @@ func (m Model) View() string {
 	bottomParts = append(bottomParts, m.footerView())
 	bottom := lipgloss.JoinVertical(lipgloss.Left, bottomParts...)
 
-	// Fill the gap so bottom sits flush at m.height. One newline per line of
-	// slack; JoinVertical then stacks top, the blank lines, and bottom.
-	slack := m.height - lipgloss.Height(top) - lipgloss.Height(bottom)
-	parts := []string{top}
-	for i := 0; i < slack; i++ {
-		parts = append(parts, "")
-	}
-	parts = append(parts, bottom)
-	return lipgloss.JoinVertical(lipgloss.Left, parts...)
+	// Fill the gap with blank lines so bottom sits flush at m.height.
+	slack := max(m.height-lipgloss.Height(top)-lipgloss.Height(bottom), 0)
+	return top + "\n" + strings.Repeat("\n", slack) + bottom
 }
 
 // emptyMessage is shown when the list has no rows, tailored to whether a filter
@@ -357,28 +351,16 @@ func (m Model) searchLine() string {
 }
 
 // pageIndicator is the line shown directly under the list when it has more
-// than one page: "< p.N >" in the list column, left-aligned. Each arrow is white when that page
-// move is possible and dimmed when it is not, so the user can see at a glance
-// whether more pages exist in either direction.
+// than one page, in the list column.
 func (m Model) pageIndicator() string {
 	p := m.list.Paginator
-	left := m.styles.pageDisabled.Render("<")
-	if !p.OnFirstPage() {
-		left = m.styles.pageActive.Render("<")
-	}
-	right := m.styles.pageDisabled.Render(">")
-	if !p.OnLastPage() {
-		right = m.styles.pageActive.Render(">")
-	}
-	page := m.styles.pageNumber.Render(fmt.Sprintf("p.%d", p.Page+1))
-	return m.listColumn(left + " " + page + " " + right)
+	return m.listColumn(m.styles.page.Indicator(p.Page, !p.OnFirstPage(), !p.OnLastPage()))
 }
 
 // footerView renders the footer: a centered, condensed single-line hint by
 // default, or the full key map when help is expanded. The expanded map stacks
-// each context group into its own vertical column (movement, paging, actions),
-// laid side by side and left-aligned in the list column so it lines up with the
-// search line and page indicator above it.
+// each group of fullHelp into its own column, side by side and left-aligned in
+// the list column so it lines up with the search line and page indicator.
 func (m Model) footerView() string {
 	if !m.helpExpanded {
 		hint := m.styles.keys.Line(shortHelp...)
@@ -401,8 +383,8 @@ func (m Model) footerView() string {
 const helpColWidth = 22
 
 // shortHelp is the condensed footer shown by default. fullHelp is the full key
-// map revealed by pressing "?", grouped by context: each inner slice is one
-// vertical column (navigation, actions, meta).
+// map revealed by pressing "?": each inner slice is one column (navigation,
+// actions, meta).
 var (
 	shortHelp = []keyhint.Binding{
 		keyhint.Bind("↑/↓", "move"),

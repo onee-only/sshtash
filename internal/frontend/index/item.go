@@ -13,12 +13,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/util/widget"
 	"github.com/onee-only/sshtash/internal/metadata"
 )
 
-// item adapts a metadata.Repo to the bubbles list.Item interface. The design
-// mirrors soft-serve's selection.Item: a title and a one-line description on
-// the left, with the last-update and creation times stacked on the right.
+// item adapts a metadata.Repo to the bubbles list.Item interface.
 type item struct {
 	repo metadata.Repo
 }
@@ -33,8 +32,7 @@ func (i item) Description() string { return strings.TrimSpace(i.repo.Description
 func (i item) FilterValue() string { return i.repo.Name }
 
 // updatedString is the "upd: <rel> ago" string shown on the right, or "" when
-// the update time is unknown. The relative time is fixed-width so every row's
-// update column lines up exactly, regardless of the value.
+// the update time is unknown.
 func (i item) updatedString() string {
 	if i.repo.LastUpdate.IsZero() {
 		return ""
@@ -51,11 +49,10 @@ func (i item) createdString() string {
 	return "(" + i.repo.Created.Format("2006-01-02") + ")"
 }
 
-// relTime renders a duration as a compact, fixed-width relative time such as
-// " 3mo ago" or "45m  ago": a right-aligned two-digit count, a left-aligned
-// two-char unit, then "ago". Every result is relTimeWidth columns wide so a
-// column of them aligns on both edges. Durations are clamped to 99 of their
-// unit.
+// relTime renders a duration as a compact relative time such as " 3mo ago" or
+// "45m  ago": a right-aligned two-digit count, a left-aligned two-char unit,
+// then "ago". Every result is relTimeWidth columns wide, so a column of them
+// lines up on both edges. Durations are clamped to 99 of their unit.
 func relTime(d time.Duration) string {
 	if d < 0 {
 		d = 0
@@ -84,25 +81,20 @@ func relTime(d time.Duration) string {
 	return fmt.Sprintf("%2d%-2s ago", n, unit)
 }
 
-// relTimeWidth is the fixed display width of a relTime result: a 2-digit count,
-// a 2-char unit, a space, and "ago".
+// relTimeWidth is the display width of a relTime result: a 2-digit count, a
+// 2-char unit, a space, and "ago".
 const relTimeWidth = 2 + 2 + 1 + 3
 
-// metaWidth is the fixed width reserved for the right-hand update-time column,
-// wide enough for "upd: " plus a fixed-width relative time, so the column lines
-// up on both edges regardless of the value.
+// metaWidth is the width reserved for the right-hand update-time column.
 const metaWidth = len("upd: ") + relTimeWidth
 
-// descGutter is extra right-hand space the description leaves empty, so it
-// wraps/truncates in a narrower column than the title and ends to the left of
-// the update time.
+// descGutter is how much narrower the description's column is than the
+// title's, so the description ends to the left of the update time.
 const descGutter = 8
 
-// delegate renders items. It is a trimmed-down version of soft-serve's
-// ItemDelegate: two lines per item. The first line holds the title, the dimmed
-// creation date next to it, and the last-update time right-aligned in a
-// fixed-width block so its right edge does not shift as the relative time
-// changes; the second line is a single dimmed description line.
+// delegate renders items, two lines each. The first holds the title, the
+// dimmed creation date next to it, and the last-update time right-aligned in
+// the metaWidth column; the second is the dimmed description.
 type delegate struct {
 	styles styles
 }
@@ -155,7 +147,7 @@ func (d delegate) Render(w io.Writer, m list.Model, index int, listItem list.Ite
 	} else {
 		created = ""
 	}
-	title := st.title.Render(truncate(name, nameW))
+	title := st.title.Render(widget.Truncate(name, nameW))
 	if created != "" {
 		title += " " + st.created.Render(created)
 	}
@@ -164,8 +156,6 @@ func (d delegate) Render(w io.Writer, m list.Model, index int, listItem list.Ite
 	if desc == "" {
 		desc = "(no description)"
 	}
-	// The description wraps in a narrower column than the title so it ends
-	// well to the left of the update time, keeping the right side airy.
 	descW := textW - descGutter
 	if descW < 1 {
 		descW = 1
@@ -174,7 +164,7 @@ func (d delegate) Render(w io.Writer, m list.Model, index int, listItem list.Ite
 	left := lipgloss.NewStyle().Width(textW).Render(lipgloss.JoinVertical(
 		lipgloss.Left,
 		title,
-		st.desc.Render(truncate(desc, descW)),
+		st.desc.Render(widget.Truncate(desc, descW)),
 	))
 
 	if metaW == 0 {
@@ -192,23 +182,4 @@ func (d delegate) Render(w io.Writer, m list.Model, index int, listItem list.Ite
 	fmt.Fprint(w, st.base.Render( //nolint:errcheck // list writer
 		lipgloss.JoinHorizontal(lipgloss.Top, left, right),
 	))
-}
-
-// truncate shortens s to fit width, appending an ellipsis when cut.
-func truncate(s string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-	if lipgloss.Width(s) <= width {
-		return s
-	}
-	if width == 1 {
-		return "…"
-	}
-	// Trim rune by rune until it fits (accounts for wide runes).
-	runes := []rune(s)
-	for len(runes) > 0 && lipgloss.Width(string(runes))+1 > width {
-		runes = runes[:len(runes)-1]
-	}
-	return string(runes) + "…"
 }
