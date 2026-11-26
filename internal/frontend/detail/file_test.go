@@ -4,10 +4,14 @@
 package detail
 
 import (
+	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/go-git/go-billy/v6"
 
 	"github.com/onee-only/sshtash/internal/git"
@@ -334,5 +338,110 @@ func TestFileViewHints(t *testing.T) {
 	footer = lineWith(m, "esc close")
 	if strings.Contains(footer, "pan") || strings.Contains(footer, "wrap") || strings.Contains(footer, " r ") {
 		t.Errorf("binary hints = %q", footer)
+	}
+}
+
+// TestFileViewHighlights opens a Go file and checks it is highlighted once the
+// background tokenisation finishes (press runs the command it starts), while
+// the shown text is unchanged.
+func TestFileViewHighlights(t *testing.T) {
+	m := openPath(t, newFileKindsModel(t), "src/main.go")
+	if m.file.colored == nil {
+		t.Fatal("Go file was not highlighted")
+	}
+	if len(m.file.colored) != len(m.file.lines) {
+		t.Fatalf("colored %d lines, want %d", len(m.file.colored), len(m.file.lines))
+	}
+	// The viewport shows the colored lines; their text must still be the source.
+	for i, c := range m.file.colored {
+		if plain := ansi.Strip(c); plain != m.file.lines[i] {
+			t.Fatalf("colored line %d text = %q, want %q", i, plain, m.file.lines[i])
+		}
+	}
+	if !strings.Contains(m.file.colored[0], "\x1b[") {
+		t.Errorf("first line is not styled: %q", m.file.colored[0])
+	}
+	// The viewport must render the colored lines, not the plain ones.
+	if !strings.Contains(m.fileVP.View(), "\x1b[38") {
+		t.Error("the file viewport shows no color")
+	}
+}
+
+// TestFileViewNoHighlightWithoutLexer checks a file with no known language is
+// left as plain text.
+func TestFileViewNoHighlightWithoutLexer(t *testing.T) {
+	m := openPath(t, newFileKindsModel(t), "crlf.txt")
+	if m.file.colored != nil || m.file.spans != nil {
+		t.Errorf("crlf.txt was highlighted: colored %v spans %v", m.file.colored != nil, m.file.spans != nil)
+	}
+}
+
+// TestFileViewRecolorsOnThemeChange checks changing the background recolors the
+// open file without re-tokenising it.
+func TestFileViewRecolorsOnThemeChange(t *testing.T) {
+	m := openPath(t, newFileKindsModel(t), "src/main.go")
+	dark := m.file.colored[0]
+	spans := m.file.spans // identity: must survive the recolor
+
+	m.SetDark(false)
+	light := m.file.colored[0]
+	if light == dark {
+		t.Error("light background did not recolor the file")
+	}
+	if ansi.Strip(light) != ansi.Strip(dark) {
+		t.Error("recolor changed the text")
+	}
+	if &m.file.spans[0] != &spans[0] {
+		t.Error("theme change re-tokenised instead of just recoloring")
+	}
+}
+
+// TestFileViewHighlightDropsStaleReply checks a highlight reply for a file
+// other than the open one is ignored.
+func TestFileViewHighlightDropsStaleReply(t *testing.T) {
+	m := openPath(t, newFileKindsModel(t), "src/main.go")
+	before := m.file.colored
+
+	m, _ = m.Update(fileHighlightedMsg{
+		id:    m.req.highlight,
+		key:   "some/other/file@deadbeef",
+		spans: nil,
+	})
+	if m.file.colored == nil || &m.file.colored[0] != &before[0] {
+		t.Error("a reply for another file changed the open file")
+	}
+}
+
+// TestFileViewHighlightCancelled starts a tokenisation and checks that each
+// way of leaving the file cancels it, while one left alone completes.
+func TestFileViewHighlightCancelled(t *testing.T) {
+	leave := map[string]func(Model) Model{
+		"esc closes the file": func(m Model) Model { return press(m, "esc") },
+		"q leaves the screen": func(m Model) Model {
+			m, _ = m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
+			return m
+		},
+		"another file": func(m Model) Model {
+			m, _ = m.openFile("crlf.txt")
+			return m
+		},
+		"another revision": func(m Model) Model {
+			m, _ = m.pin(m.ref, m.ref.Full)
+			return m
+		},
+		"a newer tokenisation": func(m Model) Model {
+			m.highlightCmd()
+			return m
+		},
+		"nothing": func(m Model) Model { return m },
+	}
+	for name, move := range leave {
+		m := openPath(t, newFileKindsModel(t), "src/main.go")
+		cmd := m.highlightCmd()
+		move(m)
+		msg := cmd().(fileHighlightedMsg)
+		if cancelled := errors.Is(msg.err, context.Canceled); cancelled != (name != "nothing") {
+			t.Errorf("%s: err = %v", name, msg.err)
+		}
 	}
 }

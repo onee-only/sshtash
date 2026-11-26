@@ -5,6 +5,7 @@ package detail
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"path"
@@ -17,6 +18,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
+	"github.com/onee-only/sshtash/internal/frontend/util/highlight"
 	"github.com/onee-only/sshtash/internal/git"
 )
 
@@ -25,8 +27,8 @@ import (
 // area shows the file. It has keys of its own, and esc closes it, returning to
 // the Code tab with the cursor on the file.
 //
-// Content is shown as it is: no syntax highlighting yet, and control
-// characters are not replaced.
+// Text files are syntax-highlighted: shown first as plain text, then recolored
+// once a background tokenisation finishes. Control characters are not replaced.
 
 const (
 	// fileMaxSize caps how large a file is loaded; anything bigger is
@@ -63,11 +65,24 @@ type fileState struct {
 	raw    string   // the text as stored, for Markdown rendering (fileText)
 	target string   // the symlink target, or the submodule's commit
 
+	spans   [][]highlight.Span // per-line syntax spans, nil when not highlighted
+	colored []string           // lines painted for the current background
+
 	wrap     bool // soft-wrap long lines instead of scrolling sideways
 	rendered bool // show Markdown rendered rather than as source
 	mdWidth  int  // glamour width the rendered view was built for
 
 	restore int // line to scroll to once the content loads (going back)
+}
+
+// fileHighlightedMsg carries the result of tokenising an open file in the
+// background, keyed so a stale reply (the user moved to another file) is
+// dropped.
+type fileHighlightedMsg struct {
+	id    uint64
+	key   string // codeKey(rev, path) the spans are for
+	spans [][]highlight.Span
+	err   error
 }
 
 // fileLoadedMsg is the reply to loadFileCmd. When the file does not exist at
@@ -86,6 +101,7 @@ type fileLoadedMsg struct {
 
 // openFile shows the file at p.
 func (m Model) openFile(p string) (Model, tea.Cmd) {
+	m.stopHighlight()
 	m.file = fileState{path: p}
 	return m, m.ensureTabLoaded()
 }
@@ -94,6 +110,7 @@ func (m Model) openFile(p string) (Model, tea.Cmd) {
 // directory with the cursor on the file.
 func (m Model) closeFile() (Model, tea.Cmd) {
 	p := m.file.path
+	m.stopHighlight()
 	m.file = fileState{}
 	m.tab = tabCode
 	return m.showInCode(parentDir(p), p)
@@ -174,6 +191,7 @@ func existingDir(g Git, rev, dir string, known bool) string {
 // directory in the Code tab.
 func (m Model) applyFile(msg fileLoadedMsg) (Model, tea.Cmd) {
 	if msg.missing {
+		m.stopHighlight()
 		m.file = fileState{}
 		m.tab = tabCode
 		return m.showInCode(msg.dir, childOn(msg.dir, msg.path))
@@ -184,6 +202,7 @@ func (m Model) applyFile(msg fileLoadedMsg) (Model, tea.Cmd) {
 	f.err = msg.err
 	f.size = len(msg.content)
 	f.lines, f.raw, f.target = nil, "", ""
+	f.spans, f.colored = nil, nil
 	switch {
 	case msg.err != nil:
 	case msg.entry.Kind == git.EntrySubmodule:
@@ -203,7 +222,64 @@ func (m Model) applyFile(msg fileLoadedMsg) (Model, tea.Cmd) {
 	m.layoutFile(true)
 	m.fileVP.SetYOffset(m.file.restore)
 	m.file.restore = 0
+	// Show plain text now and highlight in the background, if the file has a
+	// known language.
+	return m, m.highlightCmd()
+}
+
+// highlightCmd tokenises the open text file in the background, if it has a
+// recognised language, cancelling any tokenisation still running for the
+// file shown before. It returns nil when nothing should be highlighted.
+func (m *Model) highlightCmd() tea.Cmd {
+	m.stopHighlight()
+	if m.file.kind != fileText {
+		return nil
+	}
+	lexer := highlight.Detect(m.file.path, m.file.raw)
+	if lexer == nil {
+		return nil
+	}
+	id := track(&m.req.highlight)
+	key, lines := m.file.key, m.file.lines
+	ctx, cancel := context.WithCancel(context.Background())
+	m.highlightStop = cancel
+	return func() tea.Msg {
+		spans, err := highlight.Tokenise(ctx, lexer, lines)
+		return fileHighlightedMsg{id: id, key: key, spans: spans, err: err}
+	}
+}
+
+// stopHighlight cancels the tokenisation running for the open file, if any:
+// the user has moved to another file, revision or screen, so its result
+// would be dropped anyway.
+func (m *Model) stopHighlight() {
+	if m.highlightStop != nil {
+		m.highlightStop()
+		m.highlightStop = nil
+	}
+}
+
+// applyHighlight stores syntax spans for the open file and recolors it, keeping
+// the scroll position. A stale or failed reply is ignored, leaving plain text.
+func (m Model) applyHighlight(msg fileHighlightedMsg) (Model, tea.Cmd) {
+	if msg.err != nil || msg.key != m.file.key {
+		return m, nil
+	}
+	m.stopHighlight() // done; releases the context
+	m.file.spans = msg.spans
+	m.recolorFile()
+	m.layoutFile(true)
 	return m, nil
+}
+
+// recolorFile paints the open file's spans for the current background. It is a
+// no-op when the file has no spans (plain text).
+func (m *Model) recolorFile() {
+	if m.file.spans == nil {
+		m.file.colored = nil
+		return
+	}
+	m.file.colored = highlight.ThemeFor(m.dark).Render(m.file.spans)
 }
 
 // childOn returns the entry directly under dir on the way to p, so the Code
@@ -309,7 +385,11 @@ func (m *Model) layoutFile(reset bool) {
 		if !f.wrap {
 			vp.SetHorizontalStep(fileHorizontalStep)
 		}
-		vp.SetContentLines(f.lines)
+		lines := f.lines
+		if f.colored != nil {
+			lines = f.colored
+		}
+		vp.SetContentLines(lines)
 	default:
 		vp.SetContent(m.styles.dim.Render(fileNote(f)))
 	}

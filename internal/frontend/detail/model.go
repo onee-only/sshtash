@@ -26,6 +26,7 @@
 package detail
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -167,8 +168,9 @@ type Model struct {
 	histSelect  string // commit hash to put the cursor on when the page loads
 
 	// File view, opened from the Code tab (see file.go).
-	file   fileState
-	fileVP viewport.Model
+	file          fileState
+	fileVP        viewport.Model
+	highlightStop context.CancelFunc // cancels the running tokenisation (nil = none)
 
 	width    int
 	height   int
@@ -215,9 +217,10 @@ func (m *Model) SetDark(dark bool) {
 	}
 	m.dark = dark
 	m.renderReadme(false)
-	if m.file.rendered {
-		m.layoutFile(true)
-	}
+	// Recolor the open file for the new background. The spans are unchanged,
+	// so no re-tokenisation is needed.
+	m.recolorFile()
+	m.layoutFile(true)
 }
 
 // Init opens the repository. The ref lists and HEAD are loaded once it is
@@ -324,6 +327,12 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		return m.applyFile(msg)
 
+	case fileHighlightedMsg:
+		if msg.id != m.req.highlight {
+			return m, nil
+		}
+		return m.applyHighlight(msg)
+
 	case logLoadedMsg:
 		if msg.id != m.req.log {
 			return m, nil
@@ -384,6 +393,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 
 	switch msg.String() {
 	case "q":
+		m.stopHighlight()
 		return m, leave
 	case "esc":
 		if m.file.path != "" {
@@ -392,6 +402,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		if len(m.back) > 0 {
 			return m.goBack()
 		}
+		m.stopHighlight()
 		return m, leave
 	case "c":
 		return m.copyRemote()
@@ -431,6 +442,7 @@ func (m Model) handlePickerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 	switch msg.String() {
 	case "q":
+		m.stopHighlight()
 		return m.closePicker(), leave
 	case "esc", "b":
 		return m.closePicker(), nil
@@ -571,13 +583,15 @@ func (m Model) pin(ref git.Ref, rev string) (Model, tea.Cmd) {
 			m.codePath = parentDir(m.file.path)
 		}
 	}
+	m.stopHighlight()
 	m.file.key, m.file.restore = "", 0
+	m.file.spans, m.file.colored = nil, nil
 	m.histLoad, m.histSelect = 0, ""
 	m.ref = ref
 	m.rev = ""
 	m.tipCommit, m.tipErr = nil, nil
 	// Replies still in flight were requested for the previous revision.
-	m.req.readme, m.req.tree, m.req.log, m.req.file = 0, 0, 0, 0
+	m.req.readme, m.req.tree, m.req.log, m.req.file, m.req.highlight = 0, 0, 0, 0, 0
 	return m, m.resolveCmd(rev)
 }
 
