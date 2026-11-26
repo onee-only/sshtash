@@ -426,6 +426,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 
 	switch msg.String() {
 	case "q":
+		if m.file.path != "" {
+			return m.closeFile() // the file view first, like esc
+		}
 		return m.leave()
 	case "esc":
 		if m.file.findQuery != "" {

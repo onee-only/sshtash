@@ -303,20 +303,20 @@ func TestFileViewMissingAtRevision(t *testing.T) {
 // TestFileViewHints checks the hints follow what the file can do.
 func TestFileViewHints(t *testing.T) {
 	m := openPath(t, newFileKindsModel(t), "docs/guide.md")
-	footer := lineWith(m, "esc close")
+	footer := lineWith(m, "esc/q close")
 	for _, want := range []string{"←/→ pan", "w wrap", "r render", "b branch/tag"} {
 		if !strings.Contains(footer, want) {
 			t.Errorf("Markdown source hints %q lack %q", footer, want)
 		}
 	}
 	m = press(m, "r")
-	footer = lineWith(m, "esc close")
+	footer = lineWith(m, "esc/q close")
 	if strings.Contains(footer, "pan") || strings.Contains(footer, "wrap") || !strings.Contains(footer, "r source") {
 		t.Errorf("rendered hints = %q", footer)
 	}
 
 	m = openPath(t, press(m, "esc", "h"), "image.bin")
-	footer = lineWith(m, "esc close")
+	footer = lineWith(m, "esc/q close")
 	if strings.Contains(footer, "pan") || strings.Contains(footer, "wrap") || strings.Contains(footer, " r ") {
 		t.Errorf("binary hints = %q", footer)
 	}
@@ -421,7 +421,7 @@ func TestFileViewHighlightFailureStaysPlain(t *testing.T) {
 func TestFileViewHighlightCancelled(t *testing.T) {
 	leave := map[string]func(Model) Model{
 		"esc closes the file": func(m Model) Model { return press(m, "esc") },
-		"q leaves the screen": func(m Model) Model {
+		"q closes the file": func(m Model) Model {
 			m, _ = m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
 			return m
 		},
@@ -454,7 +454,7 @@ func TestFileViewHighlightCancelled(t *testing.T) {
 // behind "? more", least useful first, and ? shows them all over more lines.
 func TestFooterFitsAndExpands(t *testing.T) {
 	m := openPath(t, newFileKindsModel(t), "docs/guide.md")
-	footer := lineWith(m, "esc close")
+	footer := lineWith(m, "esc/q close")
 	for _, want := range []string{"a blame", "r render", "b branch/tag", "? more"} {
 		if !strings.Contains(footer, want) {
 			t.Errorf("footer %q lacks %q", footer, want)
@@ -472,7 +472,7 @@ func TestFooterFitsAndExpands(t *testing.T) {
 	contentH := m.contentH
 	m = press(m, "?")
 	plain := plainView(m)
-	for _, want := range []string{"g/G top/bottom", "c copy remote", "esc close", "? less"} {
+	for _, want := range []string{"g/G top/bottom", "c copy remote", "esc/q close", "? less"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("expanded help lacks %q:\n%s", want, plain)
 		}
@@ -486,7 +486,7 @@ func TestFooterFitsAndExpands(t *testing.T) {
 
 	// A screen wide enough for every hint has nothing to expand.
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 200, Height: 30})
-	if footer := lineWith(m, "esc close"); strings.Contains(footer, "?") || !strings.Contains(footer, "g/G") {
+	if footer := lineWith(m, "esc/q close"); strings.Contains(footer, "?") || !strings.Contains(footer, "g/G") {
 		t.Errorf("wide footer = %q, want every hint and no ?", footer)
 	}
 }

@@ -64,7 +64,7 @@ func TestBlameColumn(t *testing.T) {
 			t.Errorf("%q row = %q, want it led by %s's commit", c.text, l, c.author)
 		}
 	}
-	if footer := lineWith(m, "esc close"); !strings.Contains(footer, "a no blame") {
+	if footer := lineWith(m, "esc/q close"); !strings.Contains(footer, "a no blame") {
 		t.Errorf("hints = %q, want a no blame", footer)
 	}
 
@@ -142,7 +142,7 @@ func TestBlameNotText(t *testing.T) {
 	if m = press(m, "j"); strings.Contains(plainView(m), "No blame") {
 		t.Error("the note outlived the next key")
 	}
-	if footer := lineWith(m, "esc close"); strings.Contains(footer, "blame") {
+	if footer := lineWith(m, "esc/q close"); strings.Contains(footer, "blame") {
 		t.Errorf("binary hints = %q, want no blame", footer)
 	}
 }

@@ -152,14 +152,15 @@ func TestHighlightForBackgroundBack(t *testing.T) {
 	}
 }
 
-// TestLeaveStopsBackgroundWork checks leaving the screen cancels a running
-// highlight and starts nothing more.
+// TestLeaveStopsBackgroundWork checks leaving the screen with a file open
+// cancels a running highlight and starts nothing more. (A key leaves only from
+// the tabs, since q closes the file first; leave is what that key runs.)
 func TestLeaveStopsBackgroundWork(t *testing.T) {
 	m := openPath(t, newFileKindsModel(t), "src/main.go")
 	m.file.colored, m.file.color = nil, renderKey{}
 	running := m.highlightCmd()
 
-	m, cmd := m.Update(keyPress("q"))
+	m, cmd := m.leave()
 	if _, ok := cmd().(BackMsg); !ok {
 		t.Fatalf("q started more than leaving: %T", cmd())
 	}

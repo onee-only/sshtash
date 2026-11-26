@@ -26,8 +26,8 @@ import (
 
 // The file view is opened from the Code tab and takes its place: the header and
 // control row stay, the tab bar gives way to the file's path, and the content
-// area shows the file. It has keys of its own, and esc closes it, returning to
-// the Code tab with the cursor on the file.
+// area shows the file. It has keys of its own, and esc or q closes it,
+// returning to the Code tab with the cursor on the file.
 //
 // A file is read and classified off the UI goroutine. Text is shown plain at
 // once, then syntax-highlighted in the background; rendered Markdown is built
@@ -746,7 +746,7 @@ func (m Model) fileHints() []keyhint.Binding {
 		hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(5))
 	}
 	if m.file.findQuery != "" {
-		return append(hints, keyhint.Bind("esc", "clear find"))
+		return append(hints, keyhint.Bind("esc", "clear find"), keyhint.Bind("q", "close").Dropped(1))
 	}
-	return append(hints, keyhint.Bind("esc", "close"))
+	return append(hints, keyhint.Bind("esc/q", "close"))
 }

@@ -208,7 +208,7 @@ func TestFindNotText(t *testing.T) {
 	if m.file.finding || !strings.Contains(lineWith(m, "/image.bin"), "Nothing to find in a binary file.") {
 		t.Errorf("typing %v, path line %q; want a note", m.file.finding, lineWith(m, "/image.bin"))
 	}
-	if footer := lineWith(m, "esc close"); strings.Contains(footer, "find") {
+	if footer := lineWith(m, "esc/q close"); strings.Contains(footer, "find") {
 		t.Errorf("binary hints = %q, want no find", footer)
 	}
 }
@@ -454,6 +454,28 @@ func TestTruncateLeft(t *testing.T) {
 	} {
 		if got := truncateLeft(c.s, c.width); got != c.want {
 			t.Errorf("truncateLeft(%q, %d) = %q, want %q", c.s, c.width, got, c.want)
+		}
+	}
+}
+
+// TestQClosesFile checks q closes the file view like esc, with or without a
+// find, and only a second q leaves the screen.
+func TestQClosesFile(t *testing.T) {
+	for name, m := range map[string]Model{
+		"plain":     openPath(t, newFileKindsModel(t), "src/main.go"),
+		"with find": findFor(openPath(t, newFileKindsModel(t), "src/main.go"), "main"),
+	} {
+		if !strings.Contains(lineWith(m, "close"), "q close") {
+			t.Errorf("%s: hints %q lack q close", name, lineWith(m, "close"))
+		}
+		if leaves(m, "q") {
+			t.Errorf("%s: q left the screen", name)
+		}
+		if m = press(m, "q"); m.file.path != "" || m.tab != tabCode || m.closed {
+			t.Errorf("%s: q left file %q, tab %v, closed %v; want the Code tab", name, m.file.path, m.tab, m.closed)
+		}
+		if !leaves(m, "q") {
+			t.Errorf("%s: second q did not leave the screen", name)
 		}
 	}
 }
