@@ -33,6 +33,36 @@ func BenchmarkTree(b *testing.B) {
 	}
 }
 
+// BenchmarkBlame blames a file whose every line comes from a different commit,
+// over a 120-commit history, bypassing the cache.
+func BenchmarkBlame(b *testing.B) {
+	r := openBuilt(b, git_util.LongHistory)
+	head, err := r.commitObject("HEAD")
+	if err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if _, err := blame(head, "CHANGELOG.md"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkBlameUnchanged blames a file written by the first of 120 commits,
+// which the blame has to walk all the way back to.
+func BenchmarkBlameUnchanged(b *testing.B) {
+	r := openBuilt(b, git_util.LongHistory)
+	head, err := r.commitObject("HEAD")
+	if err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if _, err := blame(head, "README.md"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 // BenchmarkTags lists tags, each peeled to its commit.
 func BenchmarkTags(b *testing.B) {
 	fs := memfs.New()
