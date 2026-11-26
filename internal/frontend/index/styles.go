@@ -57,8 +57,10 @@ func defaultStyles() styles {
 
 	return styles{
 		title: lipgloss.NewStyle().
-			Foreground(palette.Green).
-			Bold(true),
+			Foreground(palette.Bright).
+			Background(palette.Banner).
+			Bold(true).
+			Padding(0, 1),
 		sort: lipgloss.NewStyle().
 			Foreground(subtle),
 		empty: lipgloss.NewStyle().

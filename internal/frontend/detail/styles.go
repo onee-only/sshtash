@@ -13,7 +13,7 @@ import (
 
 // styles holds all styling for the detail screen.
 type styles struct {
-	name       lipgloss.Style // repository name heading
+	name       lipgloss.Style // repository name heading, as a banner
 	desc       lipgloss.Style // description paragraph
 	hash       lipgloss.Style // short commit hash
 	subject    lipgloss.Style // commit subject, dimmed
@@ -51,8 +51,10 @@ func defaultStyles() styles {
 
 	return styles{
 		name: lipgloss.NewStyle().
-			Foreground(palette.Green).
-			Bold(true),
+			Foreground(palette.Bright).
+			Background(palette.Banner).
+			Bold(true).
+			Padding(0, 1),
 		desc: lipgloss.NewStyle().
 			Foreground(palette.Text),
 		hash: lipgloss.NewStyle().
