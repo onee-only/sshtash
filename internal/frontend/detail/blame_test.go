@@ -75,7 +75,7 @@ func TestBlameColumn(t *testing.T) {
 }
 
 // TestBlameRunsGroupLines checks only the first line of a run of lines from
-// one commit is labelled.
+// one commit is labelled, and the rest of the run hangs off it on a guide.
 func TestBlameRunsGroupLines(t *testing.T) {
 	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "linear", Path: "repo"})
 	m = press(openPath(t, m, "main.go"), "a")
@@ -83,8 +83,12 @@ func TestBlameRunsGroupLines(t *testing.T) {
 	if l := lineWith(m, "func main() {"); !strings.HasPrefix(l, greeting) {
 		t.Errorf("first line of the run = %q, want it labelled %s", l, greeting)
 	}
-	if l := lineWith(m, `println("hi")`); strings.Contains(l, greeting) || !strings.HasPrefix(l, "  ") {
-		t.Errorf("second line of the run = %q, want a blank label", l)
+	guide := strings.Repeat(" ", blameWidth(false)-len(" │ ")-1) + " │ "
+	if l := lineWith(m, `println("hi")`); !strings.HasPrefix(l, "│"+guide) {
+		t.Errorf("middle line of the run = %q, want the guide", l)
+	}
+	if l := lineWith(m, "5 │ }"); !strings.HasPrefix(l, "└"+guide) {
+		t.Errorf("last line of the run = %q, want the guide's end", l)
 	}
 }
 
@@ -116,10 +120,11 @@ func TestBlameNarrow(t *testing.T) {
 	}
 }
 
-// TestBlameWrapped checks wrapped continuation lines get a blank label.
+// TestBlameWrapped checks wrapped continuation rows of a line inside a run
+// carry the run's guide on.
 func TestBlameWrapped(t *testing.T) {
 	m := press(openPath(t, newFileKindsModel(t), "src/long.txt"), "a", "w")
-	want := strings.Repeat(" ", blameWidth(false)-len(" │ ")) + " │   │ "
+	want := "│" + strings.Repeat(" ", blameWidth(false)-len(" │ ")-1) + " │   │ "
 	var found bool
 	for _, l := range strings.Split(plainView(m), "\n") {
 		found = found || strings.HasPrefix(l, want)

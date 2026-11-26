@@ -18,7 +18,8 @@ import (
 
 // The file view can show, left of the line numbers, which commit last changed
 // each line ("a" toggles it). The column names the commit on the first line
-// of each run of lines it changed and is blank on the rest. Blame is computed
+// of each run of lines it changed, and a guide marks the rest of the run
+// (see blameLabel). Blame is computed
 // in the background like the highlight: renderCmds starts it once the file
 // is loaded, and moving to another file, revision or screen cancels it.
 // Blame is the file's: it goes off when another file is opened, but stays on
@@ -145,26 +146,42 @@ func blameWidth(narrow bool) int {
 	return w + len(" │ ")
 }
 
-// blameLabel is the blame column for line i of the open file: the commit that
-// last changed it if a hunk starts there, else blank. hunks are in line
-// order.
+// blameLabel is the blame column for line i of the open file. The first line
+// of each run of lines one commit last changed names the commit; the rest of
+// the run hangs off it on a guide, "│" down to a "└" on its last line, so a
+// run reads as one block. soft is a wrapped continuation row of the line,
+// which only carries the guide on. hunks are in line order.
 func (m Model) blameLabel(hunks []git.BlameHunk, i int, soft, narrow bool) string {
-	blank := strings.Repeat(" ", blameWidth(narrow)-len(" │ "))
+	width := blameWidth(narrow) - len(" │ ")
 	rule := m.styles.lineNumber.Render(" │ ")
-	if soft {
-		return blank + rule
+	h, ok := hunkAt(hunks, i)
+	last := h.Start + h.Count - 1
+	guide := func(mark string) string {
+		return m.styles.lineNumber.Render(mark) + strings.Repeat(" ", width-1) + rule
 	}
-	j := sort.Search(len(hunks), func(j int) bool { return hunks[j].Start+hunks[j].Count > i })
-	if j == len(hunks) || hunks[j].Start != i {
-		return blank + rule
+	switch {
+	case !ok, soft && i == last:
+		return strings.Repeat(" ", width) + rule
+	case soft, i > h.Start && i < last:
+		return guide("│")
+	case i > h.Start:
+		return guide("└")
 	}
-	h := hunks[j]
 	out := m.styles.hash.Render(git.ShortHash(h.Commit)) + " "
 	if !narrow {
 		author := widget.Truncate(h.Author, blameAuthorWidth)
 		out += m.styles.entryFile.Render(author) + strings.Repeat(" ", blameAuthorWidth-ansi.StringWidth(author)) + " "
 	}
 	return out + m.styles.entryDate.Render(h.When.Format(dateLayout)) + rule
+}
+
+// hunkAt is the hunk of hunks, in line order, that line i is in.
+func hunkAt(hunks []git.BlameHunk, i int) (git.BlameHunk, bool) {
+	j := sort.Search(len(hunks), func(j int) bool { return hunks[j].Start+hunks[j].Count > i })
+	if j == len(hunks) || hunks[j].Start > i {
+		return git.BlameHunk{}, false
+	}
+	return hunks[j], true
 }
 
 // blameInfo is the blame's state for the path line: "" once it is shown (or
