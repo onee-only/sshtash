@@ -471,41 +471,53 @@ func hasBody(c git.Commit) bool {
 	return strings.TrimSpace(c.Body) != ""
 }
 
-// footerView is the one-line key hint, tailored to the screen's state.
+// footerView is the key hints, tailored to the screen's state, on one line.
+// Hints that do not fit are left out, least useful first, behind "? more";
+// with help expanded ("?") they are all shown, over as many lines as they
+// need.
 func (m Model) footerView() string {
-	var hints []keyhint.Binding
+	hints := m.hints()
+	line, cut := m.styles.keys.Fit(m.maxWidth(), keyhint.Bind("?", "more"), hints...)
+	if cut && m.helpOpen {
+		return m.styles.keys.Wrap(m.maxWidth(), append(hints, keyhint.Bind("?", "less"))...)
+	}
+	return line
+}
+
+// hints are the key hints for the screen's state. Their Drop ranks order
+// which are left out first when the line is too narrow.
+func (m Model) hints() []keyhint.Binding {
 	switch {
 	case m.pickerOpen && m.hashTyping:
-		hints = []keyhint.Binding{keyhint.Bind("enter", "go"), keyhint.Bind("esc", "cancel")}
+		return []keyhint.Binding{keyhint.Bind("enter", "go"), keyhint.Bind("esc", "cancel")}
 	case m.pickerOpen:
-		hints = []keyhint.Binding{keyhint.Bind("↑/↓", "move"), keyhint.Bind("enter", "select"), keyhint.Bind(":", "commit"), keyhint.Bind("esc", "cancel")}
+		return []keyhint.Binding{keyhint.Bind("↑/↓", "move"), keyhint.Bind("enter", "select"), keyhint.Bind(":", "commit").Dropped(1), keyhint.Bind("esc", "cancel")}
 	case m.git == nil:
-		hints = []keyhint.Binding{keyhint.Bind("esc", "back")}
+		return []keyhint.Binding{keyhint.Bind("esc", "back")}
 	case m.file.path != "":
-		hints = m.fileHints()
-	case m.uninitialized():
+		return m.fileHints()
+	}
+	var hints []keyhint.Binding
+	if m.uninitialized() {
 		if m.remoteAddr != "" {
-			hints = append(hints, keyhint.Bind("c", "copy remote"))
+			hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(1))
 		}
-		hints = append(hints, keyhint.Bind("esc", "back"))
-	default:
-		hints = []keyhint.Binding{keyhint.Bind("tab", "switch"), keyhint.Bind("b", "branch/tag")}
-		if m.tab == tabHistory {
-			hints = append(hints, keyhint.Bind("enter", "view rev"))
-			if m.multiPage() {
-				hints = append(hints, keyhint.Bind("←/→ h/l", "page"))
-			}
-		}
-		if m.remoteAddr != "" {
-			hints = append(hints, keyhint.Bind("c", "copy remote"))
-		}
-		if len(m.back) > 0 {
-			hints = append(hints, keyhint.Bind("esc", "prev rev"), keyhint.Bind("q", "list"))
-		} else {
-			hints = append(hints, keyhint.Bind("esc", "back"))
+		return append(hints, keyhint.Bind("esc", "back"))
+	}
+	hints = []keyhint.Binding{keyhint.Bind("tab", "switch"), keyhint.Bind("b", "branch/tag").Dropped(3)}
+	if m.tab == tabHistory {
+		hints = append(hints, keyhint.Bind("enter", "view rev").Dropped(1))
+		if m.multiPage() {
+			hints = append(hints, keyhint.Bind("←/→ h/l", "page").Dropped(2))
 		}
 	}
-	return m.styles.keys.Line(hints...)
+	if m.remoteAddr != "" {
+		hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(5))
+	}
+	if len(m.back) > 0 {
+		return append(hints, keyhint.Bind("esc", "prev rev"), keyhint.Bind("q", "list").Dropped(4))
+	}
+	return append(hints, keyhint.Bind("esc", "back"))
 }
 
 // maxWidth is the usable content width (never below 1).

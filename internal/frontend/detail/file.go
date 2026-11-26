@@ -65,6 +65,9 @@ type fileState struct {
 	wrap     bool // soft-wrap long lines instead of scrolling sideways
 	rendered bool // show Markdown rendered rather than as source
 	restore  int  // line to scroll to once the content loads (going back)
+	// narrow is whether the viewport's blame column was laid out without the
+	// author, so a resize across blameWideMin lays it out again.
+	narrow bool
 
 	fileContent // the loaded content; the zero value while it loads
 }
@@ -86,6 +89,10 @@ type fileContent struct {
 	md      string    // the rendered Markdown, for mdKey
 	mdKey   renderKey // what md was rendered at
 	mdDoing renderKey // the Markdown render in flight
+
+	hunks    []git.BlameHunk // the blame, once blamed
+	blamed   bool            // the blame has arrived (hunks or blameErr)
+	blameErr error
 }
 
 // renderKey identifies a piece of content rendered in the background: what it
@@ -390,6 +397,9 @@ func (f fileState) scrollsSideways() bool {
 func (m *Model) layoutFile(reset bool) {
 	m.fileVP.SetWidth(max(m.width, 1))
 	m.fileVP.SetHeight(m.contentH)
+	if m.blameShown() && m.file.narrow != m.blameNarrow() {
+		reset = true
+	}
 	if !reset || !m.fileLoaded() {
 		return
 	}
@@ -413,6 +423,10 @@ func (m *Model) layoutFile(reset bool) {
 		vp.SetContent(f.md)
 	case f.kind == fileText:
 		vp.LeftGutterFunc = m.lineNumbers(len(f.lines))
+		if m.blameShown() {
+			f.narrow = m.blameNarrow()
+			vp.LeftGutterFunc = m.blameGutter(f.hunks, f.narrow, vp.LeftGutterFunc)
+		}
 		vp.SoftWrap = f.wrap
 		if !f.wrap {
 			vp.SetHorizontalStep(fileHorizontalStep)
@@ -438,6 +452,13 @@ func (m Model) lineNumbers(total int) viewport.GutterFunc {
 			return style.Render(strings.Repeat(" ", digits) + " │ ")
 		}
 		return style.Render(fmt.Sprintf("%*d │ ", digits, c.Index+1))
+	}
+}
+
+// blameGutter puts the blame column in front of the gutter numbers draws.
+func (m Model) blameGutter(hunks []git.BlameHunk, narrow bool, numbers viewport.GutterFunc) viewport.GutterFunc {
+	return func(c viewport.GutterContext) string {
+		return m.blameLabel(hunks, c.Index, c.Soft, narrow) + numbers(c)
 	}
 }
 
@@ -493,6 +514,8 @@ func (m Model) handleFileKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.file.wrap = !m.file.wrap
 			m.layoutFile(true)
 		}
+	case "a":
+		m.toggleBlame()
 	case "r":
 		if m.fileLoaded() && m.file.markdown() {
 			m.file.rendered = !m.file.rendered
@@ -507,8 +530,10 @@ func (m Model) handleFileKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 // it holds, over the same rule.
 func (m Model) fileBar() string {
 	bar := m.styles.filePath.Render("/" + m.file.path)
-	if info := m.fileInfo(); info != "" {
-		bar += "  " + m.styles.dim.Render(info)
+	for _, info := range []string{m.fileInfo(), m.blameInfo(), m.fileNotice} {
+		if info != "" {
+			bar += "  " + m.styles.dim.Render(info)
+		}
 	}
 	rule := m.styles.tabRule.Render(strings.Repeat("─", m.maxWidth()))
 	return bar + "\n" + rule
@@ -558,27 +583,35 @@ func (m Model) fileView(height int) string {
 func (m Model) fileHints() []keyhint.Binding {
 	hints := []keyhint.Binding{keyhint.Bind("↑/↓", "scroll")}
 	loaded := m.fileLoaded()
+	text := loaded && m.file.kind == fileText
 	if loaded && m.file.scrollsSideways() {
-		hints = append(hints, keyhint.Bind("←/→", "pan"))
+		hints = append(hints, keyhint.Bind("←/→", "pan").Dropped(3))
 	}
-	hints = append(hints, keyhint.Bind("g/G", "top/bottom"))
-	if loaded && m.file.kind == fileText && !m.file.rendered {
+	hints = append(hints, keyhint.Bind("g/G", "top/bottom").Dropped(6))
+	if text && !m.file.rendered {
+		desc := "wrap"
 		if m.file.wrap {
-			hints = append(hints, keyhint.Bind("w", "no wrap"))
-		} else {
-			hints = append(hints, keyhint.Bind("w", "wrap"))
+			desc = "no wrap"
 		}
+		hints = append(hints, keyhint.Bind("w", desc).Dropped(2))
+	}
+	if text {
+		desc := "blame"
+		if m.blameShown() {
+			desc = "no blame"
+		}
+		hints = append(hints, keyhint.Bind("a", desc).Dropped(1))
 	}
 	if loaded && m.file.markdown() {
+		desc := "render"
 		if m.file.rendered {
-			hints = append(hints, keyhint.Bind("r", "source"))
-		} else {
-			hints = append(hints, keyhint.Bind("r", "render"))
+			desc = "source"
 		}
+		hints = append(hints, keyhint.Bind("r", desc).Dropped(1))
 	}
-	hints = append(hints, keyhint.Bind("b", "branch/tag"))
+	hints = append(hints, keyhint.Bind("b", "branch/tag").Dropped(4))
 	if m.remoteAddr != "" {
-		hints = append(hints, keyhint.Bind("c", "copy remote"))
+		hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(5))
 	}
 	return append(hints, keyhint.Bind("esc", "close"))
 }

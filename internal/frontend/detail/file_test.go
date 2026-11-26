@@ -449,3 +449,52 @@ func TestFileViewHighlightCancelled(t *testing.T) {
 		}
 	}
 }
+
+// TestFooterFitsAndExpands checks hints too long for the line are left out
+// behind "? more", least useful first, and ? shows them all over more lines.
+func TestFooterFitsAndExpands(t *testing.T) {
+	m := openPath(t, newFileKindsModel(t), "docs/guide.md")
+	footer := lineWith(m, "esc close")
+	for _, want := range []string{"a blame", "r render", "b branch/tag", "? more"} {
+		if !strings.Contains(footer, want) {
+			t.Errorf("footer %q lacks %q", footer, want)
+		}
+	}
+	for _, cut := range []string{"g/G", "copy remote"} {
+		if strings.Contains(footer, cut) {
+			t.Errorf("footer %q keeps %q, which should go first", footer, cut)
+		}
+	}
+	if w := ansi.StringWidth(footer); w > m.width {
+		t.Errorf("footer is %d columns on a %d-column screen", w, m.width)
+	}
+
+	contentH := m.contentH
+	m = press(m, "?")
+	plain := plainView(m)
+	for _, want := range []string{"g/G top/bottom", "c copy remote", "esc close", "? less"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("expanded help lacks %q:\n%s", want, plain)
+		}
+	}
+	if strings.Contains(plain, "? more") || m.contentH >= contentH {
+		t.Errorf("expanded help: content height %d (was %d):\n%s", m.contentH, contentH, plain)
+	}
+	if m = press(m, "?"); m.contentH != contentH || !strings.Contains(plainView(m), "? more") {
+		t.Errorf("second ? did not fold the help back")
+	}
+
+	// A screen wide enough for every hint has nothing to expand.
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 200, Height: 30})
+	if footer := lineWith(m, "esc close"); strings.Contains(footer, "?") || !strings.Contains(footer, "g/G") {
+		t.Errorf("wide footer = %q, want every hint and no ?", footer)
+	}
+}
+
+// TestHelpKeyTypedInHashBox checks ? is text while a commit hash is typed.
+func TestHelpKeyTypedInHashBox(t *testing.T) {
+	m := press(newFileKindsModel(t), "b", ":", "?")
+	if m.helpOpen || m.hashInput.Value() != "?" {
+		t.Errorf("help open %v, input %q; want ? typed into the box", m.helpOpen, m.hashInput.Value())
+	}
+}

@@ -9,9 +9,11 @@
 package keyhint
 
 import (
+	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/internal/frontend/util/palette"
 )
@@ -20,10 +22,83 @@ import (
 type Binding struct {
 	Key  string
 	Desc string
+	// Drop orders which bindings Fit leaves out of a line too narrow for
+	// them all: larger values go first, and 0 is never left out.
+	Drop int
 }
 
-// Bind is a Binding of key to desc.
+// Bind is a Binding of key to desc, never left out by Fit.
 func Bind(key, desc string) Binding { return Binding{Key: key, Desc: desc} }
+
+// Dropped returns b as left out by Fit at rank n (see Binding.Drop).
+func (b Binding) Dropped(n int) Binding {
+	b.Drop = n
+	return b
+}
+
+// sepWidth is the width of the separator Line puts between bindings.
+const sepWidth = 3 // " • "
+
+// width is how many columns b takes in a line.
+func (b Binding) width() int {
+	return ansi.StringWidth(b.Key) + 1 + ansi.StringWidth(b.Desc)
+}
+
+// lineWidth is how wide Line renders bs.
+func lineWidth(bs []Binding) int {
+	w := 0
+	for i, b := range bs {
+		if i > 0 {
+			w += sepWidth
+		}
+		w += b.width()
+	}
+	return w
+}
+
+// Fit renders bindings on one line at most width columns wide. When they do
+// not all fit, it leaves bindings out, the highest Drop first and among equal
+// ranks the later ones, until the rest fit with more (the binding that shows
+// the full list) at the end. It reports whether any binding was left out.
+// Bindings that are never dropped are kept even if they overflow.
+func (s Styles) Fit(width int, more Binding, bs ...Binding) (string, bool) {
+	if lineWidth(bs) <= width {
+		return s.Line(bs...), false
+	}
+	keep := slices.Clone(bs)
+	for lineWidth(keep)+sepWidth+more.width() > width {
+		drop := -1
+		for i, b := range keep {
+			if b.Drop > 0 && (drop < 0 || b.Drop >= keep[drop].Drop) {
+				drop = i
+			}
+		}
+		if drop < 0 {
+			break
+		}
+		keep = slices.Delete(keep, drop, drop+1)
+	}
+	return s.Line(append(keep, more)...), true
+}
+
+// Wrap renders bindings as Line does, broken onto as many lines of at most
+// width columns as they need. A binding wider than the line gets a line of
+// its own.
+func (s Styles) Wrap(width int, bs ...Binding) string {
+	var lines []string
+	var row []Binding
+	for _, b := range bs {
+		if len(row) > 0 && lineWidth(row)+sepWidth+b.width() > width {
+			lines = append(lines, s.Line(row...))
+			row = nil
+		}
+		row = append(row, b)
+	}
+	if len(row) > 0 {
+		lines = append(lines, s.Line(row...))
+	}
+	return strings.Join(lines, "\n")
+}
 
 // Styles is how the parts of a binding are drawn.
 type Styles struct {

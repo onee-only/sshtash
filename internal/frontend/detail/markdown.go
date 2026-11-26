@@ -102,6 +102,14 @@ func (m *Model) renderCmds() tea.Cmd {
 	case want != m.highlighting:
 		cmds = append(cmds, m.highlightCmd())
 	}
+	switch blame := m.blameWant(); {
+	case blame == "" || m.file.blamed:
+		if m.blaming != "" {
+			m.stopBlame()
+		}
+	case blame != m.blaming:
+		cmds = append(cmds, m.blameCmd())
+	}
 	return tea.Batch(cmds...)
 }
 

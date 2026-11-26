@@ -4,6 +4,8 @@
 package detail
 
 import (
+	"context"
+
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 )
@@ -37,6 +39,10 @@ type Git interface {
 	// Log starts a walk of a revision's history, newest first (the History
 	// tab's pages).
 	Log(rev string) (*git.LogIter, error)
+	// Blame reports which commit last changed each line of a file (the
+	// file view's blame column). ctx is cancelled when the file is no
+	// longer shown.
+	Blame(ctx context.Context, rev, path string) ([]git.BlameHunk, error)
 }
 
 // Opener opens the Git reader for a catalogued repository. It is injected by the

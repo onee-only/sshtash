@@ -46,7 +46,7 @@ type requests struct {
 // revRequests are the loads for the pinned revision, forgotten together when
 // another revision is pinned.
 type revRequests struct {
-	readme, tree, log, file, highlight uint64
+	readme, tree, log, file, highlight, blame uint64
 }
 
 // Loaded-data messages. Each carries its request id, plus the revision (and

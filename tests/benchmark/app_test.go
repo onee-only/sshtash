@@ -78,6 +78,7 @@ func BenchmarkKeypress(b *testing.B) {
 		{"Code", manyFiles, nil}, // no README, so Code is the default
 		{"History", git_util.LongHistory, []string{"tab", "tab"}},
 		{"File", bigSource(64 << 10), []string{"enter"}}, // no README; open big.go
+		{"FileBlame", bigSource(64 << 10), []string{"enter", "a"}},
 	} {
 		b.Run(c.name, func(b *testing.B) {
 			m := drive.Press(openRepo(b, c.build, 120, 40), c.keys...)

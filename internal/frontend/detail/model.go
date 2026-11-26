@@ -99,6 +99,7 @@ type Model struct {
 	dark       bool   // terminal background, selects the Markdown and highlight styles
 	styles     styles
 	closed     bool // the user left the screen; no more background work starts
+	helpOpen   bool // show every key hint, not only those that fit one line
 
 	req requests // latest request id of each kind
 
@@ -173,6 +174,10 @@ type Model struct {
 	fileVP        viewport.Model
 	highlightStop context.CancelFunc // cancels the running highlight (nil = none)
 	highlighting  renderKey          // what the running highlight is for
+	blame         bool               // show the blame column; kept from file to file
+	blameStop     context.CancelFunc // cancels the running blame (nil = none)
+	blaming       string             // the file key the running blame is for
+	fileNotice    string             // a note on the path line until the next key
 
 	width     int
 	height    int
@@ -332,6 +337,13 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		return m.applyHighlight(msg)
 
+	case fileBlamedMsg:
+		if msg.id != m.req.rev.blame {
+			return m, nil
+		}
+		m.applyBlame(msg)
+		return m, nil
+
 	case markdownRenderedMsg:
 		m.applyReadmeRender(msg)
 		m.applyFileMarkdown(msg)
@@ -391,7 +403,9 @@ func (m Model) uninitialized() bool {
 // handleKey routes a key press, first to the picker when it is open, then to
 // screen-level shortcuts, then to the active tab's content.
 func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
-	m.codeMissing = "" // a note on a missing path lasts until the next key
+	// Notes on a missing path or a file without blame last until the next
+	// key.
+	m.codeMissing, m.fileNotice = "", ""
 	if m.pickerOpen {
 		return m.handlePickerKey(msg)
 	}
@@ -409,6 +423,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m.leave()
 	case "c":
 		return m.copyRemote()
+	case "?":
+		m.helpOpen = !m.helpOpen
+		return m, nil
 	}
 	if m.git == nil || m.uninitialized() {
 		return m, nil // still opening, failed to open, or nothing to browse
@@ -439,6 +456,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 // screen's background work.
 func (m Model) leave() (Model, tea.Cmd) {
 	m.stopHighlight()
+	m.stopBlame()
 	m.closed = true
 	return m, func() tea.Msg { return BackMsg{} }
 }

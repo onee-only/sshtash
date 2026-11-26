@@ -30,6 +30,44 @@ func TestKeyStyledApart(t *testing.T) {
 	}
 }
 
+func TestFit(t *testing.T) {
+	s := DefaultStyles()
+	more := Bind("?", "more")
+	bs := []Binding{
+		Bind("↑/↓", "scroll"),
+		Bind("g/G", "top/bottom").Dropped(2),
+		Bind("w", "wrap").Dropped(1),
+		Bind("c", "copy remote").Dropped(2),
+		Bind("esc", "close"),
+	}
+	full := "↑/↓ scroll • g/G top/bottom • w wrap • c copy remote • esc close"
+
+	for _, c := range []struct {
+		width   int
+		want    string
+		dropped bool
+	}{
+		{len([]rune(full)), full, false},
+		// The later of the two rank-2 bindings goes first.
+		{len([]rune(full)) - 1, "↑/↓ scroll • g/G top/bottom • w wrap • esc close • ? more", true},
+		{40, "↑/↓ scroll • w wrap • esc close • ? more", true},
+		// Bindings never dropped stay, even past the width.
+		{10, "↑/↓ scroll • esc close • ? more", true},
+	} {
+		got, dropped := s.Fit(c.width, more, bs...)
+		if got := ansi.Strip(got); got != c.want || dropped != c.dropped {
+			t.Errorf("Fit(%d) = %q, %v; want %q, %v", c.width, got, dropped, c.want, c.dropped)
+		}
+	}
+}
+
+func TestWrap(t *testing.T) {
+	got := ansi.Strip(DefaultStyles().Wrap(20, Bind("a", "one"), Bind("b", "two"), Bind("c", "three"), Bind("long-key", "a long description")))
+	if want := "a one • b two\nc three\nlong-key a long description"; got != want {
+		t.Errorf("Wrap = %q, want %q", got, want)
+	}
+}
+
 func TestColumnAlignsDescriptions(t *testing.T) {
 	out := ansi.Strip(DefaultStyles().Column(Bind("o", "sort"), Bind("enter/space", "open")))
 	lines := strings.Split(out, "\n")
