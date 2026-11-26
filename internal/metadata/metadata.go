@@ -15,6 +15,7 @@ package metadata
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -56,8 +57,8 @@ type ListOptions struct {
 	OrderBy OrderBy
 	// Direction selects ascending or descending order. Defaults to DirDesc.
 	Direction Direction
-	// Query, when non-empty, keeps only repositories whose Name or
-	// Description contains it (case-insensitive substring match).
+	// Query, when non-empty, keeps only the repositories that match it (see
+	// Repo.Matches).
 	Query string
 	// Offset skips this many repositories from the start of the ordering.
 	Offset int
@@ -86,10 +87,20 @@ type Repo struct {
 	LastUpdate time.Time
 }
 
-// Store is the persistence boundary for repository metadata. A concrete
-// implementation is backed by a database; the engine is not yet decided, so
-// only the interface is defined here. Implementations must be safe for
-// concurrent use.
+// Matches reports whether the repository passes a listing's filter query: an
+// empty query matches everything, otherwise the query must be a
+// case-insensitive substring of the Name or the Description.
+func (r Repo) Matches(query string) bool {
+	if query == "" {
+		return true
+	}
+	q := strings.ToLower(query)
+	return strings.Contains(strings.ToLower(r.Name), q) ||
+		strings.Contains(strings.ToLower(r.Description), q)
+}
+
+// Store is the persistence boundary for repository metadata, implemented by
+// BoltStore. Implementations must be safe for concurrent use.
 type Store interface {
 	// List returns repositories from the catalog ordered and paginated
 	// according to opts.

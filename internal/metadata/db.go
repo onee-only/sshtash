@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -19,20 +18,17 @@ import (
 var (
 	// bucketRepos is the primary bucket: name -> Repo (JSON).
 	bucketRepos = []byte("repos")
-	// bucketByUpdate is a secondary index: a sortable update-time key ->
-	// name. Iterating it in forward order yields repositories oldest-updated
-	// first (ascending), with zero-time records last.
-	bucketByUpdate = []byte("by_update")
-	// bucketByCreated is a secondary index: a sortable creation-time key ->
-	// name. Iterating it in forward order yields repositories oldest-created
-	// first (ascending), with zero-time records last.
+	// bucketByUpdate and bucketByCreated are secondary indexes: a timeKey of
+	// the update or creation time -> name.
+	bucketByUpdate  = []byte("by_update")
 	bucketByCreated = []byte("by_created")
 )
 
 // BoltStore is a Store backed by a single bbolt database file. It keeps a
 // primary bucket keyed by repository name and secondary indexes keyed by
-// update and creation time, all in ascending byte order, so listings come out
-// ordered by a cursor walk without an in-memory sort.
+// update and creation time. Every bucket iterates in ascending order, so a
+// listing is a cursor walk (backwards for a descending one) with no in-memory
+// sort.
 //
 // It satisfies Store and is safe for concurrent use: bbolt allows many
 // concurrent readers with a single writer, which suits a read-mostly catalog.
@@ -70,13 +66,6 @@ func OpenBolt(path string) (*BoltStore, error) {
 func (s *BoltStore) Close() error { return s.db.Close() }
 
 // List returns repositories ordered, filtered, and paginated per opts.
-//
-// Every bucket is stored in ascending byte order: the primary bucket by name,
-// the secondary indexes by (zero-flag, time, name). So a forward cursor always
-// yields ascending order and no in-memory sort is needed; a descending listing
-// simply walks the cursor backwards. Zero-time records are encoded to sort
-// last, so ascending needs no special handling, while a descending time walk
-// meets them first and defers them to the end.
 func (s *BoltStore) List(ctx context.Context, opts ListOptions) ([]Repo, error) {
 	var repos []Repo
 	err := s.db.View(func(tx *bolt.Tx) error {
@@ -102,7 +91,7 @@ func (s *BoltStore) List(ctx context.Context, opts ListOptions) ([]Repo, error) 
 			start, next = c.Last, c.Prev
 		}
 
-		keep := func(r Repo) bool { return matchesQuery(r, opts.Query) }
+		keep := func(r Repo) bool { return r.Matches(opts.Query) }
 
 		skipped := 0
 		var zeroLast []Repo // zero-time records deferred to the end (descending time walk)
@@ -172,18 +161,6 @@ func orderTime(r Repo, by OrderBy) time.Time {
 		return r.Created
 	}
 	return r.LastUpdate
-}
-
-// matchesQuery reports whether a repository matches a filter query: an empty
-// query matches everything, otherwise the (case-insensitive) query must be a
-// substring of the repository's name or description.
-func matchesQuery(r Repo, query string) bool {
-	if query == "" {
-		return true
-	}
-	q := strings.ToLower(query)
-	return strings.Contains(strings.ToLower(r.Name), q) ||
-		strings.Contains(strings.ToLower(r.Description), q)
 }
 
 // Get returns the repository with the given name, or ErrNotFound.
@@ -266,23 +243,18 @@ func (s *BoltStore) Delete(_ context.Context, name string) error {
 	})
 }
 
-// timeKey builds a sortable index key for a repository from a timestamp. Every
-// bucket is stored in ascending byte order, so the time is encoded plainly: a
-// leading flag byte (0x00 for a real time, 0x01 for a zero time) keeps
-// zero-time records after all real times, followed by the big-endian unixNano,
-// then the name to disambiguate repositories sharing a time.
-//
-// Because zero-time records sort last under forward (ascending) iteration, an
-// ascending listing needs no special handling; a descending listing walks the
-// cursor backwards and so must defer the zero-time records it meets first.
+// timeKey builds a sortable index key for a repository from a timestamp: a
+// flag byte (0x00 for a real time, 0x01 for a zero time, so zero times sort
+// after every real one), the big-endian unixNano, a 0x00 separator, and the
+// name to tell apart repositories sharing a time. A descending walk meets the
+// zero-time keys first, so List defers them to keep them last.
 func timeKey(t time.Time, name string) []byte {
-	key := make([]byte, 1+8+1+len(name))
+	key := make([]byte, 1+8+1+len(name)) // the separator stays 0x00
 	if t.IsZero() {
 		key[0] = 0x01
 	} else {
 		binary.BigEndian.PutUint64(key[1:9], uint64(t.UnixNano())) //nolint:gosec // unixNano is non-negative for post-epoch times
 	}
-	key[9] = 0x00
 	copy(key[10:], name)
 	return key
 }

@@ -116,3 +116,19 @@ func TestServiceGet(t *testing.T) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestRepoMatches(t *testing.T) {
+	r := Repo{Name: "team/Widget", Description: "A tool for Gadgets"}
+	cases := map[string]bool{
+		"":        true,
+		"widget":  true, // name, case-insensitive
+		"GADGET":  true, // description
+		"m/w":     true,
+		"doohick": false,
+	}
+	for q, want := range cases {
+		if got := r.Matches(q); got != want {
+			t.Errorf("Matches(%q) = %v, want %v", q, got, want)
+		}
+	}
+}
