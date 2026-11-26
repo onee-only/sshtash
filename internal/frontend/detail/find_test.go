@@ -166,8 +166,8 @@ func TestFindEsc(t *testing.T) {
 // into the query, and a pasted newline becomes a space.
 func TestFindInputTakesText(t *testing.T) {
 	m := press(openPath(t, newFileKindsModel(t), "src/main.go"), ":", "?", "q", "b", "a")
-	if m.helpOpen || m.closed || m.pickerOpen || m.blame || m.findInput.Value() != "?qba" {
-		t.Errorf("input %q (help %v, closed %v, picker %v, blame %v); want every key typed", m.findInput.Value(), m.helpOpen, m.closed, m.pickerOpen, m.blame)
+	if m.helpOpen || m.closed || m.pickerOpen || m.file.blame || m.findInput.Value() != "?qba" {
+		t.Errorf("input %q (help %v, closed %v, picker %v, blame %v); want every key typed", m.findInput.Value(), m.helpOpen, m.closed, m.pickerOpen, m.file.blame)
 	}
 	m, _ = m.Update(tea.PasteMsg{Content: "x\ny"})
 	if got := m.findInput.Value(); got != "?qbax y" {
@@ -175,15 +175,18 @@ func TestFindInputTakesText(t *testing.T) {
 	}
 }
 
-// TestFindAndBlameExclusive checks finding turns blame off and turning blame
-// on clears the find.
+// TestFindAndBlameExclusive checks find is not offered while blame is on,
+// and turning blame on clears the find.
 func TestFindAndBlameExclusive(t *testing.T) {
-	m := press(openPath(t, newMultiAuthorModel(t), "poem.txt"), "a")
-	if m = findFor(m, "line"); m.blame || m.blameShown() || len(m.file.findHits) != 4 {
-		t.Fatalf("find with blame on: blame %v, hits %d; want blame off and 4 matches", m.blame, len(m.file.findHits))
+	m := press(openPath(t, newMultiAuthorModel(t), "poem.txt"), "a", ":")
+	if m.file.finding || !m.blameShown() || !strings.Contains(lineWith(m, "/poem.txt"), "Turn blame off (a) first.") {
+		t.Fatalf("':' with blame on: finding %v, blame %v, path line %q; want a note only", m.file.finding, m.blameShown(), lineWith(m, "/poem.txt"))
 	}
-	if strings.Contains(plainView(m), "Alice") {
-		t.Error("blame column still shown")
+	if footer := lineWith(m, "esc/q close"); strings.Contains(footer, ": find") {
+		t.Errorf("hints with blame on = %q, want no find", footer)
+	}
+	if m = findFor(press(m, "a"), "line"); len(m.file.findHits) != 4 {
+		t.Fatalf("find with blame off: %d hits, want 4", len(m.file.findHits))
 	}
 	if m = press(m, "a"); !m.blameShown() || m.file.findQuery != "" || len(m.file.findHits) != 0 {
 		t.Errorf("a with a find: blame %v, query %q; want blame on and the find cleared", m.blameShown(), m.file.findQuery)

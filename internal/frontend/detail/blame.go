@@ -20,8 +20,12 @@ import (
 // each line ("a" toggles it). The column names the commit on the first line
 // of each run of lines it changed and is blank on the rest. Blame is computed
 // in the background like the highlight: renderCmds starts it once the file
-// is loaded, and moving to another file, revision or screen cancels it. The
-// toggle is the screen's, not the file's, so it stays on from file to file.
+// is loaded, and moving to another file, revision or screen cancels it.
+// Blame is the file's: it goes off when another file is opened, but stays on
+// at another revision of the same file.
+//
+// While the column is shown, find and rendering Markdown are not offered:
+// blame has to be turned off first.
 
 const (
 	// blameAuthorWidth is how many columns the author's name gets.
@@ -42,7 +46,7 @@ type fileBlamedMsg struct {
 // blameShown reports whether the open file shows the blame column: blame is
 // on and the file is loaded text shown as source.
 func (m Model) blameShown() bool {
-	return m.blame && m.fileLoaded() && m.file.err == nil && m.file.kind == fileText && !m.file.rendered
+	return m.file.blame && m.fileLoaded() && m.file.err == nil && m.file.kind == fileText && !m.file.rendered
 }
 
 // blameWant is the file whose blame should be shown, or "" for none.
@@ -101,11 +105,11 @@ func (m *Model) toggleBlame() {
 		m.fileNotice = "No blame for " + kindName(m.file.kind) + "."
 		return
 	}
-	m.blame = !m.blame
-	if m.blame {
+	m.file.blame = !m.file.blame
+	if m.file.blame {
 		m.clearFind() // find and blame are exclusive
 	}
-	if m.blame && m.file.rendered {
+	if m.file.blame && m.file.rendered {
 		m.file.rendered = false
 		m.fileVP.GotoTop()
 	}

@@ -88,16 +88,16 @@ func TestBlameRunsGroupLines(t *testing.T) {
 	}
 }
 
-// TestBlameKeptAcrossFiles checks blame stays on for the next file opened.
-func TestBlameKeptAcrossFiles(t *testing.T) {
+// TestBlameOffForOtherFile checks blame goes off when another file is opened.
+func TestBlameOffForOtherFile(t *testing.T) {
 	m := openPath(t, newFileKindsModel(t), "crlf.txt")
 	m = press(m, "a", "esc")
 	m = openPath(t, m, "src/main.go")
-	if !m.blameShown() || !m.file.blamed {
-		t.Fatalf("blame shown %v blamed %v on the next file; want it kept on", m.blameShown(), m.file.blamed)
+	if m.file.blame || m.blameShown() {
+		t.Fatal("blame still on for the next file")
 	}
-	if l := lineWith(m, "package main"); strings.HasPrefix(l, "1 │") {
-		t.Errorf("next file has no blame column: %q", l)
+	if l := lineWith(m, "package main"); !strings.HasPrefix(l, "1 │") {
+		t.Errorf("next file has a blame column: %q", l)
 	}
 }
 
@@ -133,7 +133,7 @@ func TestBlameWrapped(t *testing.T) {
 // the next key.
 func TestBlameNotText(t *testing.T) {
 	m := press(openPath(t, newFileKindsModel(t), "image.bin"), "a")
-	if m.blame {
+	if m.file.blame {
 		t.Error("a turned blame on for a binary file")
 	}
 	if !strings.Contains(lineWith(m, "/image.bin"), "No blame for a binary file.") {
@@ -154,9 +154,15 @@ func TestBlameShowsMarkdownSource(t *testing.T) {
 	if m.file.rendered || !m.blameShown() || !strings.Contains(plainView(m), "*emphasis*") {
 		t.Fatalf("rendered %v shown %v; want the source with blame:\n%s", m.file.rendered, m.blameShown(), plainView(m))
 	}
-	// Rendering again hides the column, and blame stays on for the source.
-	if m = press(m, "r"); m.blameShown() || !m.blame {
-		t.Errorf("rendered: shown %v on %v; want hidden but still on", m.blameShown(), m.blame)
+	// Rendering is not offered until blame is off.
+	if m = press(m, "r"); m.file.rendered || !m.blameShown() || !strings.Contains(lineWith(m, "/docs/guide.md"), "Turn blame off (a) first.") {
+		t.Errorf("r with blame on: rendered %v, blame %v; want a note only", m.file.rendered, m.blameShown())
+	}
+	if footer := lineWith(m, "esc/q close"); strings.Contains(footer, "r render") || strings.Contains(footer, "r source") {
+		t.Errorf("hints with blame on = %q, want no r", footer)
+	}
+	if m = press(m, "a", "r"); !m.file.rendered {
+		t.Error("r with blame off did not render")
 	}
 }
 
@@ -176,7 +182,7 @@ func TestBlameFollowsRevision(t *testing.T) {
 // blamed, is dropped.
 func TestBlameStaleReply(t *testing.T) {
 	m := openPath(t, newMultiAuthorModel(t), "poem.txt")
-	m.blame = true
+	m.file.blame = true
 	m.layoutFile(true)
 
 	stale := fileBlamedMsg{id: 1, key: codeKey(m.rev, "other.txt"), hunks: []git.BlameHunk{{Count: 4, Author: "Mallory"}}}
@@ -185,7 +191,7 @@ func TestBlameStaleReply(t *testing.T) {
 		t.Error("a blame for another file was applied")
 	}
 
-	m.blame = false
+	m.file.blame = false
 	late := fileBlamedMsg{id: 2, key: m.file.key, hunks: stale.hunks}
 	m.req.rev.blame = late.id
 	if m, _ = m.Update(late); m.file.blamed {
@@ -197,7 +203,7 @@ func TestBlameStaleReply(t *testing.T) {
 // the running blame.
 func TestBlameCancelled(t *testing.T) {
 	m := openPath(t, newMultiAuthorModel(t), "poem.txt")
-	m.blame = true
+	m.file.blame = true
 	m.layoutFile(true)
 	if cmd := m.renderCmds(); cmd == nil || m.blaming == "" {
 		t.Fatal("no blame started")
@@ -205,13 +211,13 @@ func TestBlameCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.blameStop = cancel
 
-	m.blame = false
+	m.file.blame = false
 	m.renderCmds()
 	if ctx.Err() == nil || m.blaming != "" {
 		t.Error("turning blame off left it running")
 	}
 
-	m.blame = true
+	m.file.blame = true
 	m.renderCmds()
 	ctx, cancel = context.WithCancel(context.Background())
 	m.blameStop = cancel

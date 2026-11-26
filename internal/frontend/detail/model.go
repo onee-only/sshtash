@@ -66,6 +66,7 @@ type revState struct {
 	histCommit string
 	filePath   string // the open file, "" when none
 	fileLine   int    // the open file's first visible line
+	fileBlame  bool   // the open file showed its blame
 }
 
 // tab identifies which content tab is active.
@@ -177,7 +178,6 @@ type Model struct {
 	fileVP        viewport.Model
 	highlightStop context.CancelFunc // cancels the running highlight (nil = none)
 	highlighting  renderKey          // what the running highlight is for
-	blame         bool               // show the blame column; kept from file to file
 	blameStop     context.CancelFunc // cancels the running blame (nil = none)
 	blaming       string             // the file key the running blame is for
 	fileNotice    string             // a note on the path line until the next key
@@ -588,6 +588,7 @@ func (m Model) snapshot() revState {
 		if m.fileLoaded() {
 			s.fileLine = m.fileVP.YOffset()
 		}
+		s.fileBlame = m.file.blame
 	}
 	return s
 }
@@ -607,7 +608,7 @@ func (m Model) goBack() (Model, tea.Cmd) {
 	m.tab = s.tab
 	m.codePath, m.codeSelect = s.codePath, s.codeEntry
 	m.histLoad, m.histSelect = s.histPage, s.histCommit
-	m.file = fileState{path: s.filePath, restore: s.fileLine}
+	m.file = fileState{path: s.filePath, restore: s.fileLine, blame: s.fileBlame}
 	return m, cmd
 }
 

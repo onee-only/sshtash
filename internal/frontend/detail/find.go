@@ -102,7 +102,7 @@ func (m *Model) find(q string) {
 	if !m.fileLoaded() || m.file.kind != fileText {
 		return
 	}
-	m.blame = false
+	m.file.blame = false
 	if m.file.rendered {
 		m.file.rendered = false
 		m.fileVP.GotoTop()

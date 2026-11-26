@@ -65,7 +65,10 @@ type fileState struct {
 
 	wrap     bool // soft-wrap long lines instead of scrolling sideways
 	rendered bool // show Markdown rendered rather than as source
-	restore  int  // line to scroll to once the content loads (going back)
+	// blame is whether the blame column is on (see blame.go). It is kept
+	// across revisions, not files.
+	blame   bool
+	restore int // line to scroll to once the content loads (going back)
 	// narrow is whether the viewport's blame column was laid out without the
 	// author, so a resize across blameWideMin lays it out again.
 	narrow bool
@@ -565,12 +568,20 @@ func (m Model) handleFileKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "a":
 		m.toggleBlame()
 	case ":":
+		if m.blameShown() {
+			m.fileNotice = "Turn blame off (a) first."
+			return m, nil
+		}
 		return m.startFind()
 	case "n":
 		m.moveHit(1)
 	case "N":
 		m.moveHit(-1)
 	case "r":
+		if m.blameShown() && m.file.markdown() {
+			m.fileNotice = "Turn blame off (a) first."
+			return m, nil
+		}
 		if m.fileLoaded() && m.file.markdown() {
 			m.file.rendered = !m.file.rendered
 			if m.file.rendered {
@@ -732,9 +743,11 @@ func (m Model) fileHints() []keyhint.Binding {
 		if m.findActive() && len(m.file.findHits) > 0 {
 			hints = append(hints, keyhint.Bind("n/N", "next/prev").Dropped(1))
 		}
-		hints = append(hints, keyhint.Bind(":", "find").Dropped(1))
+		if !m.blameShown() {
+			hints = append(hints, keyhint.Bind(":", "find").Dropped(1))
+		}
 	}
-	if loaded && m.file.markdown() {
+	if loaded && m.file.markdown() && !m.blameShown() {
 		desc := "render"
 		if m.file.rendered {
 			desc = "source"
