@@ -5,7 +5,7 @@ PKG     := ./cmd/sshtash
 TOOLS_DIR     := tools
 GOLANGCI_LINT := $(TOOLS_DIR)/golangci-lint
 
-.PHONY: build local serve run test vet lint tools tidy clean
+.PHONY: build local serve run test bench vet lint tools tidy clean
 
 build: ## Build the binary into bin/
 	go build -o $(BIN_DIR)/$(BINARY) $(PKG)
@@ -21,6 +21,9 @@ run: ## Run without producing a binary (pass ARGS=...)
 
 test: ## Run tests
 	go test ./...
+
+bench: ## Run benchmarks (pass BENCH=regexp to pick some)
+	go test -run '^$$' -bench '$(or $(BENCH),.)' -benchmem ./...
 
 vet: ## Run go vet
 	go vet ./...
