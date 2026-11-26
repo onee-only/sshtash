@@ -17,6 +17,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/frontend/hello"
 	"github.com/onee-only/sshtash/internal/frontend/index"
+	"github.com/onee-only/sshtash/internal/frontend/util/palette"
 	"github.com/onee-only/sshtash/internal/metadata"
 )
 
@@ -66,8 +67,9 @@ const (
 	screenDetail
 )
 
-// Model is the root Bubble Tea model. It owns the active screen and switches
-// between them: TTY diagnostics first, then the repository index.
+// Model is the root Bubble Tea model. It owns the screens and switches
+// between them: TTY diagnostics first, then the repository index, and a
+// repository's detail screen opened from it.
 type Model struct {
 	width  int
 	height int
@@ -75,17 +77,15 @@ type Model struct {
 	screen screen
 	hello  hello.Model
 	index  index.Model
-	detail detail.Model
+	detail detail.Model // the open repository's screen, while screen is screenDetail
 
 	// open produces the git reader for a repository the user activates; nil
-	// disables the detail screen. loaded tracks whether detail currently holds
-	// a repository's screen.
+	// disables the detail screen.
 	open       detail.Opener
 	remoteAddr func(repo metadata.Repo) string
-	loaded     bool
 
 	// dark is the terminal background as last reported (assumed dark until
-	// the terminal answers), used to style rendered markdown.
+	// the terminal answers), passed to a detail screen when it opens.
 	dark bool
 
 	tooSmall lipgloss.Style
@@ -97,8 +97,8 @@ func New(opts Options) Model {
 
 	// The loader bridges the blocking, context-aware service call into the
 	// index screen's simple Loader signature. It runs off the UI goroutine
-	// inside a tea.Cmd. A background context is used; cancellation on program
-	// exit is handled by the Bubble Tea program lifecycle.
+	// inside a tea.Cmd. Nothing cancels its context: a listing still running
+	// when the session ends finishes on its own and its reply is dropped.
 	loader := func(opts metadata.ListOptions) ([]metadata.Repo, error) {
 		return svc.List(context.Background(), opts)
 	}
@@ -112,7 +112,7 @@ func New(opts Options) Model {
 		open:       opts.Open,
 		remoteAddr: opts.RemoteAddr,
 		dark:       true,
-		tooSmall:   lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Align(lipgloss.Center),
+		tooSmall:   lipgloss.NewStyle().Foreground(palette.Red).Align(lipgloss.Center),
 	}
 }
 
@@ -140,12 +140,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case tea.BackgroundColorMsg:
-		// Answer to the hello screen's query; record it for the detail
-		// screen's markdown style, then let the hello screen see it too.
+		// Answer to the hello screen's query; record it for detail screens
+		// opened later, and let the active screen see it too.
 		m.dark = msg.IsDark()
-		if m.loaded {
-			m.detail.SetDark(m.dark)
-		}
 
 	case hello.DoneMsg:
 		// Advance to the repository index and kick off its initial load now.
@@ -159,7 +156,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case detail.BackMsg:
 		// Leave the detail view and return to the repository index.
 		m.screen = screenIndex
-		m.loaded = false
+		m.detail = detail.Model{}
 		return m, nil
 	}
 
@@ -180,22 +177,15 @@ func (m Model) openDetail(repo metadata.Repo) (tea.Model, tea.Cmd) {
 	m.detail = detail.New(repo, m.open, addr, m.dark)
 	m.detail.SetSize(m.width, m.height)
 	m.screen = screenDetail
-	m.loaded = true
 	return m, m.detail.Init()
 }
 
-// handleResize records the new size and forwards it to both child screens so
-// each is laid out correctly whenever it becomes active.
+// handleResize records the new size and forwards it to every screen that
+// exists, so each is laid out correctly whenever it becomes active. Each
+// screen owns its whole height.
 func (m Model) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	m.width = msg.Width
 	m.height = msg.Height
-
-	// Each screen owns its whole height; the root forwards the full size and
-	// does no footer reservation of its own.
-	m.index.SetSize(msg.Width, msg.Height)
-	if m.loaded {
-		m.detail.SetSize(msg.Width, msg.Height)
-	}
 
 	var cmds []tea.Cmd
 	var cmd tea.Cmd
@@ -203,6 +193,10 @@ func (m Model) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	cmds = append(cmds, cmd)
 	m.index, cmd = m.index.Update(msg)
 	cmds = append(cmds, cmd)
+	if m.screen == screenDetail {
+		m.detail, cmd = m.detail.Update(msg)
+		cmds = append(cmds, cmd)
+	}
 	return m, tea.Batch(cmds...)
 }
 
@@ -227,9 +221,7 @@ func (m Model) View() tea.View {
 		return m.tooSmallView()
 	}
 
-	// Each screen owns its own footer. The root only stacks the screen body
-	// above the footer and reserves a line for it when one is present. The
-	// hello screen has no footer and uses the full height.
+	// Each screen renders its whole height, footer included.
 	var out string
 	switch m.screen {
 	case screenHello:

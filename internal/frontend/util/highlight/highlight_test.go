@@ -5,6 +5,8 @@ package highlight
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -41,35 +43,90 @@ func TestDetect(t *testing.T) {
 	}
 }
 
-// TestToSpansForcesLineCount checks the span count is forced to the source line
-// count, dropping a lexer's surplus trailing line and padding a shortfall, so
-// spans and source lines always line up.
-func TestToSpansForcesLineCount(t *testing.T) {
-	tok := func(v string) chroma.Token { return chroma.Token{Type: chroma.Text, Value: v} }
-
-	// Surplus: a lexer with EnsureNL can yield a trailing empty line.
-	surplus := [][]chroma.Token{{tok("a")}, {tok("b\n")}, {tok("")}}
-	if got := toSpans(surplus, 2); len(got) != 2 {
-		t.Errorf("surplus: got %d span lines, want 2", len(got))
+// paint runs tokens through a painter over lines with theme t.
+func paint(t *theme, lines []string, tokens ...chroma.Token) []string {
+	p := painter{theme: t, lines: lines}
+	for _, tok := range tokens {
+		if p.done() {
+			break
+		}
+		p.token(tok)
 	}
+	return p.finish()
+}
 
-	// Shortfall: fewer token lines than source lines are padded with nil.
-	short := [][]chroma.Token{{tok("a")}}
-	got := toSpans(short, 3)
-	if len(got) != 3 {
-		t.Fatalf("shortfall: got %d span lines, want 3", len(got))
-	}
-	if got[1] != nil || got[2] != nil {
-		t.Errorf("shortfall: padded lines = %v, want nil", got[1:])
-	}
+func tok(tt chroma.TokenType, v string) chroma.Token { return chroma.Token{Type: tt, Value: v} }
 
-	// A trailing newline on a token is not kept in its span text.
-	if got := toSpans([][]chroma.Token{{tok("x\n")}}, 1); len(got[0]) != 1 || got[0][0].Text != "x" {
-		t.Errorf("span text = %v, want [x]", got[0])
+// testTheme colors keywords <K> and names <N>, colors and underlines builtins
+// <U>, and emboldens strong text <B> without a color; <0…> is the switch that
+// resets first, and text stays plain.
+var testTheme = &theme{styles: map[chroma.TokenType]sgr{
+	chroma.Keyword:       {open: "<K>", sw: "<0K>", colored: true},
+	chroma.Name:          {open: "<N>", sw: "<0N>", colored: true},
+	chroma.NameBuiltin:   {open: "<U>", sw: "<0U>", colored: true, attrs: true, underline: true},
+	chroma.GenericStrong: {open: "<B>", sw: "<0B>", attrs: true},
+	chroma.Text:          {},
+}}
+
+// TestPainterEscapes pins down when the painter switches styles: once per run
+// of the same style, not around whitespace (unless an underline would show),
+// with a reset only when the old style's attributes or color must go, and
+// back to plain with a reset.
+func TestPainterEscapes(t *testing.T) {
+	const reset = "\x1b[m"
+	cases := []struct {
+		name   string
+		tokens []chroma.Token
+		want   string
+	}{
+		{"one run", []chroma.Token{tok(chroma.Keyword, "if"), tok(chroma.Keyword, "x")}, "<K>ifx" + reset},
+		{"spaces keep the style", []chroma.Token{
+			tok(chroma.Keyword, "if"), tok(chroma.Text, " "), tok(chroma.Name, "x"),
+			tok(chroma.Text, "  "), tok(chroma.Name, "y"), tok(chroma.Keyword, "z"),
+		}, "<K>if <N>x  y<K>z" + reset},
+		{"tabs keep the style", []chroma.Token{tok(chroma.Text, "\t"), tok(chroma.Name, "x"), tok(chroma.Text, "\t"), tok(chroma.Name, "y")}, "\t<N>x\ty" + reset},
+		{"plain text resets", []chroma.Token{tok(chroma.Name, "x"), tok(chroma.Text, "+1")}, "<N>x" + reset + "+1"},
+		{"leading plain", []chroma.Token{tok(chroma.Text, "("), tok(chroma.Name, "x")}, "(<N>x" + reset},
+		{"all plain", []chroma.Token{tok(chroma.Text, "a b")}, "a b"},
+		{"space after an underline", []chroma.Token{tok(chroma.NameBuiltin, "u"), tok(chroma.Text, " "), tok(chroma.Name, "x")}, "<U>u" + reset + " <N>x" + reset},
+		{"underlined space", []chroma.Token{tok(chroma.Name, "x"), tok(chroma.NameBuiltin, " ")}, "<N>x<U> " + reset},
+		{"attributes are reset", []chroma.Token{tok(chroma.NameBuiltin, "u"), tok(chroma.Name, "x")}, "<U>u<0N>x" + reset},
+		{"a color is reset", []chroma.Token{tok(chroma.Name, "x"), tok(chroma.GenericStrong, "b")}, "<N>x<0B>b" + reset},
+	}
+	for _, c := range cases {
+		line := ansi.Strip(strings.NewReplacer("<K>", "", "<0K>", "", "<N>", "", "<0N>", "", "<U>", "", "<0U>", "", "<B>", "", "<0B>", "").Replace(c.want))
+		if got := paint(testTheme, []string{line}, c.tokens...); len(got) != 1 || got[0] != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
 	}
 }
 
-func TestTokeniseLineCount(t *testing.T) {
+// TestPainterLines checks the painted lines always line up with the source:
+// a lexer's surplus final line is dropped, lines the stream falls short of and
+// lines whose tokens do not spell out their text come back plain.
+func TestPainterLines(t *testing.T) {
+	lines := []string{"if", "x", ""}
+	got := paint(testTheme, lines, tok(chroma.Keyword, "if\n"), tok(chroma.Name, "x\n"), tok(chroma.Text, "\n"), tok(chroma.Name, "extra"))
+	want := []string{"<K>if\x1b[m", "<N>x\x1b[m", ""}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("surplus: got %q, want %q", got, want)
+	}
+
+	if got := paint(testTheme, []string{"if", "x"}, tok(chroma.Keyword, "if")); got[0] != "<K>if\x1b[m" || got[1] != "x" {
+		t.Errorf("shortfall: got %q, want the second line plain", got)
+	}
+
+	// The token does not match the text: the line is kept plain.
+	if got := paint(testTheme, []string{"if x", "y"}, tok(chroma.Keyword, "if"), tok(chroma.Name, " z\n"), tok(chroma.Name, "y")); got[0] != "if x" || got[1] != "<N>y\x1b[m" {
+		t.Errorf("mismatch: got %q, want the first line plain", got)
+	}
+	// A line the tokens cover only in part is kept plain too.
+	if got := paint(testTheme, []string{"if x"}, tok(chroma.Keyword, "if")); got[0] != "if x" {
+		t.Errorf("partial: got %q, want plain", got)
+	}
+}
+
+func TestHighlightLineCount(t *testing.T) {
 	lines := []string{
 		"package main",
 		"",
@@ -78,86 +135,100 @@ func TestTokeniseLineCount(t *testing.T) {
 		"spanning lines */",
 		"func main() {}",
 	}
-	spans, err := Tokenise(context.Background(), Detect("main.go", ""), lines)
+	got, err := Highlight(context.Background(), Detect("main.go", ""), lines, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(spans) != len(lines) {
-		t.Fatalf("got %d span lines, want %d", len(spans), len(lines))
+	if len(got) != len(lines) {
+		t.Fatalf("got %d lines, want %d", len(got), len(lines))
 	}
 }
 
-func TestRenderPreservesText(t *testing.T) {
+func TestHighlightPreservesText(t *testing.T) {
 	lines := []string{
 		"package main",
 		"",
 		`var s = "hello world"`,
 		"// trailing comment",
 		"func main() { println(s) }",
+		"\tx := 1 // tabs are expanded before highlighting, but keep any",
 	}
-	spans, err := Tokenise(context.Background(), Detect("main.go", ""), lines)
+	got, err := Highlight(context.Background(), Detect("main.go", ""), lines, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := ThemeFor(true).Render(spans)
 	for i := range lines {
 		if plain := ansi.Strip(got[i]); plain != lines[i] {
 			t.Fatalf("line %d text = %q, want %q", i, plain, lines[i])
 		}
+		if lines[i] != "" && !strings.Contains(got[i], "\x1b[") {
+			t.Errorf("line %d is not styled: %q", i, got[i])
+		}
 	}
 }
 
-func TestRenderColorsMultilineComment(t *testing.T) {
-	lines := []string{"/* line one", "line two */"}
-	spans, err := Tokenise(context.Background(), Detect("main.go", ""), lines)
+func TestHighlightColorsMultilineComment(t *testing.T) {
+	got, err := Highlight(context.Background(), Detect("main.go", ""), []string{"/* line one", "line two */"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := ThemeFor(true).Render(spans)
 	// Both lines of the block comment must carry color, including the second,
 	// which would be bare if color did not re-open per line.
 	for i, l := range got {
-		if !strings.Contains(l, "\x1b[") {
-			t.Fatalf("comment line %d has no styling: %q", i, l)
+		if !strings.Contains(l, "\x1b[") || !strings.HasSuffix(l, "\x1b[m") {
+			t.Fatalf("comment line %d is not styled and closed: %q", i, l)
 		}
 	}
 }
 
 func TestThemesDiffer(t *testing.T) {
 	lines := []string{"func main() {}"}
-	spans, err := Tokenise(context.Background(), Detect("main.go", ""), lines)
+	dark, err := Highlight(context.Background(), Detect("main.go", ""), lines, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dark := ThemeFor(true).Render(spans)[0]
-	light := ThemeFor(false).Render(spans)[0]
-	if dark == light {
+	light, err := Highlight(context.Background(), Detect("main.go", ""), lines, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dark[0] == light[0] {
 		t.Fatal("dark and light render identically")
 	}
 }
 
 func TestNoBackground(t *testing.T) {
-	lines := []string{"func main() {}"}
-	spans, err := Tokenise(context.Background(), Detect("main.go", ""), lines)
+	out, err := Highlight(context.Background(), Detect("main.go", ""), []string{"func main() {}"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := ThemeFor(true).Render(spans)[0]
 	// No background SGR codes (48;...) should appear in the file view.
-	if strings.Contains(out, "\x1b[48") {
-		t.Fatalf("highlighted source has a background color: %q", out)
+	if strings.Contains(out[0], "48;") {
+		t.Fatalf("highlighted source has a background color: %q", out[0])
 	}
 }
 
-func TestTokeniseCancelled(t *testing.T) {
+// TestThemeColors checks a token is painted with the palette's color.
+func TestThemeColors(t *testing.T) {
+	c := Style(true).Get(chroma.Keyword).Colour
+	want := fmt.Sprintf("38;2;%d;%d;%d", c.Red(), c.Green(), c.Blue())
+	if got := themeFor(true).style(chroma.Keyword).open; !strings.Contains(got, want) {
+		t.Errorf("keyword style %q lacks %s", got, want)
+	}
+	// An unknown subtype resolves through its parent.
+	if themeFor(true).style(chroma.Keyword+77) != themeFor(true).style(chroma.Keyword) {
+		t.Error("unknown keyword subtype does not take Keyword's style")
+	}
+}
+
+func TestHighlightCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	big := make([]string, 50000)
 	for i := range big {
 		big[i] = "func f() { x := 1 + 2 } // comment"
 	}
-	if _, err := Tokenise(ctx, Detect("main.go", ""), big); err == nil {
-		t.Fatal("expected cancellation error, got nil")
+	if _, err := Highlight(ctx, Detect("main.go", ""), big, true); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }
 
@@ -241,5 +312,29 @@ func TestGlamourPaletteNotPinned(t *testing.T) {
 	if _, ok := chromastyles.Registry["charm"]; ok {
 		// glamour should never have registered "charm" since Chroma was nil.
 		t.Error("glamour registered the shared \"charm\" style")
+	}
+}
+
+// TestToSGR checks how a palette entry becomes escape sequences: a color, the
+// attributes that need a reset to undo, and nothing at all for plain text.
+func TestToSGR(t *testing.T) {
+	red := chroma.MustParseColour("#ff0000")
+	cases := []struct {
+		name  string
+		entry chroma.StyleEntry
+		want  sgr
+	}{
+		{"plain", chroma.StyleEntry{}, sgr{}},
+		{"color", chroma.StyleEntry{Colour: red}, sgr{open: "\x1b[38;2;255;0;0m", sw: "\x1b[0;38;2;255;0;0m", colored: true}},
+		{"bold", chroma.StyleEntry{Bold: chroma.Yes}, sgr{open: "\x1b[1m", sw: "\x1b[0;1m", attrs: true}},
+		{"underlined color", chroma.StyleEntry{Colour: red, Underline: chroma.Yes}, sgr{
+			open: "\x1b[38;2;255;0;0;4m", sw: "\x1b[0;38;2;255;0;0;4m", colored: true, attrs: true, underline: true,
+		}},
+		{"italic", chroma.StyleEntry{Italic: chroma.Yes}, sgr{open: "\x1b[3m", sw: "\x1b[0;3m", attrs: true}},
+	}
+	for _, c := range cases {
+		if got := toSGR(c.entry); got != c.want {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		}
 	}
 }

@@ -38,10 +38,10 @@ func Build() (billy.Filesystem, metadata.Store, error) {
 	store := newMemStore()
 
 	for _, f := range fixtures {
-		if err := f.build(fs); err != nil {
+		if err := f.build(fs, f.name); err != nil {
 			return nil, nil, fmt.Errorf("stub: build %q: %w", f.name, err)
 		}
-		repo, err := metaFromRepo(fs, f.name, f.path, f.created)
+		repo, err := metaFromRepo(fs, f.name, f.created)
 		if err != nil {
 			return nil, nil, fmt.Errorf("stub: catalog %q: %w", f.name, err)
 		}
@@ -54,137 +54,111 @@ func Build() (billy.Filesystem, metadata.Store, error) {
 	return fs, store, nil
 }
 
-// fixture ties a catalog name/path to a builder function that materialises the
-// repository at that path inside the filesystem.
+// fixture is a catalogued repository: its name, which is also its path in the
+// filesystem, and how to build it there.
 type fixture struct {
 	name        string
-	path        string
 	description string
 	created     time.Time
-	build       func(billy.Filesystem) error
+	build       func(fs billy.Filesystem, rel string) error
 }
 
 // fixtures is the fixed set of repositories the stub serves. Creation times are
-// spaced apart so ordering by Created is observable in the UI.
+// spaced an hour apart, in this order, so ordering by Created is observable.
 var fixtures = func() []fixture {
+	// builder adapts a Builder-returning fixture to fixture.build.
+	builder := func(fn func(billy.Filesystem, string) *git_util.Builder) func(billy.Filesystem, string) error {
+		return func(fs billy.Filesystem, rel string) error { return fn(fs, rel).Err() }
+	}
+
+	specs := []fixture{
+		{
+			name:        "linear-history",
+			description: "Four commits on a single line, touching a README and a main.go.",
+			build:       builder(git_util.LinearHistory),
+		},
+		{
+			name:        "detailed-messages",
+			description: "Commits with multi-paragraph messages, so selecting one in History shows its body.",
+			build:       builder(git_util.DetailedMessages),
+		},
+		{
+			name:        "multi-author",
+			description: "One file edited back and forth by two different authors.",
+			build:       builder(git_util.MultiAuthor),
+		},
+		{
+			name:        "file-tree",
+			description: "A single commit of nested directories and files to browse in the Code tab.",
+			build:       builder(git_util.FileTree),
+		},
+		{
+			name:        "branched",
+			description: "A main line and a feature branch that diverges from it; HEAD is on the feature branch.",
+			build:       builder(git_util.Branched),
+		},
+		{
+			name:        "merged",
+			description: "A feature branch merged back into the main line by a merge commit with two parents.",
+			build:       builder(git_util.Merged),
+		},
+		{
+			name:        "tagged",
+			description: "Two releases marked by a lightweight tag and an annotated tag.",
+			build:       builder(git_util.Tagged),
+		},
+		{
+			name:        "renames-and-deletes",
+			description: "A history that renames one file and deletes another, so some paths exist only in older commits.",
+			build:       builder(git_util.RenamesAndDeletes),
+		},
+		{
+			name:        "timed-history",
+			description: "Commits months apart, made out of chronological order.",
+			build:       builder(git_util.TimedHistory),
+		},
+		{
+			name:        "long-history",
+			description: "120 commits on a single line, one a day, so History runs over several pages.",
+			build:       builder(git_util.LongHistory),
+		},
+		{
+			name:        "long-readme",
+			description: "A README hundreds of lines long, with tables, lists and code in several languages, so the README view has to scroll.",
+			build:       builder(git_util.LongReadme),
+		},
+		{
+			name:        "file-kinds",
+			description: "One file of each kind a viewer must handle: text with tabs, CRLF and a very long line, Markdown, empty, binary, oversized, a symlink and a submodule.",
+			build:       builder(git_util.FileKinds),
+		},
+		{
+			name:        "empty",
+			description: "A repository created but never pushed to: no commits, branches or tags.",
+			build:       git_util.InitBareRepo,
+		},
+	}
+
 	base := time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)
-
-	// builderFn wraps a *git_util.Builder-returning fixture into Build's error
-	// contract, binding the repository path.
-	builderFn := func(fn func(billy.Filesystem, string) *git_util.Builder, rel string) func(billy.Filesystem) error {
-		return func(fs billy.Filesystem) error { return fn(fs, rel).Err() }
+	for i := range specs {
+		specs[i].created = base.Add(time.Duration(i) * time.Hour)
 	}
-
-	specs := []struct {
-		name        string
-		path        string
-		description string
-		fn          func(billy.Filesystem, string) *git_util.Builder
-	}{
-		{
-			"linear-history", "linear-history",
-			"A tiny project whose history is a single, unbranched line of commits — the simplest possible shape to read a log against.",
-			git_util.LinearHistory,
-		},
-		{
-			"detailed-messages", "detailed-messages",
-			"Commits that carry full, multi-paragraph messages, so selecting one in the history reveals its complete body beneath the subject.",
-			git_util.DetailedMessages,
-		},
-		{
-			"multi-author", "multi-author",
-			"The same file, edited back and forth by several different authors, so author columns and attribution have something to show.",
-			git_util.MultiAuthor,
-		},
-		{
-			"file-tree", "file-tree",
-			"Nothing but a scaffolded directory layout: nested folders and files to exercise tree views and path navigation.",
-			git_util.FileTree,
-		},
-		{
-			"branched", "branched",
-			"A main line plus a feature branch that diverges from it, useful for testing branch listings and side-by-side history.",
-			git_util.Branched,
-		},
-		{
-			"tagged", "tagged",
-			"A short release history annotated with version tags, so tag resolution and the release timeline have real refs to follow.",
-			git_util.Tagged,
-		},
-		{
-			"renames-and-deletes", "renames-and-deletes",
-			"A history that renames and removes files as it goes, to stress rename detection and the handling of paths that no longer exist.",
-			git_util.RenamesAndDeletes,
-		},
-		{
-			"timed-history", "timed-history",
-			"Commits deliberately spread across many months so date grouping, relative times, and chronological sorting are visible.",
-			git_util.TimedHistory,
-		},
-		{
-			"long-history", "long-history",
-			"A hundred and twenty commits on a single line, one a day, so the history runs over several pages and paging through it can be tried.",
-			git_util.LongHistory,
-		},
-		{
-			"long-readme", "long-readme",
-			"A README hundreds of lines long, with tables, lists and code in several languages, so the README view has to scroll.",
-			git_util.LongReadme,
-		},
-		{
-			"file-kinds", "file-kinds",
-			"One file of each kind a viewer must handle: text with tabs, CRLF and a very long line, Markdown, empty, binary, oversized, a symlink and a submodule.",
-			git_util.FileKinds,
-		},
-	}
-
-	out := make([]fixture, 0, len(specs)+2)
-	for i, s := range specs {
-		out = append(out, fixture{
-			name:        s.name,
-			path:        s.path,
-			description: s.description,
-			created:     base.Add(time.Duration(i) * time.Hour),
-			build:       builderFn(s.fn, s.path),
-		})
-	}
-
-	// The merge fixture uses the git CLI and does not return a Builder. It is
-	// best-effort: if git is unavailable the whole stub build fails, which is
-	// acceptable for a developer-facing stub.
-	out = append(out, fixture{
-		name:        "merged",
-		path:        "merged",
-		description: "Two lines of work brought together by a real merge commit, so merge parents and the shape of a converged history are present.",
-		created:     base.Add(time.Duration(len(specs)) * time.Hour),
-		build:       func(fs billy.Filesystem) error { return git_util.Merged(fs, "merged") },
-	})
-
-	// A freshly created repository nothing has been pushed to: no commits,
-	// no branches, no tags.
-	out = append(out, fixture{
-		name:        "empty",
-		path:        "empty",
-		description: "A repository that was created but never pushed to, so screens have to cope with no commits, branches or tags at all.",
-		created:     base.Add(time.Duration(len(specs)+1) * time.Hour),
-		build:       func(fs billy.Filesystem) error { return git_util.InitBareRepo(fs, "empty") },
-	})
-	return out
+	return specs
 }()
 
-// metaFromRepo opens the repository at path and derives the catalog entry's
+// metaFromRepo opens the repository at name and derives the catalog entry's
 // activity time from HEAD. The Description is managed outside of git (set by the
 // caller), so it is left empty here. A repository with no resolvable HEAD still
 // yields a valid entry with a zero LastUpdate.
-func metaFromRepo(fs billy.Filesystem, name, path string, created time.Time) (metadata.Repo, error) {
-	r, err := git.Open(fs, path)
+func metaFromRepo(fs billy.Filesystem, name string, created time.Time) (metadata.Repo, error) {
+	r, err := git.Open(fs, name)
 	if err != nil {
 		return metadata.Repo{}, err
 	}
 
 	repo := metadata.Repo{
 		Name:    name,
-		Path:    path,
+		Path:    name,
 		Created: created,
 	}
 	if head := r.Head(); head != nil {

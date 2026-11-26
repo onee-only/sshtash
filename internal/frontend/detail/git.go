@@ -4,8 +4,6 @@
 package detail
 
 import (
-	"github.com/go-git/go-git/v6/plumbing"
-
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 )
@@ -20,7 +18,7 @@ import (
 type Git interface {
 	// HeadRef is the branch HEAD points at, or git.ErrNoHead when that
 	// branch does not exist. It seeds the default revision.
-	HeadRef() (*plumbing.Reference, error)
+	HeadRef() (git.Ref, error)
 	// Branches and Tags list the selectable revisions for the ref picker.
 	Branches() ([]git.Ref, error)
 	Tags() ([]git.Ref, error)
@@ -30,10 +28,11 @@ type Git interface {
 	// ResolveCommit expands a commit hash prefix typed in the ref picker;
 	// it never reads the input as a ref name.
 	ResolveCommit(prefix string) (*git.Commit, error)
-	// Tree lists directory entries at a revision (the Code tab).
+	// Tree lists directory entries at a revision (the Code tab, the README
+	// lookup and the file view).
 	Tree(rev, dir string) ([]git.TreeEntry, error)
 	// Blob reads a blob by the hash a Tree entry carries, up to maxSize
-	// bytes (the README source).
+	// bytes (the README and the file view).
 	Blob(hash string, maxSize int64) ([]byte, error)
 	// Log starts a walk of a revision's history, newest first (the History
 	// tab's pages).

@@ -28,11 +28,16 @@ var ErrAmbiguous = errors.New("git: ambiguous commit hash prefix")
 // CommitRef is the Ref that selects a single commit by hash: its full hash is
 // the Full name it resolves by, and its short form the display Name.
 func CommitRef(hash string) Ref {
-	name := hash
-	if len(name) > 7 {
-		name = name[:7]
+	return Ref{Name: ShortHash(hash), Full: hash, Kind: RefCommit, Hash: hash}
+}
+
+// ShortHash is the abbreviated form of a commit hash shown to users.
+func ShortHash(hash string) string {
+	const n = 7
+	if len(hash) > n {
+		return hash[:n]
 	}
-	return Ref{Name: name, Full: hash, Kind: RefCommit, Hash: hash}
+	return hash
 }
 
 // ResolveCommit expands a hash prefix (MinPrefixLen to 40 hex digits, in any

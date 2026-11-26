@@ -74,10 +74,10 @@ func TestHistoryOpensCommit(t *testing.T) {
 			t.Errorf("%s: Code lists %v, want the initial commit's tree", key, m.codeEntries)
 		}
 		row := lineWith(m, "(commit)")
-		if !strings.HasPrefix(row, shortHash(want)+" (commit)  initial commit") {
+		if !strings.HasPrefix(row, git.ShortHash(want)+" (commit)  initial commit") {
 			t.Errorf("%s: control row = %q", key, row)
 		}
-		if strings.Count(row, shortHash(want)) != 1 {
+		if strings.Count(row, git.ShortHash(want)) != 1 {
 			t.Errorf("%s: control row repeats the hash: %q", key, row)
 		}
 	}
@@ -226,13 +226,7 @@ func TestBackRestoresCodeDirectory(t *testing.T) {
 		return b.Write("extra.txt", "x\n").Commit("add extra").Err()
 	}, metadata.Repo{Name: "tree", Path: "repo"})
 
-	m = switchTo(m, tabCode)
-	for i, e := range m.codeEntries {
-		if e.Name == "docs" {
-			m.codeCursor = i
-		}
-	}
-	m = press(m, "enter")
+	m = enterPath(t, m, "docs")
 	if len(m.codeEntries) < 2 {
 		t.Fatalf("docs/ lists %d entries; the cursor needs somewhere other than the top", len(m.codeEntries))
 	}
@@ -328,7 +322,7 @@ func TestQLeaves(t *testing.T) {
 // the commit a branch is pinned to.
 func TestControlRowNotesRefKind(t *testing.T) {
 	m := newLinearModel(t)
-	want := m.ref.Name + " (branch -> " + shortHash(m.rev) + ")  print greeting"
+	want := m.ref.Name + " (branch -> " + git.ShortHash(m.rev) + ")  print greeting"
 	if row := lineWith(m, "(branch"); !strings.HasPrefix(row, want) {
 		t.Errorf("control row = %q, want it to start with %q", row, want)
 	}
@@ -376,7 +370,7 @@ func TestHistoryDateAtRightEdge(t *testing.T) {
 func TestHistoryPageIndicator(t *testing.T) {
 	m := newModel(t, builder(git_util.LongHistory), metadata.Repo{Name: "long", Path: "repo"})
 	m = switchTo(m, tabHistory)
-	on, off := m.styles.pageActive, m.styles.pageDisabled
+	on, off := m.styles.page.Active, m.styles.page.Disabled
 
 	for _, step := range []struct {
 		page        string

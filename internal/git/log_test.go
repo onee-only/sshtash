@@ -5,7 +5,6 @@ package git
 
 import (
 	"errors"
-	"io"
 	"testing"
 
 	"github.com/go-git/go-billy/v6/memfs"
@@ -26,19 +25,19 @@ func openLinear(t *testing.T) *Repository {
 	return r
 }
 
-// readAll drains it, failing the test on any error other than io.EOF.
+// readAll drains it one commit at a time, failing the test on an error.
 func readAll(t *testing.T, it *LogIter) []Commit {
 	t.Helper()
 	var commits []Commit
 	for {
-		c, err := it.NextOne()
-		if errors.Is(err, io.EOF) {
-			return commits
-		}
+		c, err := it.Next(1)
 		if err != nil {
 			t.Fatalf("Next: %v", err)
 		}
-		commits = append(commits, c)
+		if len(c) == 0 {
+			return commits
+		}
+		commits = append(commits, c...)
 	}
 }
 
@@ -62,9 +61,9 @@ func TestLogMostRecentFirst(t *testing.T) {
 		}
 	}
 
-	// Exhausted: io.EOF again, not a restart.
-	if _, err := it.NextOne(); !errors.Is(err, io.EOF) {
-		t.Errorf("Next after the end error = %v, want io.EOF", err)
+	// Exhausted: nothing again, not a restart.
+	if more, err := it.Next(1); err != nil || len(more) != 0 {
+		t.Errorf("Next after the end = %v, %v; want none", subjects(more), err)
 	}
 }
 
@@ -81,13 +80,16 @@ func TestLogClose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Log: %v", err)
 	}
-	if _, err := it.NextOne(); err != nil {
+	if _, err := it.Next(1); err != nil {
 		t.Fatalf("Next: %v", err)
 	}
 	it.Close()
 	it.Close() // idempotent
-	if _, err := it.NextOne(); !errors.Is(err, io.EOF) {
-		t.Errorf("Next after Close error = %v, want io.EOF", err)
+	if more, err := it.Next(1); err != nil || len(more) != 0 {
+		t.Errorf("Next after Close = %v, %v; want none", subjects(more), err)
+	}
+	if n, err := it.Skip(1); err != nil || n != 0 {
+		t.Errorf("Skip after Close = %d, %v; want 0", n, err)
 	}
 }
 
@@ -133,10 +135,7 @@ func TestLogBatches(t *testing.T) {
 // nothing twice.
 func TestLogMergedHistory(t *testing.T) {
 	fs := memfs.New()
-	if err := git_util.Merged(fs, "repo"); err != nil {
-		if errors.Is(err, git_util.ErrGitUnavailable) {
-			t.Skip(err)
-		}
+	if err := git_util.Merged(fs, "repo").Err(); err != nil {
 		t.Fatalf("Merged: %v", err)
 	}
 	r, err := Open(fs, "repo")

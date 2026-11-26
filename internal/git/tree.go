@@ -69,9 +69,10 @@ func (r *Repository) Tree(rev, dir string) ([]TreeEntry, error) {
 		return nil, err
 	}
 
+	base := cleanTreePath(dir)
 	tree := root
-	if clean := cleanTreePath(dir); clean != "" {
-		tree, err = root.Tree(clean)
+	if base != "" {
+		tree, err = root.Tree(base)
 		if err != nil {
 			if errors.Is(err, object.ErrDirectoryNotFound) || errors.Is(err, plumbing.ErrObjectNotFound) {
 				return nil, errors.Join(ErrPathNotFound, err)
@@ -80,7 +81,6 @@ func (r *Repository) Tree(rev, dir string) ([]TreeEntry, error) {
 		}
 	}
 
-	base := cleanTreePath(dir)
 	entries := make([]TreeEntry, 0, len(tree.Entries))
 	for _, e := range tree.Entries {
 		entry := TreeEntry{

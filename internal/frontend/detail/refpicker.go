@@ -51,31 +51,47 @@ func (p refPicker) move(delta int) refPicker {
 	return p
 }
 
-// lines renders the dropdown's rows (without its border) and returns the line
-// index of the cursor row. Group headers ("Branches"/"Tags") are drawn before
-// the first ref of each kind, with a blank line between groups, so the two
-// namespaces stay visually separate even though the cursor treats the list as
-// flat.
-func (p refPicker) lines(st styles) (lines []string, cursorLine int) {
+// pickerRow is one line of the dropdown: a group header, the blank line
+// between groups, or the ref at index ref.
+type pickerRow struct {
+	header string // the group label, for a header row
+	ref    int    // index into refs, or -1 for a header or blank row
+}
+
+// rows lays the dropdown out (without its border) and returns the row of the
+// cursor. Group headers ("Branches"/"Tags") come before the first ref of each
+// kind, with a blank line between groups, so the two namespaces stay visually
+// separate even though the cursor treats the list as flat.
+func (p refPicker) rows() (rows []pickerRow, cursorRow int) {
 	prevKind := git.RefKind(-1)
 	for i, r := range p.refs {
 		if r.Kind != prevKind {
 			if i > 0 {
-				lines = append(lines, "")
+				rows = append(rows, pickerRow{ref: -1})
 			}
-			lines = append(lines, st.pickerHeader.Render(groupLabel(r.Kind)))
+			rows = append(rows, pickerRow{header: groupLabel(r.Kind), ref: -1})
 			prevKind = r.Kind
 		}
-
-		name := r.Name
 		if i == p.cursor {
-			cursorLine = len(lines)
-			lines = append(lines, st.pickerActive.Render("> "+name))
-		} else {
-			lines = append(lines, st.pickerItem.Render("  "+name))
+			cursorRow = len(rows)
 		}
+		rows = append(rows, pickerRow{ref: i})
 	}
-	return lines, cursorLine
+	return rows, cursorRow
+}
+
+// renderRow renders one row of the dropdown.
+func (p refPicker) renderRow(st styles, r pickerRow) string {
+	switch {
+	case r.header != "":
+		return st.pickerHeader.Render(r.header)
+	case r.ref < 0:
+		return ""
+	case r.ref == p.cursor:
+		return st.pickerActive.Render("> " + p.refs[r.ref].Name)
+	default:
+		return st.pickerItem.Render("  " + p.refs[r.ref].Name)
+	}
 }
 
 // groupLabel is the header shown above a kind's refs.

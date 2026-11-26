@@ -142,7 +142,7 @@ func TestResolveCommitWithoutPrefixLookup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	r := &Repository{repo: gr, bare: true}
+	r := &Repository{repo: gr}
 
 	if _, err := r.ResolveCommit(a[:MinPrefixLen]); !errors.Is(err, ErrAmbiguous) {
 		t.Errorf("ResolveCommit(%q) error = %v, want ErrAmbiguous", a[:MinPrefixLen], err)

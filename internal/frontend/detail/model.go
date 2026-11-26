@@ -28,16 +28,14 @@ package detail
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/glamour"
-	glamourstyles "github.com/charmbracelet/glamour/styles"
 
-	"github.com/onee-only/sshtash/internal/frontend/util/highlight"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 )
@@ -98,8 +96,9 @@ type Model struct {
 	git        Git // nil until the repository has been opened
 	openErr    error
 	remoteAddr string // clone address copied with "c"; "" when unknown
-	dark       bool   // terminal background, selects the markdown style
+	dark       bool   // terminal background, selects the Markdown and highlight styles
 	styles     styles
+	closed     bool // the user left the screen; no more background work starts
 
 	req requests // latest request id of each kind
 
@@ -133,16 +132,17 @@ type Model struct {
 	// Previous revisions, most recent last (see revState).
 	back []revState
 
-	// README tab: raw markdown, rendered into the viewport.
+	// README tab: raw Markdown, rendered in the background (see markdown.go)
+	// into readmeLines. The viewport holds the same lines, for scrolling.
 	readme      viewport.Model
+	readmeLines []string
 	readmeRaw   string
 	readmeName  string
 	readmeRev   string // rev the README was loaded for ("" = not loaded)
 	readmeFound bool
 	readmeErr   error
-	md          *glamour.TermRenderer // cached renderer for mdWidth/mdDark
-	mdWidth     int
-	mdDark      bool
+	readmeKey   renderKey // what the viewport shows
+	readmeDoing renderKey // the render in flight
 
 	// Code tab: directory listing at codePath.
 	codePath    string
@@ -171,17 +171,21 @@ type Model struct {
 	// File view, opened from the Code tab (see file.go).
 	file          fileState
 	fileVP        viewport.Model
-	highlightStop context.CancelFunc // cancels the running tokenisation (nil = none)
+	highlightStop context.CancelFunc // cancels the running highlight (nil = none)
+	highlighting  renderKey          // what the running highlight is for
 
-	width    int
-	height   int
-	contentH int // height available to the active tab's content
+	width     int
+	height    int
+	contentH  int    // height available to the active tab's content
+	header    string // headerView rendered for headerFor
+	headerFor int    // the width header was rendered at (0 = not yet)
 }
 
 // New builds the detail screen for repo. The repository is opened through open
 // when the screen initialises, off the UI goroutine. remoteAddr is the clone
 // address the "c" binding copies, or "" when the transport has none. dark is
-// the terminal background, which selects the README style.
+// the terminal background as known so far; a later tea.BackgroundColorMsg
+// updates it.
 func New(repo metadata.Repo, open Opener, remoteAddr string, dark bool) Model {
 	return Model{
 		repo:       repo,
@@ -210,27 +214,15 @@ func newHashInput() textinput.Model {
 	return ti
 }
 
-// SetDark records the terminal background so the README is rendered with a
-// matching markdown style.
-func (m *Model) SetDark(dark bool) {
-	if m.dark == dark {
-		return
-	}
-	m.dark = dark
-	m.renderReadme(false)
-	// Recolor the open file for the new background. The spans are unchanged,
-	// so no re-tokenisation is needed.
-	m.recolorFile()
-	m.layoutFile(true)
-}
-
 // Init opens the repository. The ref lists and HEAD are loaded once it is
 // open, and the default revision once HEAD resolves.
 func (m *Model) Init() tea.Cmd {
 	return m.openCmd()
 }
 
-// SetSize resizes the screen and recomputes the content region.
+// SetSize sets the screen's size before Init. Later resizes arrive as
+// tea.WindowSizeMsg, through Update, which also re-renders what depends on
+// the width.
 func (m *Model) SetSize(width, height int) {
 	m.width = width
 	m.height = height
@@ -239,19 +231,25 @@ func (m *Model) SetSize(width, height int) {
 }
 
 // Update handles messages for the detail screen. After every message the
-// layout is recomputed (the header and footer can change height with state)
-// and each list's scroll offset is adjusted to keep its cursor in view.
+// layout is recomputed (the control row and the bar under it can change
+// height with state), each list's scroll offset is adjusted to keep its
+// cursor in view, and the background renders the new state needs are
+// started.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	m, cmd := m.update(msg)
 	m.layout()
 	m.followCursors()
-	return m, cmd
+	return m, tea.Batch(cmd, m.renderCmds())
 }
 
 func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		return m, nil
+
+	case tea.BackgroundColorMsg:
+		m.dark = msg.IsDark()
 		return m, nil
 
 	case openedMsg:
@@ -304,7 +302,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, m.loadPinned()
 
 	case readmeLoadedMsg:
-		if msg.id != m.req.readme {
+		if msg.id != m.req.rev.readme {
 			return m, nil
 		}
 		m.applyReadme(msg)
@@ -316,26 +314,31 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, nil
 
 	case treeLoadedMsg:
-		if msg.id != m.req.tree {
+		if msg.id != m.req.rev.tree {
 			return m, nil
 		}
 		m.applyTree(msg)
 		return m, nil
 
 	case fileLoadedMsg:
-		if msg.id != m.req.file {
+		if msg.id != m.req.rev.file {
 			return m, nil
 		}
 		return m.applyFile(msg)
 
 	case fileHighlightedMsg:
-		if msg.id != m.req.highlight {
+		if msg.id != m.req.rev.highlight {
 			return m, nil
 		}
 		return m.applyHighlight(msg)
 
+	case markdownRenderedMsg:
+		m.applyReadmeRender(msg)
+		m.applyFileMarkdown(msg)
+		return m, nil
+
 	case logLoadedMsg:
-		if msg.id != m.req.log {
+		if msg.id != m.req.rev.log {
 			return m, nil
 		}
 		m.applyLog(msg)
@@ -395,8 +398,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 
 	switch msg.String() {
 	case "q":
-		m.stopHighlight()
-		return m, leave
+		return m.leave()
 	case "esc":
 		if m.file.path != "" {
 			return m.closeFile()
@@ -404,8 +406,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		if len(m.back) > 0 {
 			return m.goBack()
 		}
-		m.stopHighlight()
-		return m, leave
+		return m.leave()
 	case "c":
 		return m.copyRemote()
 	}
@@ -434,8 +435,13 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m.handleContentKey(msg)
 }
 
-// leave asks the parent to return to the repository list.
-func leave() tea.Msg { return BackMsg{} }
+// leave asks the parent to return to the repository list, stopping the
+// screen's background work.
+func (m Model) leave() (Model, tea.Cmd) {
+	m.stopHighlight()
+	m.closed = true
+	return m, func() tea.Msg { return BackMsg{} }
+}
 
 // handlePickerKey handles keys while the ref dropdown is open.
 func (m Model) handlePickerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
@@ -444,8 +450,7 @@ func (m Model) handlePickerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 	switch msg.String() {
 	case "q":
-		m.stopHighlight()
-		return m.closePicker(), leave
+		return m.closePicker().leave()
 	case "esc", "b":
 		return m.closePicker(), nil
 	case "up", "k":
@@ -586,14 +591,13 @@ func (m Model) pin(ref git.Ref, rev string) (Model, tea.Cmd) {
 		}
 	}
 	m.stopHighlight()
-	m.file.key, m.file.restore = "", 0
-	m.file.spans, m.file.colored = nil, nil
+	m.file.fileContent, m.file.restore = fileContent{}, 0
 	m.histLoad, m.histSelect = 0, ""
 	m.ref = ref
 	m.rev = ""
 	m.tipCommit, m.tipErr = nil, nil
 	// Replies still in flight were requested for the previous revision.
-	m.req.readme, m.req.tree, m.req.log, m.req.file, m.req.highlight = 0, 0, 0, 0, 0
+	m.req.rev = revRequests{}
 	return m, m.resolveCmd(rev)
 }
 
@@ -690,7 +694,7 @@ func (m Model) handleCodeKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.codePath, m.codeSelect = e.Path, ""
 			return m, m.ensureTabLoaded()
 		default:
-			return m.openFile(e.Path)
+			return m.openEntry(e)
 		}
 	case "backspace", "left", "h", "-":
 		if m.codePath != "" {
@@ -785,14 +789,13 @@ func (m *Model) applyTree(msg treeLoadedMsg) {
 		m.codeSelect = childOn(msg.dir, msg.missing)
 	}
 	m.codeKey = codeKey(msg.rev, msg.dir)
-	m.codeCursor, m.codeScroll = 0, 0
-	for i, e := range m.codeEntries {
-		if e.Path == m.codeSelect {
-			m.codeCursor = i
-			break
-		}
-	}
+	m.codeCursor, m.codeScroll = max(entryIndex(m.codeEntries, m.codeSelect), 0), 0
 	m.codeSelect = ""
+}
+
+// entryIndex is the index of the entry at path p, or -1.
+func entryIndex(entries []git.TreeEntry, p string) int {
+	return slices.IndexFunc(entries, func(e git.TreeEntry) bool { return e.Path == p })
 }
 
 // applyLog stores a freshly loaded History page, placing the cursor on the
@@ -820,120 +823,40 @@ func (m Model) currentEntry() (git.TreeEntry, bool) {
 	return m.codeEntries[m.codeCursor], true
 }
 
-// applyReadme stores a loaded README and renders it into the viewport,
-// scrolled to the top.
-func (m *Model) applyReadme(msg readmeLoadedMsg) {
-	m.readmeRev = msg.rev
-	m.readmeErr = msg.err
-	m.readmeFound = msg.found
-	m.readmeName = msg.name
-	m.readmeRaw = msg.raw
-	m.renderReadme(true)
-}
-
-// renderReadme (re)renders the cached README markdown into the viewport at the
-// current width and background style. With reset the viewport scrolls to the
-// top (new content); otherwise the reader keeps their place, proportionally,
-// as the text re-wraps.
-func (m *Model) renderReadme(reset bool) {
-	if m.readmeRev == "" {
-		return
-	}
-	content := m.readmeContent()
-
-	frac := 0.0
-	if total := m.readme.TotalLineCount(); total > 0 {
-		frac = float64(m.readme.YOffset()) / float64(total)
-	}
-	m.readme.SetContent(content)
-	if reset {
-		m.readme.GotoTop()
-	} else {
-		m.readme.SetYOffset(int(frac * float64(m.readme.TotalLineCount())))
-	}
-}
-
-// readmeContent renders the README (or its error) for the viewport.
-func (m *Model) readmeContent() string {
-	switch {
-	case errors.Is(m.readmeErr, git.ErrTooLarge):
-		return m.styles.dim.Render(m.readmeName + " is too large to display (over 1 MiB).")
-	case m.readmeErr != nil:
-		return m.styles.dim.Render("Failed to load README:\n" + m.readmeErr.Error())
-	case !m.readmeFound:
-		return m.styles.dim.Render("This revision has no README.")
-	}
-
-	r, err := m.markdownRenderer()
-	if err == nil {
-		var rendered string
-		if rendered, err = r.Render(m.readmeRaw); err == nil {
-			return strings.TrimRight(rendered, "\n")
-		}
-	}
-	return m.styles.dim.Render("Failed to render README:\n" + err.Error())
-}
-
-// markdownRenderer returns a glamour renderer for the current width and
-// background, reusing the cached one when neither has changed. Images are not
-// displayed; glamour renders them as their alt text and link.
-func (m *Model) markdownRenderer() (*glamour.TermRenderer, error) {
-	width := max(m.width-2, 1)
-	if m.md != nil && m.mdWidth == width && m.mdDark == m.dark {
-		return m.md, nil
-	}
-	// Point glamour at our shared palette by name instead of letting it
-	// register its own under the fixed "charm" name, which it does only once
-	// per process (so the first background rendered would win for every later
-	// session) and which the file view needs to match.
-	cfg := glamourstyles.LightStyleConfig
-	if m.dark {
-		cfg = glamourstyles.DarkStyleConfig
-	}
-	cfg.CodeBlock.Chroma = nil
-	cfg.CodeBlock.Theme = highlight.StyleName(m.dark)
-	r, err := glamour.NewTermRenderer(
-		glamour.WithStyles(cfg),
-		glamour.WithWordWrap(width),
-	)
-	if err != nil {
-		return nil, err
-	}
-	m.md, m.mdWidth, m.mdDark = r, width, m.dark
-	return r, nil
-}
-
-// layout recomputes the content region and resizes the README viewport,
-// re-rendering the README only if its wrap width changed.
+// layout recomputes the content region and resizes the viewports. It
+// measures the short rows above and below the content by rendering them, but
+// renders the header (whose description wraps) only when the width changes.
 func (m *Model) layout() {
 	if m.width <= 0 || m.height <= 0 {
 		return
 	}
+	if m.headerFor != m.width {
+		m.header, m.headerFor = m.renderHeader(), m.width
+	}
+	top := lipgloss.Height(m.header) + 2 + lipgloss.Height(m.controlRow()) + lipgloss.Height(m.tabBarOrFile())
 	// One blank line above and below the content, and the footer.
-	ch := m.height - lipgloss.Height(m.topView()) - lipgloss.Height(m.footerView()) - 2
-	m.contentH = max(ch, 1)
+	m.contentH = max(m.height-top-lipgloss.Height(m.footerView())-2, 1)
 	m.readme.SetWidth(m.width)
 	m.readme.SetHeight(m.contentH)
-	if m.md != nil && m.mdWidth != max(m.width-2, 1) {
-		m.renderReadme(false)
-	}
 	m.layoutFile(false)
 }
 
 // followCursors adjusts each list's scroll offset so its cursor (and, in
 // History, the expanded body under it) is in view. The offsets are kept as
 // state so the list only scrolls when the cursor would leave the window,
-// rather than being recomputed from the cursor on every frame.
+// rather than being recomputed from the cursor on every frame. Only line
+// counts are needed, so no row is rendered.
 func (m *Model) followCursors() {
-	if lines, start, end := m.codeLines(); lines != nil {
-		m.codeScroll = follow(m.codeScroll, start, end, len(lines), m.codeListHeight())
+	if m.codeListed() {
+		m.codeScroll = follow(m.codeScroll, m.codeCursor, m.codeCursor, len(m.codeEntries), m.codeListHeight())
 	}
-	if lines, start, end := m.historyLines(); lines != nil {
-		m.histScroll = follow(m.histScroll, start, end, len(lines), m.historyListHeight())
+	if m.historyListed() {
+		start, end, total := m.historySpan()
+		m.histScroll = follow(m.histScroll, start, end, total, m.historyListHeight())
 	}
 	if m.pickerOpen {
-		lines, cursor := m.picker.lines(m.styles)
-		m.pickerScroll = follow(m.pickerScroll, cursor, cursor, len(lines), m.pickerListHeight())
+		rows, cursor := m.picker.rows()
+		m.pickerScroll = follow(m.pickerScroll, cursor, cursor, len(rows), m.pickerListHeight())
 	}
 }
 
@@ -962,12 +885,4 @@ func parentDir(p string) string {
 		return p[:i]
 	}
 	return ""
-}
-
-// shortHash is the abbreviated commit hash shown in the UI.
-func shortHash(hash string) string {
-	if len(hash) > 7 {
-		return hash[:7]
-	}
-	return hash
 }

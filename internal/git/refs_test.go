@@ -169,11 +169,9 @@ func TestHeadRef(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HeadRef: %v", err)
 	}
-	if ref.Name() != "refs/heads/feature/widget" {
-		t.Errorf("HeadRef name = %s, want refs/heads/feature/widget", ref.Name())
-	}
-	if ref.Hash() != b.Head() {
-		t.Errorf("HeadRef hash = %s, want %s", ref.Hash(), b.Head())
+	want := Ref{Name: "feature/widget", Full: "refs/heads/feature/widget", Kind: RefBranch, Hash: b.Head().String()}
+	if ref != want {
+		t.Errorf("HeadRef = %+v, want %+v", ref, want)
 	}
 }
 

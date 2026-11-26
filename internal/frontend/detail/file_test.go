@@ -6,6 +6,7 @@ package detail
 import (
 	"context"
 	"errors"
+	"image/color"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,28 +25,10 @@ func newFileKindsModel(t *testing.T) Model {
 	return newModel(t, builder(git_util.FileKinds), metadata.Repo{Name: "file-kinds", Path: "repo"})
 }
 
-// openPath walks the Code tab to p, entering each directory on the way, and
-// opens it with enter.
+// openPath walks the Code tab to the file at p and opens it.
 func openPath(t *testing.T, m Model, p string) Model {
 	t.Helper()
-	if m.tab != tabCode {
-		m = switchTo(m, tabCode)
-	}
-	parts := strings.Split(p, "/")
-	for i := range parts {
-		want := strings.Join(parts[:i+1], "/")
-		found := false
-		for j, e := range m.codeEntries {
-			if e.Path == want {
-				m.codeCursor, found = j, true
-				break
-			}
-		}
-		if !found {
-			t.Fatalf("%s not listed in %q", want, m.codePath)
-		}
-		m = press(m, "enter")
-	}
+	m = enterPath(t, m, p)
 	if m.file.path != p || !m.fileLoaded() {
 		t.Fatalf("file view not open on %s (open: %q, loaded: %v)", p, m.file.path, m.fileLoaded())
 	}
@@ -81,12 +64,7 @@ func TestFileViewOpens(t *testing.T) {
 // TestFileViewOpenKeys checks every key that opens a directory also opens a
 // file.
 func TestFileViewOpenKeys(t *testing.T) {
-	m := switchTo(newFileKindsModel(t), tabCode)
-	for i, e := range m.codeEntries {
-		if e.Path == "crlf.txt" {
-			m.codeCursor = i
-		}
-	}
+	m := cursorOn(t, switchTo(newFileKindsModel(t), tabCode), "crlf.txt")
 	for _, key := range []string{"enter", "space", "l", "right"} {
 		if got := press(m, key); got.file.path != "crlf.txt" {
 			t.Errorf("%s opened %q, want crlf.txt", key, got.file.path)
@@ -317,7 +295,7 @@ func TestFileViewMissingAtRevision(t *testing.T) {
 	if !strings.Contains(plainView(m), "kept.txt") {
 		t.Errorf("root listing not shown:\n%s", plainView(m))
 	}
-	if want := "/  · gone/deep/old.txt not found at " + shortHash(m.rev); !strings.Contains(plainView(m), want) {
+	if want := "/  · gone/deep/old.txt not found at " + git.ShortHash(m.rev); !strings.Contains(plainView(m), want) {
 		t.Errorf("view lacks %q:\n%s", want, plainView(m))
 	}
 }
@@ -345,7 +323,7 @@ func TestFileViewHints(t *testing.T) {
 }
 
 // TestFileViewHighlights opens a Go file and checks it is highlighted once the
-// background tokenisation finishes (press runs the command it starts), while
+// background highlight finishes (press runs the command it starts), while
 // the shown text is unchanged.
 func TestFileViewHighlights(t *testing.T) {
 	m := openPath(t, newFileKindsModel(t), "src/main.go")
@@ -374,19 +352,24 @@ func TestFileViewHighlights(t *testing.T) {
 // left as plain text.
 func TestFileViewNoHighlightWithoutLexer(t *testing.T) {
 	m := openPath(t, newFileKindsModel(t), "crlf.txt")
-	if m.file.colored != nil || m.file.spans != nil {
-		t.Errorf("crlf.txt was highlighted: colored %v spans %v", m.file.colored != nil, m.file.spans != nil)
+	if m.file.colored != nil || m.file.lexer != nil || m.highlighting != (renderKey{}) {
+		t.Errorf("crlf.txt was highlighted: colored %v lexer %v", m.file.colored != nil, m.file.lexer)
 	}
 }
 
-// TestFileViewRecolorsOnThemeChange checks changing the background recolors the
-// open file without re-tokenising it.
+// TestFileViewRecolorsOnThemeChange checks a background reported while a
+// file is open recolors it, and keeps the plain text until the new colors
+// arrive.
 func TestFileViewRecolorsOnThemeChange(t *testing.T) {
 	m := openPath(t, newFileKindsModel(t), "src/main.go")
 	dark := m.file.colored[0]
-	spans := m.file.spans // identity: must survive the recolor
 
-	m.SetDark(false)
+	m, cmd := m.Update(tea.BackgroundColorMsg{Color: color.White})
+	if m.file.colored[0] != dark || m.highlighting != (renderKey{id: m.file.key, dark: false}) {
+		t.Fatalf("on the new background: colored changed %v, highlighting %+v; want the old colors kept while light ones are painted",
+			m.file.colored[0] != dark, m.highlighting)
+	}
+	m = run(m, cmd)
 	light := m.file.colored[0]
 	if light == dark {
 		t.Error("light background did not recolor the file")
@@ -394,28 +377,46 @@ func TestFileViewRecolorsOnThemeChange(t *testing.T) {
 	if ansi.Strip(light) != ansi.Strip(dark) {
 		t.Error("recolor changed the text")
 	}
-	if &m.file.spans[0] != &spans[0] {
-		t.Error("theme change re-tokenised instead of just recoloring")
+	if !strings.Contains(m.fileVP.View(), light) {
+		t.Error("the viewport does not show the recolored line")
 	}
 }
 
-// TestFileViewHighlightDropsStaleReply checks a highlight reply for a file
-// other than the open one is ignored.
+// TestFileViewHighlightDropsStaleReply checks a highlight reply for a file or
+// background other than the open one is ignored.
 func TestFileViewHighlightDropsStaleReply(t *testing.T) {
 	m := openPath(t, newFileKindsModel(t), "src/main.go")
 	before := m.file.colored
 
-	m, _ = m.Update(fileHighlightedMsg{
-		id:    m.req.highlight,
-		key:   "some/other/file@deadbeef",
-		spans: nil,
-	})
-	if m.file.colored == nil || &m.file.colored[0] != &before[0] {
-		t.Error("a reply for another file changed the open file")
+	for _, key := range []renderKey{
+		{id: "some/other/file@deadbeef", dark: true},
+		{id: m.file.key, dark: false},
+	} {
+		m.req.rev.highlight = 42
+		m, _ = m.Update(fileHighlightedMsg{id: 42, key: key, lines: []string{"stale"}})
+		if m.file.colored == nil || &m.file.colored[0] != &before[0] {
+			t.Errorf("a reply for %+v changed the open file", key)
+		}
 	}
 }
 
-// TestFileViewHighlightCancelled starts a tokenisation and checks that each
+// TestFileViewHighlightFailureStaysPlain checks a failed highlight leaves the
+// file plain, and is not retried on every update.
+func TestFileViewHighlightFailureStaysPlain(t *testing.T) {
+	m := openPath(t, newFileKindsModel(t), "src/main.go")
+	m.file.colored, m.file.color = nil, renderKey{}
+	cmd := m.highlightCmd()
+	cmd() // let it run; the reply is replaced by a failure
+	m, next := m.Update(fileHighlightedMsg{id: m.req.rev.highlight, key: m.highlightWant(), err: errors.New("lexer broke")})
+	if m.file.colored != nil || next != nil {
+		t.Fatalf("after a failure: colored %v, next cmd %v; want plain and nothing started", m.file.colored != nil, next != nil)
+	}
+	if m, next = m.Update(keyPress("j")); next != nil || m.highlighting != (renderKey{}) {
+		t.Error("the failed highlight was started again")
+	}
+}
+
+// TestFileViewHighlightCancelled starts a highlight and checks that each
 // way of leaving the file cancels it, while one left alone completes.
 func TestFileViewHighlightCancelled(t *testing.T) {
 	leave := map[string]func(Model) Model{
@@ -432,7 +433,7 @@ func TestFileViewHighlightCancelled(t *testing.T) {
 			m, _ = m.pin(m.ref, m.ref.Full)
 			return m
 		},
-		"a newer tokenisation": func(m Model) Model {
+		"a newer highlight": func(m Model) Model {
 			m.highlightCmd()
 			return m
 		},

@@ -7,10 +7,11 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
+	"github.com/onee-only/sshtash/internal/frontend/util/palette"
+	"github.com/onee-only/sshtash/internal/frontend/util/widget"
 )
 
-// styles holds all styling for the detail screen. Colors use ANSI indices so
-// they adapt to the connecting terminal's palette.
+// styles holds all styling for the detail screen.
 type styles struct {
 	name       lipgloss.Style // repository name heading
 	desc       lipgloss.Style // description paragraph
@@ -38,8 +39,7 @@ type styles struct {
 	filePath   lipgloss.Style // the open file's path, in place of the tab bar
 	lineNumber lipgloss.Style // the file view's line number gutter
 
-	pageActive   lipgloss.Style // a History page arrow that can be followed
-	pageDisabled lipgloss.Style // a History page arrow with no page that way
+	page widget.PageStyles // the History page indicator
 
 	keys keyhint.Styles // the key hints line
 	dim  lipgloss.Style // muted helper text (empty states, errors)
@@ -47,32 +47,26 @@ type styles struct {
 
 // defaultStyles returns the standard styling.
 func defaultStyles() styles {
-	var (
-		subtle = lipgloss.Color("8")  // bright black / gray
-		white  = lipgloss.Color("15") // bright white
-		accent = lipgloss.Color("12") // blue
-		green  = lipgloss.Color("10")
-		yellow = lipgloss.Color("11")
-	)
+	subtle, accent := palette.Subtle, palette.Accent
 
 	return styles{
 		name: lipgloss.NewStyle().
-			Foreground(green).
+			Foreground(palette.Green).
 			Bold(true),
 		desc: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("7")),
+			Foreground(palette.Text),
 		hash: lipgloss.NewStyle().
-			Foreground(yellow),
+			Foreground(palette.Yellow),
 		subject: lipgloss.NewStyle().
 			Foreground(subtle),
 		commitBody: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("7")),
+			Foreground(palette.Text),
 		commitMore: lipgloss.NewStyle().
 			Foreground(subtle).
 			Faint(true),
 
 		refButton: lipgloss.NewStyle().
-			Foreground(yellow), // the same as commit hashes in History
+			Foreground(palette.Yellow), // the same as commit hashes in History
 
 		tabActive: lipgloss.NewStyle().
 			Foreground(accent).
@@ -93,19 +87,19 @@ func defaultStyles() styles {
 			BorderForeground(subtle).
 			Padding(0, 1),
 		pickerHeader: lipgloss.NewStyle().
-			Foreground(green).
+			Foreground(palette.Green).
 			Bold(true),
 		pickerItem: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("7")),
+			Foreground(palette.Text),
 		pickerActive: lipgloss.NewStyle().
-			Foreground(white).
+			Foreground(palette.Bright).
 			Background(accent),
 
 		entryDir: lipgloss.NewStyle().
 			Foreground(accent).
 			Bold(true),
 		entryFile: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("7")),
+			Foreground(palette.Text),
 		entryDate: lipgloss.NewStyle().
 			Foreground(subtle).
 			Faint(true),
@@ -113,15 +107,16 @@ func defaultStyles() styles {
 			Foreground(accent),
 
 		filePath: lipgloss.NewStyle().
-			Foreground(white).
+			Foreground(palette.Bright).
 			Bold(true),
 		lineNumber: lipgloss.NewStyle().
 			Foreground(subtle),
 
-		pageActive: lipgloss.NewStyle().
-			Foreground(white),
-		pageDisabled: lipgloss.NewStyle().
-			Foreground(subtle),
+		page: widget.PageStyles{
+			Active:   lipgloss.NewStyle().Foreground(palette.Bright),
+			Disabled: lipgloss.NewStyle().Foreground(subtle),
+			Number:   lipgloss.NewStyle().Foreground(subtle),
+		},
 
 		keys: keyhint.DefaultStyles(),
 		dim: lipgloss.NewStyle().

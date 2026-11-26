@@ -49,16 +49,7 @@ func reselectBranch(t *testing.T, m Model) Model {
 // directory left, with a note that lasts until the next key.
 func TestCodeMissingDirClimbs(t *testing.T) {
 	m, b := movingBranch(t)
-	m = switchTo(m, tabCode)
-	for _, dir := range []string{"a", "a/b", "a/b/c"} {
-		for i, e := range m.codeEntries {
-			if e.Path == dir {
-				m.codeCursor = i
-			}
-		}
-		m = press(m, "enter")
-	}
-	if m.codePath != "a/b/c" {
+	if m = enterPath(t, m, "a/b/c"); m.codePath != "a/b/c" {
 		t.Fatalf("codePath %q, want a/b/c", m.codePath)
 	}
 
@@ -69,7 +60,7 @@ func TestCodeMissingDirClimbs(t *testing.T) {
 	if m.codePath != "a" || m.codeErr != nil {
 		t.Fatalf("codePath %q err %v; want a listing of a", m.codePath, m.codeErr)
 	}
-	want := "/a  · b/c not found at " + shortHash(m.rev)
+	want := "/a  · b/c not found at " + git.ShortHash(m.rev)
 	if !strings.Contains(plainView(m), want) {
 		t.Errorf("view lacks %q:\n%s", want, plainView(m))
 	}
@@ -86,19 +77,7 @@ func TestCodeMissingDirClimbs(t *testing.T) {
 // path that is left, here a file where the directory was.
 func TestCodeMissingDirCursor(t *testing.T) {
 	m, b := movingBranch(t)
-	m = switchTo(m, tabCode)
-	for i, e := range m.codeEntries {
-		if e.Path == "a" {
-			m.codeCursor = i
-		}
-	}
-	m = press(m, "enter")
-	for i, e := range m.codeEntries {
-		if e.Path == "a/b" {
-			m.codeCursor = i
-		}
-	}
-	m = press(m, "enter")
+	m = enterPath(t, m, "a/b")
 
 	// a/b becomes a file, sorted after a/a.txt so the cursor has to move.
 	b.Remove("a/b/c/x.go")
@@ -139,13 +118,7 @@ func (f failingTree) Tree(rev, dir string) ([]git.TreeEntry, error) {
 func TestCodeTreeErrorShown(t *testing.T) {
 	m, _ := movingBranch(t)
 	m.git = failingTree{Git: m.git, dir: "a"}
-	m = switchTo(m, tabCode)
-	for i, e := range m.codeEntries {
-		if e.Path == "a" {
-			m.codeCursor = i
-		}
-	}
-	m = press(m, "enter")
+	m = enterPath(t, m, "a")
 	plain := plainView(m)
 	if m.codePath != "a" || !strings.Contains(plain, "Failed to load tree") || !strings.Contains(plain, "disk on fire") {
 		t.Errorf("codePath %q; want the error shown for a:\n%s", m.codePath, plain)

@@ -77,6 +77,31 @@ func run(m Model, cmd tea.Cmd) Model {
 	return m
 }
 
+// cursorOn puts the Code cursor on the entry at p in the listing shown.
+func cursorOn(t *testing.T, m Model, p string) Model {
+	t.Helper()
+	i := entryIndex(m.codeEntries, p)
+	if i < 0 {
+		t.Fatalf("%s not listed in %q", p, m.codePath)
+	}
+	m.codeCursor = i
+	return m
+}
+
+// enterPath walks the Code tab from the listing shown to p, pressing enter on
+// each part of it: it ends in the directory p, or with the file p open.
+func enterPath(t *testing.T, m Model, p string) Model {
+	t.Helper()
+	if m.tab != tabCode {
+		m = switchTo(m, tabCode)
+	}
+	parts := strings.Split(p, "/")
+	for i := range parts {
+		m = press(cursorOn(t, m, strings.Join(parts[:i+1], "/")), "enter")
+	}
+	return m
+}
+
 // press routes a key through Update and runs whatever it starts.
 func press(m Model, names ...string) Model {
 	for _, name := range names {
@@ -147,7 +172,7 @@ func TestReadmeRendered(t *testing.T) {
 	if !m.readmeFound {
 		t.Fatal("README not found for FileTree fixture, which has README.md")
 	}
-	if plain := ansi.Strip(m.readme.View()); !strings.Contains(plain, "tree fixture") {
+	if plain := ansi.Strip(m.readmeView()); !strings.Contains(plain, "tree fixture") {
 		t.Errorf("rendered README missing heading text; got:\n%s", plain)
 	}
 }
@@ -202,7 +227,7 @@ func TestEmptyRepository(t *testing.T) {
 // empty repository, whose HEAD just does not lead to a commit yet).
 type brokenHead struct{ *git.Repository }
 
-func (brokenHead) HeadRef() (*plumbing.Reference, error) { return nil, errors.New("bad sector") }
+func (brokenHead) HeadRef() (git.Ref, error) { return git.Ref{}, errors.New("bad sector") }
 
 func TestHeadFailureIsReported(t *testing.T) {
 	fs := memfs.New()
@@ -449,7 +474,7 @@ func TestPickerDistinguishesBranchAndTag(t *testing.T) {
 	if m.ref.Full != "refs/tags/same" || m.tipCommit == nil || m.tipCommit.Subject != "tagged commit" {
 		t.Fatalf("selected tag resolved to %q (tip %+v), want refs/tags/same at tagged commit", m.ref.Full, m.tipCommit)
 	}
-	if !strings.Contains(plainView(m), "same (tag -> "+shortHash(m.rev)+")") {
+	if !strings.Contains(plainView(m), "same (tag -> "+git.ShortHash(m.rev)+")") {
 		t.Errorf("control row does not mark the tag; got:\n%s", plainView(m))
 	}
 
@@ -484,30 +509,6 @@ func TestPickerScrollsToCursor(t *testing.T) {
 	}
 	if !strings.Contains(plainView(m), "> b20") {
 		t.Errorf("cursor ref b20 not visible; got:\n%s", plainView(m))
-	}
-}
-
-// TestReadmeKeepsScrollOnResize scrolls a long README and checks that a
-// resize re-wraps it without jumping back to the top.
-func TestReadmeKeepsScrollOnResize(t *testing.T) {
-	var long strings.Builder
-	long.WriteString("# long\n\n")
-	for i := range 200 {
-		fmt.Fprintf(&long, "paragraph %d\n\n", i)
-	}
-	m := newModel(t, func(fs billy.Filesystem) error {
-		return git_util.NewBareRepo(fs, "repo").Write("README.md", long.String()).Commit("docs").Err()
-	}, metadata.Repo{Name: "long", Path: "repo"})
-
-	for range 50 {
-		m = press(m, "j")
-	}
-	if m.readme.YOffset() == 0 {
-		t.Fatal("README did not scroll")
-	}
-	m.SetSize(90, 30)
-	if m.readme.YOffset() == 0 {
-		t.Error("resize scrolled the README back to the top")
 	}
 }
 
@@ -594,12 +595,12 @@ func TestFallbackToTag(t *testing.T) {
 	}
 }
 
-// TestReadmeTooLarge checks that a README over readmeMaxSize is reported by
+// TestReadmeTooLarge checks that a README over maxBlobSize is reported by
 // name instead of being rendered.
 func TestReadmeTooLarge(t *testing.T) {
 	m := newModel(t, func(fs billy.Filesystem) error {
 		return git_util.NewBareRepo(fs, "repo").
-			Write("README.md", strings.Repeat("a", readmeMaxSize+1)).
+			Write("README.md", strings.Repeat("a", maxBlobSize+1)).
 			Commit("huge readme").Err()
 	}, metadata.Repo{Name: "huge", Path: "repo"})
 

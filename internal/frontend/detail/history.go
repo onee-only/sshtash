@@ -10,16 +10,19 @@ import (
 	"github.com/onee-only/sshtash/internal/git"
 )
 
-// historyCacheLimit caps how many commits a historyPager keeps. Pages within
-// the cached range are served from memory; pages beyond it are read by a
-// fresh walk that skips to them, so memory stays bounded however far the user
-// pages.
+// historyCacheLimit caps how many commits a historyPager keeps, so memory stays
+// bounded however far the user pages.
 const historyCacheLimit = 5000
 
-// historyPager serves History tab pages for one pinned revision. It keeps a
-// single Log walk open and caches every commit read so far, so paging forward
-// reads only the new page and paging back reads nothing, while the walk's full
-// state keeps merge histories exact.
+// historyPager serves History tab pages for one pinned revision. It keeps one
+// Log walk open and a window of the commits it read last, up to limit of
+// them: paging forward reads only the new page, from where the walk stands,
+// and paging back within the window reads nothing. The walk's full state keeps
+// merge histories exact.
+//
+// Paging back past the window walks again, to a window that ends at the page
+// asked for (commits before it would only be dropped), so the pages before
+// it are again served from memory.
 //
 // Page loads run in tea.Cmds, so two may overlap (the user pages twice
 // quickly); the mutex serialises them over the shared walk.
@@ -28,10 +31,11 @@ type historyPager struct {
 	rev   string
 	limit int // historyCacheLimit; overridable in tests
 
-	mu      sync.Mutex
-	walk    *git.LogIter // nil before the first read and once finished
-	done    bool         // the walk reached the end of the history
-	commits []git.Commit // every commit read so far, in walk order
+	mu     sync.Mutex
+	walk   *git.LogIter // stands just after the window; nil before the first read and at the end
+	done   bool         // the walk reached the end: the window ends with the history
+	start  int          // the history index of window[0]
+	window []git.Commit
 }
 
 func newHistoryPager(g Git, rev string) *historyPager {
@@ -45,68 +49,75 @@ func (h *historyPager) page(p, size int) (commits []git.Commit, hasNext bool, er
 	defer h.mu.Unlock()
 
 	start := p * size
-	need := start + size + 1                   // one beyond the page, to learn hasNext
-	cached := h.done && start < len(h.commits) // the history ended inside the cache
-	if need > h.limit && !cached {
-		return h.uncached(start, size)
+	need := start + size + 1     // one beyond the page, to learn hasNext
+	keep := max(h.limit, size+1) // the window must hold a page and one more
+	if start < h.start {
+		h.restart()
 	}
-
-	if err := h.fill(need); err != nil {
+	if err := h.readTo(need, keep); err != nil {
 		return nil, false, err
 	}
-	if start >= len(h.commits) {
+	end := h.start + len(h.window)
+	if start >= end {
 		return nil, false, nil
 	}
-	end := min(start+size, len(h.commits))
-	return slices.Clone(h.commits[start:end]), len(h.commits) > end, nil
+	page := h.window[start-h.start : min(start+size, end)-h.start]
+	return slices.Clone(page), end > start+size, nil
 }
 
-// fill reads from the walk until n commits are cached or the history ends.
-// A failed read discards the walk and the cache, so the next call starts over
-// cleanly.
-func (h *historyPager) fill(n int) error {
-	if h.done || len(h.commits) >= n {
+// restart drops the window and the walk, so the next read walks from the
+// start of the history again. It also discards a walk after a failed read.
+func (h *historyPager) restart() {
+	if h.walk != nil {
+		h.walk.Close()
+	}
+	h.walk, h.done, h.start, h.window = nil, false, 0, nil
+}
+
+// readTo extends the window until it reaches history index need (exclusive)
+// or the history ends, keeping at most keep commits. Commits that would only
+// be dropped again are skipped rather than read.
+func (h *historyPager) readTo(need, keep int) error {
+	pos := h.start + len(h.window) // where the walk stands
+	if h.done || pos >= need {
 		return nil
 	}
-	if h.walk == nil {
+	if h.walk == nil { // a fresh walk, with an empty window
 		walk, err := h.git.Log(h.rev)
 		if err != nil {
 			return err
 		}
 		h.walk = walk
 	}
-	want := n - len(h.commits)
-	batch, err := h.walk.Next(want)
+	if from := need - keep; from > pos {
+		skipped, err := h.walk.Skip(from - pos)
+		if err != nil {
+			h.restart()
+			return err
+		}
+		h.start, h.window = pos+skipped, nil
+		if pos += skipped; pos < from {
+			h.finish()
+			return nil
+		}
+	}
+	batch, err := h.walk.Next(need - pos)
 	if err != nil {
-		h.walk.Close()
-		h.walk, h.commits = nil, nil
+		h.restart()
 		return err
 	}
-	h.commits = append(h.commits, batch...)
-	if len(batch) < want {
-		h.walk, h.done = nil, true
+	h.window = append(h.window, batch...)
+	if len(batch) < need-pos {
+		h.finish()
+	}
+	if over := len(h.window) - keep; over > 0 {
+		h.window = slices.Clone(h.window[over:])
+		h.start += over
 	}
 	return nil
 }
 
-// uncached reads a page past the cache with a walk of its own, skipping the
-// commits before it.
-func (h *historyPager) uncached(start, size int) ([]git.Commit, bool, error) {
-	walk, err := h.git.Log(h.rev)
-	if err != nil {
-		return nil, false, err
-	}
-	defer walk.Close()
-
-	if skipped, err := walk.Skip(start); err != nil || skipped < start {
-		return nil, false, err // a nil error here means the page is past the end
-	}
-	commits, err := walk.Next(size + 1)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(commits) > size {
-		return commits[:size], true, nil
-	}
-	return commits, false, nil
+// finish records that the walk reached the end of the history.
+func (h *historyPager) finish() {
+	h.walk, h.done = nil, true
 }

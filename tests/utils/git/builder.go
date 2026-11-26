@@ -2,27 +2,21 @@
 // Copyright (C) 2026 oneee
 
 // Package git_util builds git repositories on top of a billy filesystem
-// (typically an in-memory memfs). It is shared by the tests that exercise the
-// git backend and the metadata catalog, and by the stub utility that assembles
-// a ready-to-serve filesystem + catalog for running the app without a real
-// repository root.
+// (typically an in-memory memfs), for the tests and for the stub that runs the
+// app without a real repository root.
 //
-// Nothing here depends on the testing package: every builder operation reports
-// failure through a returned error (accumulated on the Builder and surfaced via
-// Err), so the same fixtures work in tests and in ordinary runtime code. Tests
-// wrap the error check in a t.Fatal helper of their own.
+// Nothing here depends on the testing package: every operation reports failure
+// through a returned error (recorded on the Builder and surfaced by Err), so the
+// same fixtures work in tests and at runtime.
 //
 // Two layers are offered:
 //
-//   - Low-level helpers (InitRepo, InitRepoCommits, InitEmptyRepo,
-//     InitBareRepo) for the simplest cases.
-//   - A fluent *Builder (NewRepo) for richer scenarios: writing file content,
-//     multiple authors, branches, tags, merges, renames and deletes. These are
-//     what forge-style features (log, blame, diff, file tree, refs) need to be
-//     exercised.
+//   - Helpers (InitRepo, InitRepoCommits, InitEmptyRepo, InitBareRepo) for a
+//     repository of empty commits, or none.
+//   - A fluent *Builder (NewRepo, NewBareRepo) for file content, several
+//     authors, branches, tags, merges, renames and deletes.
 //
-// On top of the builder, fixtures.go defines a handful of ready-made named
-// fixtures covering common forge situations.
+// fixtures.go composes the Builder into ready-made repositories.
 //
 // Fixtures live entirely in the supplied filesystem, so they never touch the
 // OS and never inherit the host's global git config (e.g. commit.gpgSign),
@@ -31,6 +25,7 @@ package git_util
 
 import (
 	"fmt"
+	"path"
 	"time"
 
 	"github.com/go-git/go-billy/v6"
@@ -46,8 +41,7 @@ import (
 )
 
 // Author identifies a commit author/committer. The zero Author falls back to
-// DefaultAuthor so callers only set it when a scenario cares about identity
-// (e.g. blame attribution).
+// DefaultAuthor, so callers only set it when a scenario cares about identity.
 type Author struct {
 	Name  string
 	Email string
@@ -56,9 +50,8 @@ type Author struct {
 // DefaultAuthor is used whenever a commit does not specify one.
 var DefaultAuthor = Author{Name: "Test", Email: "test@example.com"}
 
-// Commit describes a single empty commit to create in a fixture repository.
-// It remains for the simple InitRepoCommits path; richer commits are built
-// through the Builder.
+// Commit describes a single empty commit for InitRepoCommits. Commits with
+// content are made through the Builder.
 type Commit struct {
 	// Message is the commit message; its first line becomes the subject.
 	Message string
@@ -142,24 +135,7 @@ type Builder struct {
 // advances by one minute per commit unless overridden with At. A failure to
 // initialise the repository is recorded and surfaced by Err.
 func NewRepo(fs billy.Filesystem, rel string) *Builder {
-	b := &Builder{
-		fs:   fs,
-		rel:  rel,
-		when: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC),
-	}
-	gr, err := initRepo(fs, rel)
-	if err != nil {
-		b.err = err
-		return b
-	}
-	wt, err := gr.Worktree()
-	if err != nil {
-		b.err = fmt.Errorf("worktree %s: %w", rel, err)
-		return b
-	}
-	b.gr = gr
-	b.wt = wt
-	return b
+	return newBuilder(fs, rel, initRepo)
 }
 
 // NewBareRepo starts a Builder for a bare repository at rel inside fs. The
@@ -168,12 +144,17 @@ func NewRepo(fs billy.Filesystem, rel string) *Builder {
 // working tree. Only the bare storage is kept. In every other respect it
 // behaves exactly like NewRepo.
 func NewBareRepo(fs billy.Filesystem, rel string) *Builder {
+	return newBuilder(fs, rel, initBareRepoWorktree)
+}
+
+// newBuilder starts a Builder over the repository init creates at rel.
+func newBuilder(fs billy.Filesystem, rel string, init func(billy.Filesystem, string) (*gogit.Repository, error)) *Builder {
 	b := &Builder{
 		fs:   fs,
 		rel:  rel,
 		when: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC),
 	}
-	gr, err := initBareRepoWorktree(fs, rel)
+	gr, err := init(fs, rel)
 	if err != nil {
 		b.err = err
 		return b
@@ -213,17 +194,10 @@ func (b *Builder) At(when time.Time) *Builder {
 // Write stages a file with the given content, creating parent directories as
 // needed. It does not commit; call Commit to persist.
 func (b *Builder) Write(path, content string) *Builder {
-	if b.err != nil {
+	if !b.mkdirFor(path) {
 		return b
 	}
-	wtfs := b.wt.Filesystem()
-	if dir := dirOf(path); dir != "" {
-		if err := wtfs.MkdirAll(dir, 0o755); err != nil {
-			b.err = fmt.Errorf("mkdir %s: %w", dir, err)
-			return b
-		}
-	}
-	if err := billyutil.WriteFile(wtfs, path, []byte(content), 0o644); err != nil {
+	if err := billyutil.WriteFile(b.wt.Filesystem(), path, []byte(content), 0o644); err != nil {
 		b.err = fmt.Errorf("write %s: %w", path, err)
 		return b
 	}
@@ -236,17 +210,10 @@ func (b *Builder) Write(path, content string) *Builder {
 // Symlink stages a symbolic link at path pointing at target, creating parent
 // directories as needed. It does not commit; call Commit to persist.
 func (b *Builder) Symlink(path, target string) *Builder {
-	if b.err != nil {
+	if !b.mkdirFor(path) {
 		return b
 	}
-	wtfs := b.wt.Filesystem()
-	if dir := dirOf(path); dir != "" {
-		if err := wtfs.MkdirAll(dir, 0o755); err != nil {
-			b.err = fmt.Errorf("mkdir %s: %w", dir, err)
-			return b
-		}
-	}
-	if err := wtfs.Symlink(target, path); err != nil {
+	if err := b.wt.Filesystem().Symlink(target, path); err != nil {
 		b.err = fmt.Errorf("symlink %s: %w", path, err)
 		return b
 	}
@@ -300,14 +267,8 @@ func (b *Builder) Remove(path string) *Builder {
 
 // Move renames a tracked file, staging the rename.
 func (b *Builder) Move(from, to string) *Builder {
-	if b.err != nil {
+	if !b.mkdirFor(to) {
 		return b
-	}
-	if dir := dirOf(to); dir != "" {
-		if err := b.wt.Filesystem().MkdirAll(dir, 0o755); err != nil {
-			b.err = fmt.Errorf("mkdir %s: %w", dir, err)
-			return b
-		}
 	}
 	if _, err := b.wt.Move(from, to); err != nil {
 		b.err = fmt.Errorf("move %s -> %s: %w", from, to, err)
@@ -321,22 +282,60 @@ func (b *Builder) Commit(msg string) *Builder {
 	return b.CommitBy(msg, DefaultAuthor)
 }
 
-// CommitBy records the staged changes as a commit by the given author (useful
-// for blame attribution tests).
+// CommitBy records the staged changes as a commit by the given author.
 func (b *Builder) CommitBy(msg string, author Author) *Builder {
 	if b.err != nil {
 		return b
 	}
+	return b.commit(msg, author, &gogit.CommitOptions{})
+}
+
+// CommitMerge records the staged changes as a merge commit of branch into the
+// current branch: its parents are HEAD and branch's tip. It does not merge
+// trees, so stage the merged content first.
+func (b *Builder) CommitMerge(branch, msg string) *Builder {
+	head := b.Head()
+	if b.err != nil {
+		return b
+	}
+	ref, err := b.gr.Reference(plumbing.NewBranchReferenceName(branch), true)
+	if err != nil {
+		b.err = fmt.Errorf("merge %s: %w", branch, err)
+		return b
+	}
+	return b.commit(msg, DefaultAuthor, &gogit.CommitOptions{
+		Parents: []plumbing.Hash{head, ref.Hash()},
+		// A merge can keep HEAD's tree unchanged.
+		AllowEmptyCommits: true,
+	})
+}
+
+// commit records the staged changes with opts, by author at the Builder's
+// clock, then advances the clock.
+func (b *Builder) commit(msg string, author Author, opts *gogit.CommitOptions) *Builder {
 	sig := signature(author, b.when)
-	if _, err := b.wt.Commit(msg, &gogit.CommitOptions{
-		Author:    sig,
-		Committer: sig,
-	}); err != nil {
+	opts.Author, opts.Committer = sig, sig
+	if _, err := b.wt.Commit(msg, opts); err != nil {
 		b.err = fmt.Errorf("commit %q: %w", msg, err)
 		return b
 	}
 	b.when = b.when.Add(time.Minute)
 	return b
+}
+
+// mkdirFor creates the parent directories of p in the working tree, reporting
+// whether the Builder can go on.
+func (b *Builder) mkdirFor(p string) bool {
+	if b.err != nil {
+		return false
+	}
+	if dir := path.Dir(p); dir != "." {
+		if err := b.wt.Filesystem().MkdirAll(dir, 0o755); err != nil {
+			b.err = fmt.Errorf("mkdir %s: %w", dir, err)
+			return false
+		}
+	}
+	return true
 }
 
 // Head returns the hash HEAD currently points at. It returns the zero hash if
@@ -402,9 +401,6 @@ func (b *Builder) Checkout(name string) *Builder {
 
 // Tag creates a lightweight tag at the current HEAD.
 func (b *Builder) Tag(name string) *Builder {
-	if b.err != nil {
-		return b
-	}
 	head := b.Head()
 	if b.err != nil {
 		return b
@@ -417,9 +413,6 @@ func (b *Builder) Tag(name string) *Builder {
 
 // AnnotatedTag creates an annotated tag at the current HEAD with a message.
 func (b *Builder) AnnotatedTag(name, msg string) *Builder {
-	if b.err != nil {
-		return b
-	}
 	head := b.Head()
 	if b.err != nil {
 		return b
@@ -489,17 +482,6 @@ func signature(a Author, when time.Time) *object.Signature {
 		a.Email = DefaultAuthor.Email
 	}
 	return &object.Signature{Name: a.Name, Email: a.Email, When: when}
-}
-
-// dirOf returns the directory portion of a forward-slash path, or "" if there
-// is none.
-func dirOf(path string) string {
-	for i := len(path) - 1; i >= 0; i-- {
-		if path[i] == '/' {
-			return path[:i]
-		}
-	}
-	return ""
 }
 
 // chroot mkdir-ps rel in fs and returns a filesystem rooted at it.

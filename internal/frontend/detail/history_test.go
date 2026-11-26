@@ -4,8 +4,7 @@
 package detail
 
 import (
-	"errors"
-	"io"
+	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -32,10 +31,7 @@ func (c *countingGit) Log(rev string) (*git.LogIter, error) {
 func openMerged(t *testing.T) (*countingGit, string) {
 	t.Helper()
 	fs := memfs.New()
-	if err := git_util.Merged(fs, "repo"); err != nil {
-		if errors.Is(err, git_util.ErrGitUnavailable) {
-			t.Skip(err)
-		}
+	if err := git_util.Merged(fs, "repo").Err(); err != nil {
 		t.Fatalf("Merged: %v", err)
 	}
 	r, err := git.Open(fs, "repo")
@@ -56,16 +52,10 @@ func wantPage(t *testing.T, r *git.Repository, rev string, p, size int) ([]git.C
 	if err != nil {
 		t.Fatalf("Log: %v", err)
 	}
-	var all []git.Commit
-	for {
-		c, err := walk.NextOne()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			t.Fatalf("Next: %v", err)
-		}
-		all = append(all, c)
+	defer walk.Close()
+	all, err := walk.Next(math.MaxInt)
+	if err != nil {
+		t.Fatalf("Next: %v", err)
 	}
 	start := min(p*size, len(all))
 	end := min(start+size, len(all))
@@ -108,9 +98,10 @@ func TestPagerWalksOnce(t *testing.T) {
 	}
 }
 
-// TestPagerFallsBackPastCache shrinks the cache so later pages exceed it, and
-// checks those pages are still correct, served by a walk of their own.
-func TestPagerFallsBackPastCache(t *testing.T) {
+// TestPagerPastCache shrinks the cache so later pages exceed it, and checks
+// those pages are still correct and read by the same walk, with the cache
+// held to its limit.
+func TestPagerPastCache(t *testing.T) {
 	g, rev := openMerged(t)
 	ref := g.Repository
 	h := newHistoryPager(g, rev)
@@ -118,18 +109,58 @@ func TestPagerFallsBackPastCache(t *testing.T) {
 
 	checkPage(t, h, ref, 0, 1) // needs 2 commits: cached
 	checkPage(t, h, ref, 0, 1) // again, from the cache
+	checkPage(t, h, ref, 2, 1) // needs 4: past the cache, read on
 	if n := g.walks.Load(); n != 1 {
-		t.Fatalf("cached pages opened %d walks, want 1", n)
-	}
-	checkPage(t, h, ref, 2, 1) // needs 4: past the cache
-	if n := g.walks.Load(); n != 2 {
-		t.Errorf("page past the cache: %d walks in total, want 2", n)
+		t.Errorf("paging forward opened %d walks, want 1", n)
 	}
 	if got, next, err := h.page(9, 1); err != nil || len(got) != 0 || next {
-		t.Errorf("uncached page past the end = %d commits, hasNext %v, %v; want none", len(got), next, err)
+		t.Errorf("page past the end = %d commits, hasNext %v, %v; want none", len(got), next, err)
 	}
-	if len(h.commits) > h.limit {
-		t.Errorf("cache holds %d commits, limit %d", len(h.commits), h.limit)
+	if len(h.window) > h.limit {
+		t.Errorf("cache holds %d commits, limit %d", len(h.window), h.limit)
+	}
+}
+
+// TestPagerLongHistory pages through a history much longer than the cache,
+// forward to the end and back again: every page must match the full walk, the
+// cache must stay within its limit, paging forward must read the history once,
+// and paging back must walk again only once per cacheful of pages.
+func TestPagerLongHistory(t *testing.T) {
+	fs := memfs.New()
+	if err := git_util.LongHistory(fs, "repo").Err(); err != nil {
+		t.Fatal(err)
+	}
+	r, err := git.Open(fs, "repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := r.Commit("HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &countingGit{Repository: r}
+	h := newHistoryPager(g, head.Hash)
+	const size, limit = 7, 30
+	h.limit = limit
+	pages := (git_util.LongHistoryCommits + size - 1) / size
+
+	for p := range pages {
+		checkPage(t, h, r, p, size)
+		if len(h.window) > limit {
+			t.Fatalf("page %d: cache holds %d commits, limit %d", p, len(h.window), limit)
+		}
+	}
+	if n := g.walks.Load(); n != 1 {
+		t.Errorf("paging forward opened %d walks, want 1", n)
+	}
+	for p := pages - 1; p >= 0; p-- {
+		checkPage(t, h, r, p, size)
+	}
+	// Each walk back leaves a window of limit commits ending at its page,
+	// which serves the limit/size-1 pages before it.
+	perWalk := limit/size - 1
+	if n, most := int(g.walks.Load())-1, (pages+perWalk-1)/perWalk; n > most {
+		t.Errorf("paging back opened %d walks, want at most %d", n, most)
 	}
 }
 

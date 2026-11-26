@@ -23,9 +23,6 @@ func TestOpenReadsHead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if r.IsBare() {
-		t.Error("IsBare() = true, want false")
-	}
 
 	c := r.Head()
 	if c == nil {
@@ -48,12 +45,28 @@ func TestOpenBare(t *testing.T) {
 		t.Fatalf("InitBareRepo: %v", err)
 	}
 
-	r, err := Open(fs, "service.git")
-	if err != nil {
+	if _, err := Open(fs, "service.git"); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if !r.IsBare() {
-		t.Error("IsBare() = false, want true")
+}
+
+// TestIsBare checks the layout detection Open relies on.
+func TestIsBare(t *testing.T) {
+	fs := memfs.New()
+	if err := git_util.InitEmptyRepo(fs, "work"); err != nil {
+		t.Fatalf("InitEmptyRepo: %v", err)
+	}
+	if err := git_util.InitBareRepo(fs, "bare"); err != nil {
+		t.Fatalf("InitBareRepo: %v", err)
+	}
+	for rel, want := range map[string]bool{"work": false, "bare": true} {
+		root, err := fs.Chroot(rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := isBare(root); got != want {
+			t.Errorf("isBare(%s) = %v, want %v", rel, got, want)
+		}
 	}
 }
 

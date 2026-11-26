@@ -51,22 +51,31 @@ type Ref struct {
 	Hash string
 }
 
-// HeadRef returns HEAD as go-git resolves it: the branch reference HEAD
-// points at (named refs/heads/...). HEAD is never detached, since only this
-// program writes to the repositories. The hash is not peeled or checked;
-// resolve it with Commit. It
-// returns ErrNoHead when HEAD names a branch that does not exist, which is the
-// normal state of a repository nothing has been pushed to yet; any other error
-// means the repository could not be read.
-func (r *Repository) HeadRef() (*plumbing.Reference, error) {
+// HeadRef returns the branch HEAD points at. HEAD is never detached, since
+// only this program writes to the repositories. The hash is not peeled or
+// checked; resolve the ref with Commit. It returns ErrNoHead when HEAD names a
+// branch that does not exist, which is the normal state of a repository
+// nothing has been pushed to yet; any other error means the repository could
+// not be read.
+func (r *Repository) HeadRef() (Ref, error) {
 	head, err := r.repo.Head()
 	if errors.Is(err, plumbing.ErrReferenceNotFound) {
-		return nil, errors.Join(ErrNoHead, err)
+		return Ref{}, errors.Join(ErrNoHead, err)
 	}
 	if err != nil {
-		return nil, err
+		return Ref{}, err
 	}
-	return head, nil
+	return refOf(head, RefBranch), nil
+}
+
+// refOf is the Ref for a go-git reference of kind, with hash as its commit.
+func refOf(ref *plumbing.Reference, kind RefKind) Ref {
+	return Ref{
+		Name: ref.Name().Short(),
+		Full: ref.Name().String(),
+		Kind: kind,
+		Hash: ref.Hash().String(),
+	}
 }
 
 // Branches returns the repository's branches, sorted by name. The result is
@@ -80,12 +89,7 @@ func (r *Repository) Branches() ([]Ref, error) {
 
 	var refs []Ref
 	if err := iter.ForEach(func(ref *plumbing.Reference) error {
-		refs = append(refs, Ref{
-			Name: ref.Name().Short(),
-			Full: ref.Name().String(),
-			Kind: RefBranch,
-			Hash: ref.Hash().String(),
-		})
+		refs = append(refs, refOf(ref, RefBranch))
 		return nil
 	}); err != nil {
 		return nil, err
@@ -111,13 +115,10 @@ func (r *Repository) Tags() ([]Ref, error) {
 	if err := iter.ForEach(func(ref *plumbing.Reference) error {
 		// A tag that does not peel to a commit is skipped rather than
 		// failing the whole list.
-		if hash, err := r.peel(ref.Hash()); err == nil {
-			refs = append(refs, Ref{
-				Name: ref.Name().Short(),
-				Full: ref.Name().String(),
-				Kind: RefTag,
-				Hash: hash.String(),
-			})
+		if c, err := r.peel(ref.Hash()); err == nil {
+			tag := refOf(ref, RefTag)
+			tag.Hash = c.Hash.String()
+			refs = append(refs, tag)
 		}
 		return nil
 	}); err != nil {
@@ -149,11 +150,7 @@ func (r *Repository) commitObject(rev string) (*object.Commit, error) {
 	if err != nil {
 		return nil, errors.Join(ErrResolve, err)
 	}
-	peeled, err := r.peel(*hash)
-	if err != nil {
-		return nil, errors.Join(ErrResolve, err)
-	}
-	c, err := r.repo.CommitObject(peeled)
+	c, err := r.peel(*hash)
 	if err != nil {
 		return nil, errors.Join(ErrResolve, err)
 	}
@@ -164,25 +161,24 @@ func (r *Repository) commitObject(rev string) (*object.Commit, error) {
 // of tags cannot loop forever.
 const maxPeelDepth = 16
 
-// peel resolves hash to the commit it ultimately points at. A ref that already
-// points at a commit is returned unchanged; annotated tags (including tags of
-// tags) are followed through to their target commit. It fails if the chain
+// peel returns the commit hash ultimately points at: the commit itself, or the
+// target of an annotated tag (including tags of tags). It fails if the chain
 // ends at something other than a commit.
-func (r *Repository) peel(hash plumbing.Hash) (plumbing.Hash, error) {
+func (r *Repository) peel(hash plumbing.Hash) (*object.Commit, error) {
 	for range maxPeelDepth {
-		if _, err := r.repo.CommitObject(hash); err == nil {
-			return hash, nil
+		if c, err := r.repo.CommitObject(hash); err == nil {
+			return c, nil
 		}
 		tag, err := r.repo.TagObject(hash)
 		if err != nil {
-			return plumbing.ZeroHash, err
+			return nil, err
 		}
 		if tag.TargetType != plumbing.CommitObject && tag.TargetType != plumbing.TagObject {
-			return plumbing.ZeroHash, fmt.Errorf("tag %s points at a %s, not a commit", tag.Name, tag.TargetType)
+			return nil, fmt.Errorf("tag %s points at a %s, not a commit", tag.Name, tag.TargetType)
 		}
 		hash = tag.Target
 	}
-	return plumbing.ZeroHash, fmt.Errorf("tag chain at %s is deeper than %d", hash, maxPeelDepth)
+	return nil, fmt.Errorf("tag chain at %s is deeper than %d", hash, maxPeelDepth)
 }
 
 // sortRefs orders refs lexicographically by name so listings are stable.

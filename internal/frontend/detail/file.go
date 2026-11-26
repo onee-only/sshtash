@@ -15,6 +15,7 @@ import (
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"github.com/alecthomas/chroma/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
@@ -27,18 +28,18 @@ import (
 // area shows the file. It has keys of its own, and esc closes it, returning to
 // the Code tab with the cursor on the file.
 //
-// Text files are syntax-highlighted: shown first as plain text, then recolored
-// once a background tokenisation finishes. Control characters are not replaced.
+// A file is read and classified off the UI goroutine. Text is shown plain at
+// once, then syntax-highlighted in the background; rendered Markdown is built
+// in the background too. Control characters are not replaced.
 
 const (
-	// fileMaxSize caps how large a file is loaded; anything bigger is
-	// reported instead of being read into memory.
-	fileMaxSize = 1 << 20
 	// binarySniffLen is how much of a file is searched for a NUL byte to
 	// decide it is binary, as git does.
 	binarySniffLen = 8000
 	// tabWidth is the tab stop width text is expanded to.
 	tabWidth = 4
+	// fileHorizontalStep is how many columns one sideways scroll moves.
+	fileHorizontalStep = 6
 )
 
 // fileKind is what a loaded file turned out to be, which decides how it is
@@ -56,33 +57,44 @@ const (
 // fileState is the open file. path is "" when no file is open.
 type fileState struct {
 	path string
-	key  string // codeKey(rev, path) the content was loaded for ("" = not loaded)
-	err  error
-
-	kind   fileKind
-	size   int      // bytes
-	lines  []string // text lines, tabs expanded (fileText)
-	raw    string   // the text as stored, for Markdown rendering (fileText)
-	target string   // the symlink target, or the submodule's commit
-
-	spans   [][]highlight.Span // per-line syntax spans, nil when not highlighted
-	colored []string           // lines painted for the current background
+	// from is the Code entry the file was opened from, valid at fromKey, so
+	// loading it needs no directory listing.
+	from    git.TreeEntry
+	fromKey string
 
 	wrap     bool // soft-wrap long lines instead of scrolling sideways
 	rendered bool // show Markdown rendered rather than as source
-	mdWidth  int  // glamour width the rendered view was built for
+	restore  int  // line to scroll to once the content loads (going back)
 
-	restore int // line to scroll to once the content loads (going back)
+	fileContent // the loaded content; the zero value while it loads
 }
 
-// fileHighlightedMsg carries the result of tokenising an open file in the
-// background, keyed so a stale reply (the user moved to another file) is
-// dropped.
-type fileHighlightedMsg struct {
-	id    uint64
-	key   string // codeKey(rev, path) the spans are for
-	spans [][]highlight.Span
-	err   error
+// fileContent is a file as loaded for one revision, with what is derived from
+// it in the background.
+type fileContent struct {
+	key    string // codeKey(rev, path) the content was loaded for ("" = not loaded)
+	err    error
+	kind   fileKind
+	size   int          // bytes
+	lines  []string     // text lines, tabs expanded (fileText)
+	raw    string       // the text as stored, kept for Markdown rendering
+	target string       // the symlink target, or the submodule's commit
+	lexer  chroma.Lexer // the text's language; nil when it is not highlighted
+
+	colored []string  // lines painted for colorKey; nil while plain
+	color   renderKey // what colored was painted for (also set when painting failed)
+	md      string    // the rendered Markdown, for mdKey
+	mdKey   renderKey // what md was rendered at
+	mdDoing renderKey // the Markdown render in flight
+}
+
+// renderKey identifies a piece of content rendered in the background: what it
+// is (a revision, or codeKey of a file), at which width and for which
+// background. The zero key is nothing.
+type renderKey struct {
+	id    string
+	width int
+	dark  bool
 }
 
 // fileLoadedMsg is the reply to loadFileCmd. When the file does not exist at
@@ -90,13 +102,19 @@ type fileHighlightedMsg struct {
 // dir is its nearest ancestor directory that does.
 type fileLoadedMsg struct {
 	id      uint64
-	rev     string
 	path    string
-	entry   git.TreeEntry
-	content []byte
-	err     error
+	content fileContent
 	missing bool
 	dir     string
+}
+
+// fileHighlightedMsg carries the painted lines of an open file, highlighted in
+// the background.
+type fileHighlightedMsg struct {
+	id    uint64
+	key   renderKey // the file and background the lines are for
+	lines []string
+	err   error
 }
 
 // openFile shows the file at p.
@@ -106,26 +124,32 @@ func (m Model) openFile(p string) (Model, tea.Cmd) {
 	return m, m.ensureTabLoaded()
 }
 
+// openEntry shows the file of a Code entry listed for the pinned revision,
+// which spares loading it a directory listing.
+func (m Model) openEntry(e git.TreeEntry) (Model, tea.Cmd) {
+	m.stopHighlight()
+	m.file = fileState{path: e.Path, from: e, fromKey: codeKey(m.rev, e.Path)}
+	return m, m.ensureTabLoaded()
+}
+
 // closeFile leaves the file view for the Code tab, listing the file's
 // directory with the cursor on the file.
 func (m Model) closeFile() (Model, tea.Cmd) {
 	p := m.file.path
+	return m.leaveFile(parentDir(p), p)
+}
+
+// leaveFile closes the file view for the Code tab, listing dir with the cursor
+// on the entry at selected, using the listing already loaded when it is the
+// right one.
+func (m Model) leaveFile(dir, selected string) (Model, tea.Cmd) {
 	m.stopHighlight()
 	m.file = fileState{}
 	m.tab = tabCode
-	return m.showInCode(parentDir(p), p)
-}
-
-// showInCode lists dir in the Code tab with the cursor on the entry at
-// selected, using the listing already loaded when it is the right one.
-func (m Model) showInCode(dir, selected string) (Model, tea.Cmd) {
 	m.codePath, m.codeSelect = dir, selected
 	if m.codeKey == codeKey(m.rev, dir) {
-		for i, e := range m.codeEntries {
-			if e.Path == selected {
-				m.codeCursor = i
-				break
-			}
+		if i := entryIndex(m.codeEntries, selected); i >= 0 {
+			m.codeCursor = i
 		}
 		m.codeSelect = ""
 	}
@@ -138,40 +162,66 @@ func (m Model) fileLoaded() bool {
 	return m.file.path != "" && m.rev != "" && m.file.key == codeKey(m.rev, m.file.path)
 }
 
-// loadFileCmd loads the open file at the pinned revision. The file is found
-// by listing its directory, so it works the same whether it was just picked
-// in the Code tab or is being restored at another revision.
+// loadFileCmd reads and classifies the open file at the pinned revision. A
+// file not opened from the listing is found by listing its directory, so it
+// is loaded the same way when it is being restored at another revision.
 func (m *Model) loadFileCmd() tea.Cmd {
-	id := track(&m.req.file)
+	id := track(&m.req.rev.file)
 	g, rev, p := m.git, m.rev, m.file.path
+	from, known := m.file.from, m.file.fromKey == codeKey(rev, p)
 	return func() tea.Msg {
-		msg := fileLoadedMsg{id: id, rev: rev, path: p}
-		entries, err := g.Tree(rev, parentDir(p))
-		if err != nil && !errors.Is(err, git.ErrPathNotFound) {
-			msg.err = err
-			return msg
-		}
-		var entry *git.TreeEntry
-		for i := range entries {
-			if entries[i].Path == p && entries[i].Kind != git.EntryDir {
-				entry = &entries[i]
-				break
+		msg := fileLoadedMsg{id: id, path: p}
+		if !known {
+			entries, err := g.Tree(rev, parentDir(p))
+			if err != nil && !errors.Is(err, git.ErrPathNotFound) {
+				msg.content = fileContent{key: codeKey(rev, p), err: err}
+				return msg
 			}
-		}
-		if entry == nil {
-			msg.missing = true
-			msg.dir = parentDir(p)
-			if err != nil { // the directory is gone too
-				msg.dir, _, _ = nearestTree(g, rev, msg.dir)
+			i := entryIndex(entries, p)
+			if i < 0 || entries[i].Kind == git.EntryDir {
+				msg.missing = true
+				msg.dir = parentDir(p)
+				if err != nil { // the directory is gone too
+					msg.dir, _, _ = nearestTree(g, rev, msg.dir)
+				}
+				return msg
 			}
-			return msg
+			from = entries[i]
 		}
-		msg.entry = *entry
-		if entry.Kind != git.EntrySubmodule {
-			msg.content, msg.err = g.Blob(entry.Hash, fileMaxSize)
+		var data []byte
+		var err error
+		if from.Kind != git.EntrySubmodule {
+			data, err = g.Blob(from.Hash, maxBlobSize)
 		}
+		msg.content = readContent(codeKey(rev, p), p, from, data, err)
 		return msg
 	}
+}
+
+// readContent classifies a file's data (or the error reading it) into what
+// the view shows.
+func readContent(key, p string, e git.TreeEntry, data []byte, err error) fileContent {
+	f := fileContent{key: key, err: err, size: len(data)}
+	switch {
+	case err != nil:
+	case e.Kind == git.EntrySubmodule:
+		f.kind, f.target = fileSubmodule, e.Hash
+	case e.Kind == git.EntrySymlink:
+		f.kind, f.target = fileSymlink, string(data)
+	case len(data) == 0:
+		f.kind = fileEmpty
+	case isBinary(data):
+		f.kind = fileBinary
+	default:
+		text := string(data)
+		f.kind = fileText
+		f.lines = textLines(text)
+		f.lexer = highlight.Detect(p, text)
+		if isMarkdown(p) {
+			f.raw = text
+		}
+	}
+	return f
 }
 
 // applyFile stores a loaded file and lays it out in the viewport. A file
@@ -179,96 +229,87 @@ func (m *Model) loadFileCmd() tea.Cmd {
 // directory in the Code tab.
 func (m Model) applyFile(msg fileLoadedMsg) (Model, tea.Cmd) {
 	if msg.missing {
-		m.stopHighlight()
-		m.file = fileState{}
-		m.tab = tabCode
+		m, cmd := m.leaveFile(msg.dir, childOn(msg.dir, msg.path))
 		m.codeMissing = msg.path
-		return m.showInCode(msg.dir, childOn(msg.dir, msg.path))
+		return m, cmd
 	}
-
-	f := m.file
-	f.key = codeKey(msg.rev, msg.path)
-	f.err = msg.err
-	f.size = len(msg.content)
-	f.lines, f.raw, f.target = nil, "", ""
-	f.spans, f.colored = nil, nil
-	switch {
-	case msg.err != nil:
-	case msg.entry.Kind == git.EntrySubmodule:
-		f.kind, f.target = fileSubmodule, msg.entry.Hash
-	case msg.entry.Kind == git.EntrySymlink:
-		f.kind, f.target = fileSymlink, string(msg.content)
-	case len(msg.content) == 0:
-		f.kind = fileEmpty
-	case isBinary(msg.content):
-		f.kind = fileBinary
-	default:
-		f.kind = fileText
-		f.raw = string(msg.content)
-		f.lines = textLines(f.raw)
-	}
-	m.file = f
+	m.stopHighlight()
+	m.file.fileContent = msg.content
 	m.layoutFile(true)
 	m.fileVP.SetYOffset(m.file.restore)
 	m.file.restore = 0
-	// Show plain text now and highlight in the background, if the file has a
-	// known language.
-	return m, m.highlightCmd()
+	return m, nil
 }
 
-// highlightCmd tokenises the open text file in the background, if it has a
-// recognised language, cancelling any tokenisation still running for the
-// file shown before. It returns nil when nothing should be highlighted.
+// highlightWant is what the open file should be painted for: itself on the
+// current background, or the zero key when it is not to be highlighted.
+func (m Model) highlightWant() renderKey {
+	if !m.fileLoaded() || m.file.kind != fileText || m.file.lexer == nil {
+		return renderKey{}
+	}
+	return renderKey{id: m.file.key, dark: m.dark}
+}
+
+// highlightCmd highlights the open text file in the background, cancelling
+// any highlight still running. It returns nil when nothing should be
+// highlighted.
 func (m *Model) highlightCmd() tea.Cmd {
 	m.stopHighlight()
-	if m.file.kind != fileText {
+	want := m.highlightWant()
+	if want == (renderKey{}) {
 		return nil
 	}
-	lexer := highlight.Detect(m.file.path, m.file.raw)
-	if lexer == nil {
-		return nil
-	}
-	id := track(&m.req.highlight)
-	key, lines := m.file.key, m.file.lines
+	id := track(&m.req.rev.highlight)
+	lexer, lines := m.file.lexer, m.file.lines
 	ctx, cancel := context.WithCancel(context.Background())
-	m.highlightStop = cancel
+	m.highlightStop, m.highlighting = cancel, want
 	return func() tea.Msg {
-		spans, err := highlight.Tokenise(ctx, lexer, lines)
-		return fileHighlightedMsg{id: id, key: key, spans: spans, err: err}
+		painted, err := highlight.Highlight(ctx, lexer, lines, want.dark)
+		return fileHighlightedMsg{id: id, key: want, lines: painted, err: err}
 	}
 }
 
-// stopHighlight cancels the tokenisation running for the open file, if any:
-// the user has moved to another file, revision or screen, so its result
-// would be dropped anyway.
+// stopHighlight cancels the highlight running for the open file, if any: the
+// user has moved to another file, revision or screen, so its result would be
+// dropped anyway.
 func (m *Model) stopHighlight() {
 	if m.highlightStop != nil {
 		m.highlightStop()
-		m.highlightStop = nil
 	}
+	m.highlightStop, m.highlighting = nil, renderKey{}
+	m.req.rev.highlight = 0
 }
 
-// applyHighlight stores syntax spans for the open file and recolors it, keeping
-// the scroll position. A stale or failed reply is ignored, leaving plain text.
+// applyHighlight shows the painted lines of the open file, keeping the scroll
+// position. A reply for another file or background is ignored; a failed one
+// leaves the file plain.
 func (m Model) applyHighlight(msg fileHighlightedMsg) (Model, tea.Cmd) {
-	if msg.err != nil || msg.key != m.file.key {
+	if msg.key != m.highlightWant() {
 		return m, nil
 	}
 	m.stopHighlight() // done; releases the context
-	m.file.spans = msg.spans
-	m.recolorFile()
+	m.file.colored, m.file.color = msg.lines, msg.key
 	m.layoutFile(true)
 	return m, nil
 }
 
-// recolorFile paints the open file's spans for the current background. It is a
-// no-op when the file has no spans (plain text).
-func (m *Model) recolorFile() {
-	if m.file.spans == nil {
-		m.file.colored = nil
+// fileMarkdownWant is what the open file's rendered Markdown should be, or
+// the zero key when it is not shown rendered.
+func (m Model) fileMarkdownWant() renderKey {
+	if !m.fileLoaded() || !m.file.rendered || !m.file.markdown() {
+		return renderKey{}
+	}
+	return renderKey{id: m.file.key, width: m.markdownWidth(), dark: m.dark}
+}
+
+// applyFileMarkdown shows the open file's rendered Markdown, if it is for the
+// file as shown now.
+func (m *Model) applyFileMarkdown(msg markdownRenderedMsg) {
+	if msg.key != m.fileMarkdownWant() {
 		return
 	}
-	m.file.colored = highlight.ThemeFor(m.dark).Render(m.file.spans)
+	m.file.md, m.file.mdKey, m.file.mdDoing = markdownText(m.styles, msg), msg.key, renderKey{}
+	m.layoutFile(true)
 }
 
 // childOn returns the entry directly under dir on the way to p, so the Code
@@ -302,36 +343,40 @@ func textLines(s string) []string {
 	return lines
 }
 
-// expandTabs replaces each tab with spaces up to the next tab stop.
+// expandTabs replaces each tab with spaces up to the next tab stop, measuring
+// the text between tabs in display cells.
 func expandTabs(s string) string {
 	if !strings.Contains(s, "\t") {
 		return s
 	}
 	var b strings.Builder
 	col := 0
-	for _, r := range s {
-		if r == '\t' {
-			n := tabWidth - col%tabWidth
-			b.WriteString(strings.Repeat(" ", n))
-			col += n
-			continue
+	for {
+		seg, rest, tab := strings.Cut(s, "\t")
+		b.WriteString(seg)
+		col += ansi.StringWidth(seg)
+		if !tab {
+			return b.String()
 		}
-		b.WriteRune(r)
-		col += ansi.StringWidth(string(r))
+		n := tabWidth - col%tabWidth
+		b.WriteString(strings.Repeat(" ", n))
+		col += n
+		s = rest
 	}
-	return b.String()
 }
 
-// markdown reports whether the file can be shown rendered.
-func (f fileState) markdown() bool {
-	if f.kind != fileText {
-		return false
-	}
-	switch strings.ToLower(path.Ext(f.path)) {
+// isMarkdown reports whether a file at p is Markdown, by its extension.
+func isMarkdown(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
 	case ".md", ".markdown":
 		return true
 	}
 	return false
+}
+
+// markdown reports whether the file can be shown rendered.
+func (f fileState) markdown() bool {
+	return f.kind == fileText && isMarkdown(f.path)
 }
 
 // scrollsSideways reports whether the file view scrolls horizontally: text
@@ -340,17 +385,12 @@ func (f fileState) scrollsSideways() bool {
 	return f.kind == fileText && !f.rendered && !f.wrap
 }
 
-// layoutFile sizes the file viewport to the content area and, with reset or
-// when the rendered Markdown's width is stale, refills it. A refill keeps the
-// scroll position.
+// layoutFile sizes the file viewport to the content area and, with reset,
+// refills it, keeping the scroll position.
 func (m *Model) layoutFile(reset bool) {
 	m.fileVP.SetWidth(max(m.width, 1))
 	m.fileVP.SetHeight(m.contentH)
-	if !m.fileLoaded() {
-		return
-	}
-	stale := m.file.rendered && m.file.mdWidth != max(m.width-2, 1)
-	if !reset && !stale {
+	if !reset || !m.fileLoaded() {
 		return
 	}
 
@@ -364,10 +404,13 @@ func (m *Model) layoutFile(reset bool) {
 	f := &m.file
 	switch {
 	case f.err != nil:
-		vp.SetContent(m.styles.dim.Render(fileErrText(f)))
+		vp.SetContent(m.styles.dim.Render(fileErrText(f.err)))
+	case f.kind == fileText && f.rendered && f.md == "":
+		vp.SetContent(m.styles.dim.Render("Rendering…"))
 	case f.kind == fileText && f.rendered:
-		vp.SetContent(m.renderMarkdown(f.raw))
-		f.mdWidth = max(m.width-2, 1)
+		// Until a render for the current width arrives, the last one is
+		// shown.
+		vp.SetContent(f.md)
 	case f.kind == fileText:
 		vp.LeftGutterFunc = m.lineNumbers(len(f.lines))
 		vp.SoftWrap = f.wrap
@@ -385,9 +428,6 @@ func (m *Model) layoutFile(reset bool) {
 	vp.SetYOffset(y)
 }
 
-// fileHorizontalStep is how many columns one sideways scroll moves.
-const fileHorizontalStep = 6
-
 // lineNumbers is the gutter for a text file of total lines: right-aligned
 // numbers and a rule, blank on wrapped continuation lines.
 func (m Model) lineNumbers(total int) viewport.GutterFunc {
@@ -401,25 +441,12 @@ func (m Model) lineNumbers(total int) viewport.GutterFunc {
 	}
 }
 
-// renderMarkdown renders Markdown with the README's renderer, or explains why
-// it could not.
-func (m *Model) renderMarkdown(raw string) string {
-	r, err := m.markdownRenderer()
-	if err == nil {
-		var out string
-		if out, err = r.Render(raw); err == nil {
-			return strings.TrimRight(out, "\n")
-		}
-	}
-	return m.styles.dim.Render("Failed to render Markdown:\n" + err.Error())
-}
-
 // fileErrText explains why a file could not be loaded.
-func fileErrText(f *fileState) string {
-	if errors.Is(f.err, git.ErrTooLarge) {
-		return "File too large to display (over 1 MiB)."
+func fileErrText(err error) string {
+	if errors.Is(err, git.ErrTooLarge) {
+		return "File too large to display (" + tooLargeNote + ")."
 	}
-	return "Failed to load file:\n" + f.err.Error()
+	return "Failed to load file:\n" + err.Error()
 }
 
 // fileNote is what the view shows for a file that is not text.
@@ -530,18 +557,19 @@ func (m Model) fileView(height int) string {
 // fileHints are the key hints for the file view.
 func (m Model) fileHints() []keyhint.Binding {
 	hints := []keyhint.Binding{keyhint.Bind("↑/↓", "scroll")}
-	if m.fileLoaded() && m.file.scrollsSideways() {
+	loaded := m.fileLoaded()
+	if loaded && m.file.scrollsSideways() {
 		hints = append(hints, keyhint.Bind("←/→", "pan"))
 	}
 	hints = append(hints, keyhint.Bind("g/G", "top/bottom"))
-	if m.fileLoaded() && m.file.kind == fileText && !m.file.rendered {
+	if loaded && m.file.kind == fileText && !m.file.rendered {
 		if m.file.wrap {
 			hints = append(hints, keyhint.Bind("w", "no wrap"))
 		} else {
 			hints = append(hints, keyhint.Bind("w", "wrap"))
 		}
 	}
-	if m.fileLoaded() && m.file.markdown() {
+	if loaded && m.file.markdown() {
 		if m.file.rendered {
 			hints = append(hints, keyhint.Bind("r", "source"))
 		} else {

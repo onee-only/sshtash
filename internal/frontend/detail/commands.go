@@ -5,20 +5,21 @@ package detail
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/go-git/go-git/v6/plumbing"
 
 	"github.com/onee-only/sshtash/internal/git"
 )
 
-const (
-	// readmeMaxSize caps how large a README is loaded and rendered; anything
-	// bigger is reported instead of being read into memory.
-	readmeMaxSize = 1 << 20
-)
+// maxBlobSize caps how large a README or a file is loaded; anything bigger is
+// reported (see tooLargeNote) instead of being read into memory.
+const maxBlobSize = 1 << 20
+
+// tooLargeNote says how large is too large to display.
+var tooLargeNote = "over " + strconv.Itoa(maxBlobSize>>20) + " MiB"
 
 // Request tracking. Every load is tagged with an id from one process-wide
 // sequence, and the Model remembers the id of the latest request of each
@@ -38,7 +39,14 @@ func track(slot *uint64) uint64 {
 
 // requests holds the id of the latest request of each kind.
 type requests struct {
-	open, head, refs, commit, readme, tree, log, hash, file, highlight uint64
+	open, head, refs, commit, hash uint64
+	rev                            revRequests
+}
+
+// revRequests are the loads for the pinned revision, forgotten together when
+// another revision is pinned.
+type revRequests struct {
+	readme, tree, log, file, highlight uint64
 }
 
 // Loaded-data messages. Each carries its request id, plus the revision (and
@@ -111,22 +119,8 @@ func (m *Model) loadHeadCmd() tea.Cmd {
 	id := track(&m.req.head)
 	g := m.git
 	return func() tea.Msg {
-		head, err := g.HeadRef()
-		if err != nil {
-			return headLoadedMsg{id: id, err: err}
-		}
-		return headLoadedMsg{id: id, ref: refFromHead(head)}
-	}
-}
-
-// refFromHead turns HEAD into the ref the screen selects: the branch it
-// points at (HEAD is never detached).
-func refFromHead(head *plumbing.Reference) git.Ref {
-	return git.Ref{
-		Name: head.Name().Short(),
-		Full: head.Name().String(),
-		Kind: git.RefBranch,
-		Hash: head.Hash().String(),
+		ref, err := g.HeadRef()
+		return headLoadedMsg{id: id, ref: ref, err: err}
 	}
 }
 
@@ -170,7 +164,7 @@ func (m *Model) resolveHashCmd(prefix string) tea.Cmd {
 
 // loadReadmeCmd finds and loads the revision's README markdown, if any.
 func (m *Model) loadReadmeCmd() tea.Cmd {
-	id := track(&m.req.readme)
+	id := track(&m.req.rev.readme)
 	g, rev := m.git, m.rev
 	return func() tea.Msg {
 		entries, err := g.Tree(rev, "")
@@ -182,7 +176,7 @@ func (m *Model) loadReadmeCmd() tea.Cmd {
 			return readmeLoadedMsg{id: id, rev: rev, found: false}
 		}
 		name := readme.Name
-		content, err := g.Blob(readme.Hash, readmeMaxSize)
+		content, err := g.Blob(readme.Hash, maxBlobSize)
 		if err != nil {
 			return readmeLoadedMsg{id: id, rev: rev, found: true, name: name, err: err}
 		}
@@ -193,7 +187,7 @@ func (m *Model) loadReadmeCmd() tea.Cmd {
 // loadTreeCmd lists the entries under dir at the pinned revision. A dir the
 // revision does not have is replaced by its nearest ancestor that it does.
 func (m *Model) loadTreeCmd(dir string) tea.Cmd {
-	id := track(&m.req.tree)
+	id := track(&m.req.rev.tree)
 	g, rev := m.git, m.rev
 	return func() tea.Msg {
 		msg := treeLoadedMsg{id: id, rev: rev}
@@ -222,7 +216,7 @@ func nearestTree(g Git, rev, dir string) (string, []git.TreeEntry, error) {
 // revision's pager, which keeps one walk open across pages (see
 // historyPager). A new pinned revision gets a new pager.
 func (m *Model) loadLogCmd(page int) tea.Cmd {
-	id := track(&m.req.log)
+	id := track(&m.req.rev.log)
 	if m.pager == nil || m.pager.rev != m.rev {
 		m.pager = newHistoryPager(m.git, m.rev)
 	}

@@ -4,7 +4,6 @@
 package git_util
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -33,8 +32,7 @@ func mustBuild(t *testing.T, b *Builder) *Builder {
 }
 
 // openRepo opens the non-bare repository stored at rel inside the billy
-// filesystem fs. It is used for fixtures (like the merge fixture) that do not
-// return a *Builder.
+// filesystem fs.
 //
 //nolint:unparam // rel mirrors the fixture-building API; tests happen to use one path.
 func openRepo(t *testing.T, fs billy.Filesystem, rel string) *gogit.Repository {
@@ -56,8 +54,7 @@ func openRepo(t *testing.T, fs billy.Filesystem, rel string) *gogit.Repository {
 }
 
 // openBareRepo opens a bare repository at rel (storage directly at rel, no
-// working tree), the layout the Builder's bare fixtures and BuildMergedRepo
-// produce.
+// working tree), the layout NewBareRepo produces.
 func openBareRepo(t *testing.T, fs billy.Filesystem, rel string) *gogit.Repository {
 	t.Helper()
 	dotgit, err := fs.Chroot(rel)
@@ -434,17 +431,11 @@ func TestInitBareRepo(t *testing.T) {
 	}
 }
 
-// BuildMergedRepo is the one fixture that bypasses the Builder (it shells out to
-// the git CLI on an OS temp filesystem and copies the result into the billy
-// filesystem), so it needs its own test.
-func TestBuildMergedRepo(t *testing.T) {
+// TestCommitMerge checks the Merged fixture's merge commit: two parents, the
+// default branch's and the feature's, and a tree holding both sides.
+func TestCommitMerge(t *testing.T) {
 	fs := memfs.New()
-	if err := BuildMergedRepo(fs, "repo"); err != nil {
-		if errors.Is(err, ErrGitUnavailable) {
-			t.Skipf("skipping: %v", err)
-		}
-		t.Fatalf("BuildMergedRepo: %v", err)
-	}
+	mustBuild(t, Merged(fs, "repo"))
 
 	repo := openBareRepo(t, fs, "repo")
 	head, err := repo.Head()
@@ -457,6 +448,18 @@ func TestBuildMergedRepo(t *testing.T) {
 	}
 	if commit.NumParents() != 2 {
 		t.Fatalf("merge commit parents = %d, want 2", commit.NumParents())
+	}
+	for i, want := range []string{"move main", "implement login"} {
+		parent, err := commit.Parent(i)
+		if err != nil {
+			t.Fatalf("Parent(%d): %v", i, err)
+		}
+		if parent.Message != want {
+			t.Errorf("parent %d = %q, want %q", i, parent.Message, want)
+		}
+	}
+	if !head.Name().IsBranch() || head.Name().Short() == "feature/login" {
+		t.Errorf("HEAD = %s, want the default branch", head.Name())
 	}
 
 	// The merged tree contains files from both the base and feature branches.

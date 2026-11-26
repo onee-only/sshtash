@@ -17,9 +17,6 @@ import (
 // opens, and that the empty repository really has no HEAD.
 func TestBuild(t *testing.T) {
 	fs, store, err := Build()
-	if errors.Is(err, git_util.ErrGitUnavailable) {
-		t.Skip(err)
-	}
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -61,9 +58,6 @@ func TestBuild(t *testing.T) {
 // LongHistoryCommits commits.
 func TestLongHistory(t *testing.T) {
 	fs, _, err := Build()
-	if errors.Is(err, git_util.ErrGitUnavailable) {
-		t.Skip(err)
-	}
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -88,9 +82,6 @@ func TestLongHistory(t *testing.T) {
 // one, committed whole.
 func TestLongReadme(t *testing.T) {
 	fs, _, err := Build()
-	if errors.Is(err, git_util.ErrGitUnavailable) {
-		t.Skip(err)
-	}
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

@@ -8,65 +8,123 @@ import (
 	"strings"
 
 	"github.com/alecthomas/chroma/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
-// Span is a run of same-styled text within a line.
-type Span struct {
-	Type chroma.TokenType
-	Text string
-}
-
 // cancelCheckEvery is how many tokens are consumed between context checks, so
-// cancelling a long tokenisation is responsive without checking on every token.
+// cancelling a long highlight is responsive without checking on every token.
 const cancelCheckEvery = 2048
 
-// Tokenise splits the given lines into per-line spans using the lexer, so the
-// result has exactly one entry per input line. It drives the lexer's lazy
-// iterator itself, checking ctx so a tokenisation left behind when the user
+// Highlight paints lines with the lexer's tokens in the palette for the
+// background, returning exactly one string per line. It drives the lexer's
+// lazy iterator itself and paints as the tokens arrive, never holding the
+// whole token stream, and checks ctx so a highlight left behind when the user
 // moves to another file can be cancelled (Chroma has no context support of its
-// own). An error means the caller should fall back to plain text.
-func Tokenise(ctx context.Context, lexer chroma.Lexer, lines []string) ([][]Span, error) {
-	src := strings.Join(lines, "\n")
-	it, err := chroma.Coalesce(lexer).Tokenise(nil, src)
+// own). A line whose tokens do not spell out its text is returned plain. An
+// error means the caller should keep the plain text.
+func Highlight(ctx context.Context, lexer chroma.Lexer, lines []string, dark bool) ([]string, error) {
+	it, err := chroma.Coalesce(lexer).Tokenise(nil, strings.Join(lines, "\n"))
 	if err != nil {
 		return nil, err
 	}
-
-	var tokens []chroma.Token
-	for i, t := 0, it(); t != chroma.EOF; i, t = i+1, it() {
+	p := painter{theme: themeFor(dark), lines: lines, out: make([]string, 0, len(lines))}
+	for i, t := 0, it(); t != chroma.EOF && !p.done(); i, t = i+1, it() {
 		if i%cancelCheckEvery == 0 {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			default:
+			if err := ctx.Err(); err != nil {
+				return nil, err
 			}
 		}
-		tokens = append(tokens, t)
+		p.token(t)
 	}
-
-	return toSpans(chroma.SplitTokensIntoLines(tokens), len(lines)), nil
+	return p.finish(), nil
 }
 
-// toSpans converts Chroma's per-line tokens to spans, forcing the result to
-// exactly want lines. A lexer configured with EnsureNL appends a trailing
-// newline, which yields one extra (empty) line; any such surplus is dropped,
-// and a shortfall is padded, so spans and source lines always line up.
-func toSpans(lines [][]chroma.Token, want int) [][]Span {
-	out := make([][]Span, want)
-	for i := 0; i < want; i++ {
-		if i >= len(lines) {
-			out[i] = nil
-			continue
+// painter turns a token stream into painted lines, one source line at a time.
+type painter struct {
+	theme *theme
+	lines []string // the source lines
+	out   []string // the painted lines so far
+
+	line int             // the line being painted
+	pos  int             // how many bytes of it the tokens have covered
+	bad  bool            // the tokens stopped matching the line's text
+	b    strings.Builder // the painted line so far
+	cur  sgr             // the style the painted line is in
+}
+
+// done reports whether every line is painted, so the rest of the stream (a
+// lexer's added final newline) can be ignored.
+func (p *painter) done() bool { return p.line >= len(p.lines) }
+
+// token paints a token, which may run over several lines.
+func (p *painter) token(t chroma.Token) {
+	st := p.theme.style(t.Type)
+	text := t.Value
+	for !p.done() {
+		seg, rest, newline := strings.Cut(text, "\n")
+		p.segment(st, seg)
+		if !newline {
+			return
 		}
-		spans := make([]Span, 0, len(lines[i]))
-		for _, t := range lines[i] {
-			text := strings.TrimSuffix(t.Value, "\n")
-			if text == "" {
-				continue
-			}
-			spans = append(spans, Span{Type: t.Type, Text: text})
-		}
-		out[i] = spans
+		p.endLine()
+		text = rest
 	}
-	return out
+}
+
+// segment paints text, the part of a token on the current line, in st.
+// Whitespace keeps the current style, since only an underline would show on
+// it, so a run of tokens split by spaces shares one escape sequence. Moving
+// from a style with only a color to one with a color needs no reset, since
+// the new color replaces the old.
+func (p *painter) segment(st sgr, text string) {
+	if text == "" || p.bad {
+		return
+	}
+	if !strings.HasPrefix(p.lines[p.line][p.pos:], text) {
+		p.bad = true
+		return
+	}
+	p.pos += len(text)
+
+	blank := strings.Trim(text, " \t") == ""
+	switch {
+	case st.open == p.cur.open:
+	case blank && !st.underline && !p.cur.underline:
+	case st.open == "":
+		p.b.WriteString(ansi.ResetStyle)
+		p.cur = st
+	case !p.cur.attrs && (st.colored || p.cur.open == ""):
+		p.b.WriteString(st.open)
+		p.cur = st
+	default:
+		p.b.WriteString(st.sw)
+		p.cur = st
+	}
+	p.b.WriteString(text)
+}
+
+// endLine finishes the current line: painted, or plain if its tokens did not
+// cover exactly its text.
+func (p *painter) endLine() {
+	src := p.lines[p.line]
+	switch {
+	case p.bad || p.pos != len(src):
+		p.out = append(p.out, src)
+	case p.cur.open != "":
+		p.b.WriteString(ansi.ResetStyle)
+		fallthrough
+	default:
+		p.out = append(p.out, p.b.String())
+	}
+	p.b.Reset()
+	p.line, p.pos, p.bad, p.cur = p.line+1, 0, false, sgr{}
+}
+
+// finish ends the last line and any the stream fell short of, which are
+// returned plain.
+func (p *painter) finish() []string {
+	for !p.done() {
+		p.endLine()
+	}
+	return p.out
 }

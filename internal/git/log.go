@@ -11,8 +11,7 @@ import (
 )
 
 // LogIter walks the commits reachable from one revision, newest first. Read
-// it in batches with Next, one at a time with NextOne, or move past commits
-// with Skip.
+// it in batches with Next, or move past commits with Skip.
 //
 // Commits are ordered by committer time, the way git log orders them by
 // default: the walk always yields a commit before its parents, and among the
@@ -37,17 +36,6 @@ func (r *Repository) Log(rev string) (*LogIter, error) {
 		return nil, err
 	}
 	return &LogIter{iter: object.NewCommitIterCTime(commit, nil, nil)}, nil
-}
-
-// NextOne returns the next commit, or io.EOF once the history is exhausted
-// (and on every later call). After any other error the walk cannot be
-// resumed; start a new one.
-func (l *LogIter) NextOne() (Commit, error) {
-	c, err := l.advance()
-	if err != nil {
-		return Commit{}, err
-	}
-	return *commitFrom(c), nil
 }
 
 // Next returns up to n more commits. Fewer than n, with a nil error, means
@@ -102,7 +90,7 @@ func (l *LogIter) advance() (*object.Commit, error) {
 }
 
 // Close ends the walk early, releasing its state; afterwards Next and Skip
-// return nothing and NextOne returns io.EOF. Closing a finished walk does nothing.
+// return nothing. Closing a finished walk does nothing.
 func (l *LogIter) Close() {
 	if !l.done {
 		l.done = true

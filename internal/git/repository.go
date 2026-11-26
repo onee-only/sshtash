@@ -7,15 +7,15 @@
 // filesystem (e.g. a temp-dir osfs) instead of substituting a fake.
 //
 // The package's job is a single repository's internals: opening one repo
-// through a billy filesystem and reading from it (starting with cheap HEAD
-// metadata, later log/tree/diff/blame). Collection-level concerns — which
-// repositories exist, their display names, descriptions and ordering — live in
-// internal/metadata.
+// through a billy filesystem and reading its refs, commits, trees, blobs and
+// history. Collection-level concerns (which repositories exist, their names,
+// descriptions and ordering) live in internal/metadata.
 package git
 
 import (
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/go-git/go-billy/v6"
 	gogit "github.com/go-git/go-git/v6"
@@ -27,12 +27,10 @@ import (
 // ErrOpen is returned by Open when the repository cannot be opened.
 var ErrOpen = errors.New("git: cannot open repository")
 
-// Repository is an open handle to a single git repository. It wraps the
-// underlying go-git repository together with whether it is bare, and is the
-// entry point for reading a repository's internals.
+// Repository is an open handle to a single git repository, the entry point for
+// reading its internals.
 type Repository struct {
 	repo *gogit.Repository
-	bare bool
 }
 
 // Commit is the subset of commit metadata callers currently need.
@@ -46,7 +44,14 @@ type Commit struct {
 	Body string
 	// Committer is who recorded the commit and when; its When is the
 	// commit's timestamp as shown in listings.
-	Committer object.Signature
+	Committer Signature
+}
+
+// Signature is who made a commit and when.
+type Signature struct {
+	Name  string
+	Email string
+	When  time.Time
 }
 
 // Open opens the git repository at the billy-relative path rel inside fsys.
@@ -78,7 +83,7 @@ func Open(fsys billy.Filesystem, rel string) (*Repository, error) {
 	if err != nil {
 		return nil, errors.Join(ErrOpen, err)
 	}
-	return &Repository{repo: gr, bare: bare}, nil
+	return &Repository{repo: gr}, nil
 }
 
 // isBare reports whether the chrooted repository filesystem is a bare repo. A
@@ -95,9 +100,6 @@ func isBare(repoFS billy.Filesystem) bool {
 	}
 	return true
 }
-
-// IsBare reports whether the repository is bare (no working tree).
-func (r *Repository) IsBare() bool { return r.bare }
 
 // Head returns the HEAD commit, or nil if the repository has no commits or
 // HEAD cannot be resolved (both are non-fatal for a freshly initialised repo).
@@ -119,7 +121,7 @@ func commitFrom(c *object.Commit) *Commit {
 		Hash:      c.Hash.String(),
 		Subject:   subject(c.Message),
 		Body:      body(c.Message),
-		Committer: c.Committer,
+		Committer: Signature{Name: c.Committer.Name, Email: c.Committer.Email, When: c.Committer.When},
 	}
 }
 
