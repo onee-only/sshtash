@@ -409,9 +409,21 @@ func (m Model) findInfo() string {
 const (
 	// findQueryWidth is how much of the query the path line shows.
 	findQueryWidth = 24
-	// findInputWidth is how wide the find input is.
-	findInputWidth = 32
+	// findInputWidth is the widest the find input gets, and
+	// findInputMinWidth the narrowest, however small the screen.
+	findInputWidth    = 32
+	findInputMinWidth = 8
 )
+
+// sizeFindInput fits the find input to the screen, leaving the path line room
+// for some of the path.
+func (m *Model) sizeFindInput() {
+	// The gap after the path, the label and the space after it, and the
+	// cursor.
+	label := ansi.StringWidth(m.styles.findLabel.Render("find"))
+	room := m.maxWidth() - minPathWidth - 2 - label - 1 - 1
+	m.findInput.SetWidth(min(max(room, findInputMinWidth), findInputWidth))
+}
 
 // findHits finds q in every line, in order, at most findLimit of them. It
 // reports whether there were more. Case is ignored unless q has an

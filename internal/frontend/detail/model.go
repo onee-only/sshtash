@@ -869,6 +869,7 @@ func (m *Model) layout() {
 	if m.headerFor != m.width {
 		m.header, m.headerFor = m.renderHeader(), m.width
 	}
+	m.sizeFindInput()
 	top := lipgloss.Height(m.header) + 2 + lipgloss.Height(m.controlRow()) + lipgloss.Height(m.tabBarOrFile())
 	// One blank line above and below the content, and the footer.
 	m.contentH = max(m.height-top-lipgloss.Height(m.footerView())-2, 1)

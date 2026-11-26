@@ -584,19 +584,87 @@ func (m Model) handleFileKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 }
 
 // fileBar replaces the tab bar while a file is open: the file's path and what
-// it holds, over the same rule.
+// it holds, over the same rule. See pathLine for what gives way on a narrow
+// screen.
 func (m Model) fileBar() string {
-	bar := m.styles.filePath.Render("/" + m.file.path)
-	for _, info := range []string{m.fileInfo(), m.blameInfo(), m.fileNotice} {
-		if info != "" {
-			bar += "  " + m.styles.dim.Render(info)
+	rule := m.styles.tabRule.Render(strings.Repeat("─", m.maxWidth()))
+	return m.pathLine() + "\n" + rule
+}
+
+// barSegment is a part of the path line after the path. drop orders which
+// are left out when the line is too narrow, the highest first; 0 is kept.
+type barSegment struct {
+	text string
+	drop int
+}
+
+// pathLine is the path line, fitted to the screen width: the file's path,
+// then what the file holds, the blame's state, a note, and the find. When it
+// does not fit, the blame's state and then the file's summary are left out,
+// and then the path loses its leading directories ("…/dir/file.go"). The note
+// and the find are always kept, since they answer what the user just did.
+func (m Model) pathLine() string {
+	var segs []barSegment
+	add := func(text string, drop int) {
+		if text != "" {
+			segs = append(segs, barSegment{text, drop})
 		}
 	}
-	if info := m.findInfo(); info != "" {
-		bar += "  " + info
+	dim := func(s string) string {
+		if s == "" {
+			return "" // Render would not return it empty
+		}
+		return m.styles.dim.Render(s)
 	}
-	rule := m.styles.tabRule.Render(strings.Repeat("─", m.maxWidth()))
-	return bar + "\n" + rule
+	add(dim(m.fileInfo()), 1)
+	add(dim(m.blameInfo()), 2)
+	add(dim(m.fileNotice), 0)
+	add(m.findInfo(), 0)
+	width := func() int {
+		w := 0
+		for _, s := range segs {
+			w += 2 + ansi.StringWidth(s.text)
+		}
+		return w
+	}
+	p := "/" + m.file.path
+	for ansi.StringWidth(p)+width() > m.maxWidth() {
+		drop := -1
+		for i, s := range segs {
+			if s.drop > 0 && (drop < 0 || s.drop > segs[drop].drop) {
+				drop = i
+			}
+		}
+		if drop < 0 {
+			break
+		}
+		segs = slices.Delete(segs, drop, drop+1)
+	}
+	out := m.styles.filePath.Render(truncateLeft(p, max(m.maxWidth()-width(), minPathWidth)))
+	for _, s := range segs {
+		out += "  " + s.text
+	}
+	return out
+}
+
+// minPathWidth is the least of the path the path line keeps.
+const minPathWidth = 8
+
+// truncateLeft shortens s to at most width cells by cutting its start,
+// marked "…". A wide character cut in half goes whole.
+func truncateLeft(s string, width int) string {
+	w := ansi.StringWidth(s)
+	switch {
+	case w <= width:
+		return s
+	case width < 1:
+		return ""
+	}
+	for n := w - width + 1; ; n++ {
+		if rest := ansi.TruncateLeft(s, n, ""); ansi.StringWidth(rest) < width {
+			return "…" + rest
+		}
+	}
 }
 
 // fileInfo summarises the loaded file for the path line: its line count and

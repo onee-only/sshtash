@@ -395,3 +395,65 @@ func cells(s string) []cell {
 	}
 	return out
 }
+
+// TestPathLineFits checks the path line gives way on a narrow screen: the
+// file's summary goes first, then the path's leading directories, while the
+// find, typed or found, stays whole.
+func TestPathLineFits(t *testing.T) {
+	const p = "a/very/deeply/nested/directory/tree/holding/the/file.txt"
+	build := func(fs billy.Filesystem) error {
+		return git_util.NewBareRepo(fs, "repo").Write(p, "some text\n").Commit("deep").Err()
+	}
+	m := openPath(t, newModel(t, build, metadata.Repo{Name: "deep", Path: "repo"}), p)
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 60, Height: 30})
+	bar := func(m Model) string { return strings.TrimRight(strings.Split(plainView(m), "\n")[4], " ") }
+
+	if got := bar(m); got != "/"+p {
+		t.Errorf("no room for the summary: %q, want the whole path alone", got)
+	}
+
+	m = findFor(m, "some text with a query far longer than the line has room for")
+	got := bar(m)
+	if !strings.HasPrefix(got, "…") || !strings.Contains(got, "/file.txt   find  ") || !strings.HasSuffix(got, `…": no matches`) {
+		t.Errorf("found: %q, want the path cut at its start and the query cut", got)
+	}
+	if w := ansi.StringWidth(got); w != 60 {
+		t.Errorf("found: %d columns, want the line filled to 60", w)
+	}
+
+	m = press(m, ":")
+	if got := bar(m); !strings.Contains(got, "file.txt   find  ") || ansi.StringWidth(got) > 60 {
+		t.Errorf("typing: %q, want the input after the path's end", got)
+	}
+
+	// The input shrinks with the screen, but not below its minimum.
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 20, Height: 30})
+	if got := m.findInput.Width(); got != findInputMinWidth {
+		t.Errorf("input width at 20 columns = %d, want %d", got, findInputMinWidth)
+	}
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 200, Height: 30})
+	if got := m.findInput.Width(); got != findInputWidth {
+		t.Errorf("input width at 200 columns = %d, want %d", got, findInputWidth)
+	}
+	if got := bar(press(m, "esc")); !strings.HasPrefix(got, "/"+p+"  1 line · 10 B   find  ") {
+		t.Errorf("wide: %q, want everything", got)
+	}
+}
+
+func TestTruncateLeft(t *testing.T) {
+	for _, c := range []struct {
+		s     string
+		width int
+		want  string
+	}{
+		{"/a/b.go", 7, "/a/b.go"},
+		{"/a/b.go", 6, "…/b.go"},
+		{"/한글/b.go", 7, "…/b.go"},
+		{"/a/b.go", 0, ""},
+		{"/a/b.go", 1, "…"},
+	} {
+		if got := truncateLeft(c.s, c.width); got != c.want {
+			t.Errorf("truncateLeft(%q, %d) = %q, want %q", c.s, c.width, got, c.want)
+		}
+	}
+}
