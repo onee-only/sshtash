@@ -130,6 +130,9 @@ type Model struct {
 	hashResolving bool
 	hashErr       error
 
+	// The file view's find input (see find.go).
+	findInput textinput.Model
+
 	// Previous revisions, most recent last (see revState).
 	back []revState
 
@@ -201,6 +204,7 @@ func New(repo metadata.Repo, open Opener, remoteAddr string, dark bool) Model {
 		readme:     viewport.New(),
 		fileVP:     viewport.New(),
 		hashInput:  newHashInput(),
+		findInput:  newFindInput(),
 		pageSize:   logPageSize,
 	}
 }
@@ -370,6 +374,13 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
+
+	case tea.PasteMsg:
+		if m.file.finding {
+			var cmd tea.Cmd
+			m.findInput, cmd = m.findInput.Update(msg)
+			return m, cmd
+		}
 	}
 
 	return m, nil
@@ -409,11 +420,18 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	if m.pickerOpen {
 		return m.handlePickerKey(msg)
 	}
+	if m.file.finding {
+		return m.handleFindKey(msg)
+	}
 
 	switch msg.String() {
 	case "q":
 		return m.leave()
 	case "esc":
+		if m.file.findQuery != "" {
+			m.clearFind()
+			return m, nil
+		}
 		if m.file.path != "" {
 			return m.closeFile()
 		}

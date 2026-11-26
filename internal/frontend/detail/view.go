@@ -494,6 +494,8 @@ func (m Model) hints() []keyhint.Binding {
 		return []keyhint.Binding{keyhint.Bind("↑/↓", "move"), keyhint.Bind("enter", "select"), keyhint.Bind(":", "commit").Dropped(1), keyhint.Bind("esc", "cancel")}
 	case m.git == nil:
 		return []keyhint.Binding{keyhint.Bind("esc", "back")}
+	case m.file.finding:
+		return []keyhint.Binding{keyhint.Bind("enter", "find"), keyhint.Bind("esc", "cancel")}
 	case m.file.path != "":
 		return m.fileHints()
 	}

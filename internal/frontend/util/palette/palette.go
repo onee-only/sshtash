@@ -17,4 +17,6 @@ var (
 	Yellow = lipgloss.Color("11") // bright yellow: refs and commit hashes
 	Red    = lipgloss.Color("9")  // bright red: warnings
 	Banner = lipgloss.Color("2")  // green: the background of title banners
+	Label  = lipgloss.Color("4")  // blue: the background of labels set as banners
+	Black  = lipgloss.Color("0")  // black: text on a bright background
 )

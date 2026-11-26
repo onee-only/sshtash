@@ -102,6 +102,9 @@ func (m *Model) toggleBlame() {
 		return
 	}
 	m.blame = !m.blame
+	if m.blame {
+		m.clearFind() // find and blame are exclusive
+	}
 	if m.blame && m.file.rendered {
 		m.file.rendered = false
 		m.fileVP.GotoTop()

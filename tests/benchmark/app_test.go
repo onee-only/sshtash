@@ -32,9 +32,12 @@ func (s oneRepo) Get(context.Context, string) (metadata.Repo, error) { return s.
 func (oneRepo) Put(context.Context, metadata.Repo) error             { return nil }
 func (oneRepo) Delete(context.Context, string) error                 { return nil }
 
+// The terminal size every benchmark runs at.
+const benchWidth, benchHeight = 120, 40
+
 // openRepo builds a repository with build and runs the app to its detail
-// screen, at width×height.
-func openRepo(b *testing.B, build func(billy.Filesystem, string) *git_util.Builder, width, height int) tea.Model {
+// screen, at benchWidth×benchHeight.
+func openRepo(b *testing.B, build func(billy.Filesystem, string) *git_util.Builder) tea.Model {
 	b.Helper()
 	fs := memfs.New()
 	if err := build(fs, "repo").Err(); err != nil {
@@ -46,7 +49,7 @@ func openRepo(b *testing.B, build func(billy.Filesystem, string) *git_util.Build
 		Open:  func(r metadata.Repo) (detail.Git, error) { return git.Open(fs, r.Path) },
 	})
 	tm := drive.Run(m, m.Init())
-	tm = drive.Send(tm, tea.WindowSizeMsg{Width: width, Height: height})
+	tm = drive.Send(tm, tea.WindowSizeMsg{Width: benchWidth, Height: benchHeight})
 	return drive.Press(tm, "enter", "enter") // past the hello screen, then open the repository
 }
 
@@ -81,7 +84,7 @@ func BenchmarkKeypress(b *testing.B) {
 		{"FileBlame", bigSource(64 << 10), []string{"enter", "a"}},
 	} {
 		b.Run(c.name, func(b *testing.B) {
-			m := drive.Press(openRepo(b, c.build, 120, 40), c.keys...)
+			m := drive.Press(openRepo(b, c.build), c.keys...)
 			down, up := drive.Key("j"), drive.Key("k")
 			i := 0
 			for b.Loop() {
@@ -109,7 +112,7 @@ func bigSource(size int) func(billy.Filesystem, string) *git_util.Builder {
 // it again: loading the blob, splitting it into lines, highlighting and
 // painting it, and drawing it.
 func BenchmarkOpenFile(b *testing.B) {
-	m := openRepo(b, bigSource(256<<10), 120, 40)
+	m := openRepo(b, bigSource(256<<10))
 	enter, esc := drive.Key("enter"), drive.Key("esc")
 	for b.Loop() {
 		m = frame(m, enter)
@@ -117,11 +120,34 @@ func BenchmarkOpenFile(b *testing.B) {
 	}
 }
 
+// BenchmarkFind finds in a source file of about 900 KiB with a match in
+// nearly every chunk: finding again (enter), moving to the next match (n),
+// and scrolling with the matches painted (j).
+func BenchmarkFind(b *testing.B) {
+	m := openRepo(b, bigSource(900<<10))
+	m = drive.Press(m, "enter", ":", "b", "i", "g", "enter")
+	b.Run("enter", func(b *testing.B) {
+		for b.Loop() {
+			m = frame(frame(m, drive.Key(":")), drive.Key("enter"))
+		}
+	})
+	b.Run("next", func(b *testing.B) {
+		for b.Loop() {
+			m = frame(m, drive.Key("n"))
+		}
+	})
+	b.Run("scroll", func(b *testing.B) {
+		for b.Loop() {
+			m = frame(m, drive.Key("j"))
+		}
+	})
+}
+
 // BenchmarkResize resizes the terminal on a long README, which re-wraps and
 // re-renders it.
 func BenchmarkResize(b *testing.B) {
-	m := openRepo(b, git_util.LongReadme, 120, 40)
-	sizes := []tea.WindowSizeMsg{{Width: 100, Height: 40}, {Width: 120, Height: 40}}
+	m := openRepo(b, git_util.LongReadme)
+	sizes := []tea.WindowSizeMsg{{Width: 100, Height: benchHeight}, {Width: benchWidth, Height: benchHeight}}
 	i := 0
 	for b.Loop() {
 		m = frame(m, sizes[i%2])

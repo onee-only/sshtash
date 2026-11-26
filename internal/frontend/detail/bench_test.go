@@ -104,3 +104,23 @@ func BenchmarkHistoryPager(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkFindHits searches about 900 KiB of source, the size of the largest
+// file shown, for a query that matches nowhere (the whole text is read) and
+// one that matches on every line (stopping at findLimit).
+func BenchmarkFindHits(b *testing.B) {
+	const line = "    if x := compute(a, b); x > limit {    // tabs expanded\n"
+	lines := textLines(strings.Repeat(line, (900<<10)/len(line)))
+	for _, c := range []struct{ name, q string }{
+		{"none/ascii-fold", "nowhere"},
+		{"none/case", "Nowhere"},
+		{"none/unicode-fold", "nöwhere"},
+		{"every-line", "limit"},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			for b.Loop() {
+				findHits(lines, c.q)
+			}
+		})
+	}
+}

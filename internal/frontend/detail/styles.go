@@ -4,6 +4,8 @@
 package detail
 
 import (
+	"strings"
+
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
@@ -39,6 +41,14 @@ type styles struct {
 	filePath   lipgloss.Style // the open file's path, in place of the tab bar
 	lineNumber lipgloss.Style // the file view's line number gutter
 
+	findHit     lipgloss.Style // a match of the file view's find
+	findCurrent lipgloss.Style // the current match
+	findLabel   lipgloss.Style // "find" on the path line, as a banner
+	findQuery   lipgloss.Style // the query on the path line
+	// The escape sequences that open findHit and findCurrent, for painting
+	// a match without lipgloss (see paintASCII).
+	findHitOpen, findCurrentOpen string
+
 	page widget.PageStyles // the History page indicator
 
 	keys keyhint.Styles // the key hints line
@@ -49,7 +59,7 @@ type styles struct {
 func defaultStyles() styles {
 	subtle, accent := palette.Subtle, palette.Accent
 
-	return styles{
+	s := styles{
 		name: lipgloss.NewStyle().
 			Foreground(palette.Bright).
 			Background(palette.Banner).
@@ -114,6 +124,22 @@ func defaultStyles() styles {
 		lineNumber: lipgloss.NewStyle().
 			Foreground(subtle),
 
+		findHit: lipgloss.NewStyle().
+			Foreground(palette.Bright).
+			Background(subtle),
+		findCurrent: lipgloss.NewStyle().
+			Foreground(palette.Black).
+			Background(palette.Yellow).
+			Bold(true),
+		// A banner like the titles, in blue to tell it from them.
+		findLabel: lipgloss.NewStyle().
+			Foreground(palette.Bright).
+			Background(palette.Label).
+			Bold(true).
+			Padding(0, 1),
+		findQuery: lipgloss.NewStyle().
+			Foreground(palette.Bright),
+
 		page: widget.PageStyles{
 			Active:   lipgloss.NewStyle().Foreground(palette.Bright),
 			Disabled: lipgloss.NewStyle().Foreground(subtle),
@@ -124,4 +150,12 @@ func defaultStyles() styles {
 		dim: lipgloss.NewStyle().
 			Foreground(subtle),
 	}
+	s.findHitOpen, s.findCurrentOpen = sgrOpen(s.findHit), sgrOpen(s.findCurrent)
+	return s
+}
+
+// sgrOpen is the escape sequence style starts its text with.
+func sgrOpen(style lipgloss.Style) string {
+	open, _, _ := strings.Cut(style.Render("x"), "x")
+	return open
 }

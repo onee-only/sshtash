@@ -73,6 +73,12 @@ type fileState struct {
 	// viewport lets it scroll to the line's end (see sidePad).
 	pad string
 
+	// Find (see find.go): whether a query is being typed, the query found
+	// ("" = none), and which of its matches is current.
+	finding   bool
+	findQuery string
+	findCur   int
+
 	fileContent // the loaded content; the zero value while it loads
 }
 
@@ -98,6 +104,11 @@ type fileContent struct {
 	hunks    []git.BlameHunk // the blame, once blamed
 	blamed   bool            // the blame has arrived (hunks or blameErr)
 	blameErr error
+
+	findFor   string    // the query findHits are for ("" = not searched)
+	findHits  []findHit // its matches, in order
+	findMore  bool      // there were more than findLimit matches
+	findShown []string  // the lines given to the viewport, matches painted
 }
 
 // renderKey identifies a piece of content rendered in the background: what it
@@ -441,7 +452,12 @@ func (m *Model) layoutFile(reset bool) {
 		if f.colored != nil {
 			lines = f.colored
 		}
-		if f.pad = sidePad(vp, f.wrap); f.pad != "" {
+		f.findShown, f.pad = nil, sidePad(vp, f.wrap)
+		switch {
+		case m.findActive():
+			m.syncFind()
+			lines = m.findLines(lines)
+		case f.pad != "":
 			lines = slices.Clone(lines)
 			lines[f.widest] += f.pad
 		}
@@ -548,9 +564,18 @@ func (m Model) handleFileKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 	case "a":
 		m.toggleBlame()
+	case ":":
+		return m.startFind()
+	case "n":
+		m.moveHit(1)
+	case "N":
+		m.moveHit(-1)
 	case "r":
 		if m.fileLoaded() && m.file.markdown() {
 			m.file.rendered = !m.file.rendered
+			if m.file.rendered {
+				m.clearFind() // find is for the source
+			}
 			m.fileVP.GotoTop()
 			m.layoutFile(true)
 		}
@@ -566,6 +591,9 @@ func (m Model) fileBar() string {
 		if info != "" {
 			bar += "  " + m.styles.dim.Render(info)
 		}
+	}
+	if info := m.findInfo(); info != "" {
+		bar += "  " + info
 	}
 	rule := m.styles.tabRule.Render(strings.Repeat("─", m.maxWidth()))
 	return bar + "\n" + rule
@@ -633,6 +661,10 @@ func (m Model) fileHints() []keyhint.Binding {
 			desc = "no blame"
 		}
 		hints = append(hints, keyhint.Bind("a", desc).Dropped(1))
+		if m.findActive() && len(m.file.findHits) > 0 {
+			hints = append(hints, keyhint.Bind("n/N", "next/prev").Dropped(1))
+		}
+		hints = append(hints, keyhint.Bind(":", "find").Dropped(1))
 	}
 	if loaded && m.file.markdown() {
 		desc := "render"
@@ -644,6 +676,9 @@ func (m Model) fileHints() []keyhint.Binding {
 	hints = append(hints, keyhint.Bind("b", "branch/tag").Dropped(4))
 	if m.remoteAddr != "" {
 		hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(5))
+	}
+	if m.file.findQuery != "" {
+		return append(hints, keyhint.Bind("esc", "clear find"))
 	}
 	return append(hints, keyhint.Bind("esc", "close"))
 }
