@@ -34,7 +34,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/glamour"
+	glamourstyles "github.com/charmbracelet/glamour/styles"
 
+	"github.com/onee-only/sshtash/internal/frontend/util/highlight"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 )
@@ -857,12 +859,18 @@ func (m *Model) markdownRenderer() (*glamour.TermRenderer, error) {
 	if m.md != nil && m.mdWidth == width && m.mdDark == m.dark {
 		return m.md, nil
 	}
-	style := "dark"
-	if !m.dark {
-		style = "light"
+	// Point glamour at our shared palette by name instead of letting it
+	// register its own under the fixed "charm" name, which it does only once
+	// per process (so the first background rendered would win for every later
+	// session) and which the file view needs to match.
+	cfg := glamourstyles.LightStyleConfig
+	if m.dark {
+		cfg = glamourstyles.DarkStyleConfig
 	}
+	cfg.CodeBlock.Chroma = nil
+	cfg.CodeBlock.Theme = highlight.StyleName(m.dark)
 	r, err := glamour.NewTermRenderer(
-		glamour.WithStandardStyle(style),
+		glamour.WithStyles(cfg),
 		glamour.WithWordWrap(width),
 	)
 	if err != nil {
