@@ -357,83 +357,36 @@ func (m Model) pageIndicator() string {
 	return m.listColumn(m.styles.page.Indicator(p.Page, !p.OnFirstPage(), !p.OnLastPage()))
 }
 
-// footerView renders the footer: a centered, condensed single-line hint by
-// default, or the full key map when help is expanded. The expanded map stacks
-// each group of fullHelp into its own column, side by side and left-aligned in
-// the list column so it lines up with the search line and page indicator.
+// footerView renders the key hints, centered: on one line, leaving out the
+// least useful behind "? more" when they do not all fit, or with help
+// expanded ("?") all of them, over as many lines as they need.
 func (m Model) footerView() string {
-	if !m.helpExpanded {
-		hint := m.styles.keys.Line(shortHelp...)
-		return lipgloss.PlaceHorizontal(m.width, lipgloss.Center, hint)
+	width := max(m.width, 1)
+	line, cut := m.styles.keys.Fit(width, keyhint.Bind("?", "more"), hints...)
+	if cut && m.helpExpanded {
+		line = m.styles.keys.Wrap(width, append(hints, keyhint.Bind("?", "less"))...)
 	}
-
-	columns := make([]string, len(fullHelp))
-	for i, group := range fullHelp {
-		col := m.styles.keys.Column(group...)
-		// A fixed-width column so groups line up and keep an even gutter.
-		columns[i] = lipgloss.NewStyle().Width(helpColWidth).Render(col)
-	}
-	block := lipgloss.JoinHorizontal(lipgloss.Top, columns...)
-	return m.listColumn(block)
+	return lipgloss.PlaceHorizontal(m.width, lipgloss.Center, line)
 }
 
-// helpColWidth is the fixed width of each context column in the expanded help,
-// wide enough for the longest "key  desc" (keys padded to the column's widest)
-// plus a gutter.
-const helpColWidth = 22
-
-// shortHelp is the condensed footer shown by default. fullHelp is the full key
-// map revealed by pressing "?": each inner slice is one column (navigation,
-// actions, meta).
-var (
-	shortHelp = []keyhint.Binding{
-		keyhint.Bind("↑/↓", "move"),
-		keyhint.Bind(":", "search"),
-		keyhint.Bind("o", "sort"),
-		keyhint.Bind("q", "quit"),
-		keyhint.Bind("?", "help"),
-	}
-	fullHelp = [][]keyhint.Binding{
-		{
-			keyhint.Bind("↑/k", "up"),
-			keyhint.Bind("↓/j", "down"),
-			keyhint.Bind("←/h", "prev page"),
-			keyhint.Bind("→/l", "next page"),
-		},
-		{
-			keyhint.Bind("o", "sort"),
-			keyhint.Bind(":", "search"),
-			keyhint.Bind("r", "refresh"),
-			keyhint.Bind("enter/space", "open"),
-		},
-		{
-			keyhint.Bind("?", "help"),
-			keyhint.Bind("q", "quit"),
-		},
-	}
-)
-
-// helpRowCount is the number of lines the expanded help occupies: the height of
-// its tallest context column.
-func helpRowCount() int {
-	n := 0
-	for _, group := range fullHelp {
-		if len(group) > n {
-			n = len(group)
-		}
-	}
-	return n
+// hints are the list's key hints. Their Drop ranks order which are left out
+// first when the line is too narrow.
+var hints = []keyhint.Binding{
+	keyhint.Bind("↑/↓", "move"),
+	keyhint.Bind("←/→", "page").Dropped(3),
+	keyhint.Bind(":", "search"),
+	keyhint.Bind("o", "sort").Dropped(2),
+	keyhint.Bind("r", "refresh").Dropped(4),
+	keyhint.Bind("enter", "open").Dropped(1),
+	keyhint.Bind("q", "quit"),
 }
 
 // footerHeight is the vertical space reserved below the list: the hint lines
-// (one when condensed, the tallest context column when expanded), the
+// (one, or more with help expanded), the
 // page-indicator line and the blank line above it, plus the search line and its
 // blank spacer when it is shown.
 func (m Model) footerHeight() int {
-	h := 1 // condensed hint line
-	if m.helpExpanded {
-		h = helpRowCount()
-	}
+	h := lipgloss.Height(m.footerView())
 	h += 2 // blank line + page indicator
 	if m.filtering || m.query != "" {
 		h += 2 // search line + blank line

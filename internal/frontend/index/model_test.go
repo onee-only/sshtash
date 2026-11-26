@@ -55,3 +55,43 @@ func TestLoadingUntilNewest(t *testing.T) {
 		t.Error("an overtaken reply ended the loading")
 	}
 }
+
+// footer is the last non-blank lines of the view, from the first key hint.
+func footer(m Model) string {
+	view := strings.TrimRight(ansi.Strip(m.View()), " \n")
+	i := strings.LastIndex(view, "↑/↓ move")
+	if i < 0 {
+		return ""
+	}
+	return view[strings.LastIndex(view[:i], "\n")+1:]
+}
+
+// TestFooterFitsAndExpands checks hints too long for the line are left out
+// behind "? more", least useful first, and ? shows them all.
+func TestFooterFitsAndExpands(t *testing.T) {
+	m := New(byOrder)
+	m.SetSize(100, 30)
+	m, _ = m.Update(m.Init()())
+	if f := footer(m); !strings.Contains(f, "r refresh") || strings.Contains(f, "?") {
+		t.Errorf("wide footer = %q, want every hint and no ?", f)
+	}
+
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 50, Height: 30})
+	f := footer(m)
+	if strings.Contains(f, "refresh") || !strings.Contains(f, ": search") || !strings.Contains(f, "q quit • ? more") {
+		t.Errorf("narrow footer = %q, want refresh left out behind ? more", f)
+	}
+	listH := m.listHeight()
+
+	m, _ = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	f = footer(m)
+	if !strings.Contains(f, "r refresh") || !strings.Contains(f, "? less") || strings.Count(f, "\n") == 0 {
+		t.Errorf("expanded footer = %q, want every hint over several lines", f)
+	}
+	if m.listHeight() >= listH {
+		t.Errorf("list height %d with help expanded, was %d", m.listHeight(), listH)
+	}
+	if m, _ = m.Update(tea.KeyPressMsg{Code: '?', Text: "?"}); !strings.Contains(footer(m), "? more") || m.listHeight() != listH {
+		t.Error("second ? did not fold the help back")
+	}
+}
