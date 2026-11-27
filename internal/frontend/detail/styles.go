@@ -6,6 +6,7 @@ package detail
 import (
 	"charm.land/lipgloss/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/code"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/diff"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/file"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/history"
@@ -46,6 +47,7 @@ type styles struct {
 	diff       diff.Styles
 
 	history history.Styles
+	code    code.Styles
 
 	keys keyhint.Styles // the key hints line
 	dim  lipgloss.Style // muted helper text (empty states, errors)
@@ -135,6 +137,7 @@ func defaultStyles() styles {
 		FindQuery: lipgloss.NewStyle().
 			Foreground(palette.Bright),
 	}
+	s.code = code.Styles{Note: s.dim, Cursor: s.cursor, Dir: s.entryDir, File: s.entryFile}
 	s.history = history.Styles{
 		Note: s.dim, Cursor: s.cursor, Hash: s.hash, Subject: s.subject, Date: s.entryDate,
 		Body: s.commitBody, More: s.commitMore,

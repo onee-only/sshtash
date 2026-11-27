@@ -28,19 +28,17 @@ package detail
 import (
 	"context"
 	"errors"
-	"slices"
-	"strings"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/code"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/diff"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/file"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/history"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/picker"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
-	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 )
@@ -59,13 +57,12 @@ type BackMsg struct{}
 // directory and entry under the cursor, and the History page and commit under
 // the cursor.
 type revState struct {
-	ref       git.Ref
-	rev       string // "" if the ref had not resolved yet
-	tab       tab
-	codePath  string
-	codeEntry string
-	history   history.Place
-	file      file.Place // the open file, if any, as it was left
+	ref     git.Ref
+	rev     string // "" if the ref had not resolved yet
+	tab     tab
+	code    code.Place
+	history history.Place
+	file    file.Place // the open file, if any, as it was left
 }
 
 // tab identifies which content tab is active.
@@ -144,15 +141,8 @@ type Model struct {
 	readmeKey   renderKey // what the viewport shows
 	readmeDoing renderKey // the render in flight
 
-	// Code tab: directory listing at codePath.
-	codePath    string
-	codeEntries []git.TreeEntry
-	codeCursor  int
-	codeScroll  int
-	codeKey     string // codeKey(rev, dir) the listing was loaded for
-	codeErr     error
-	codeSelect  string // entry path to put the cursor on when the listing loads
-	codeMissing string // path the revision lacks, shown as a note until the next key
+	// Code tab: a directory of the pinned revision's tree.
+	code code.Model
 
 	// History tab: the pinned revision's commit log, a page at a time.
 	history history.Model
@@ -191,6 +181,7 @@ func New(ctx context.Context, repo metadata.Repo, open Opener, remoteAddr string
 		diff:       diff.New(ctx, defaultStyles().diff),
 		picker:     picker.New(ctx, defaultStyles().picker),
 		history:    history.New(ctx, defaultStyles().history),
+		code:       code.New(ctx, defaultStyles().code),
 	}
 }
 
@@ -207,7 +198,7 @@ func (m *Model) SetSize(width, height int) {
 	m.width = width
 	m.height = height
 	m.layout()
-	m.followCursors()
+	m.picker = m.picker.SetHeight(m.contentH)
 }
 
 // Update handles messages for the detail screen. After every message the
@@ -218,7 +209,7 @@ func (m *Model) SetSize(width, height int) {
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	m, cmd := m.update(msg)
 	m.layout()
-	m.followCursors()
+	m.picker = m.picker.SetHeight(m.contentH)
 	return m, tea.Batch(cmd, m.renderCmds())
 }
 
@@ -295,12 +286,11 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case treeLoadedMsg:
-		if msg.id != m.req.rev.tree {
-			return m, nil
-		}
-		m.applyTree(msg)
-		return m, nil
+	case code.OpenMsg:
+		return m.openEntry(msg.Entry)
+
+	case code.DiffMsg:
+		return m.openDiff(msg.Commit, "")
 
 	case file.CloseMsg:
 		if msg.Path != m.file.Path() {
@@ -312,9 +302,10 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		if msg.Path != m.file.Path() {
 			return m, nil
 		}
-		m, cmd := m.leaveFile(msg.Dir, childOn(msg.Dir, msg.Path))
-		m.codeMissing = msg.Path
-		return m, cmd
+		m.file = m.file.Close()
+		m.tab = tabCode
+		m.code = m.code.ShowMissing(msg.Dir, msg.Path)
+		return m, m.ensureTabLoaded()
 
 	case file.DiffMsg:
 		return m.openDiff(msg.Commit, msg.Path)
@@ -363,12 +354,13 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	// The rest is the components': pastes into the picker's hash box or
 	// the file's find, and the replies to their jobs.
-	var pick, dif, fil, hist tea.Cmd
+	var pick, dif, fil, hist, cod tea.Cmd
 	m.picker, pick = m.picker.Update(msg)
 	m.diff, dif = m.diff.Update(msg)
 	m.file, fil = m.file.Update(msg)
 	m.history, hist = m.history.Update(msg)
-	return m, tea.Batch(pick, dif, fil, hist)
+	m.code, cod = m.code.Update(msg)
+	return m, tea.Batch(pick, dif, fil, hist, cod)
 }
 
 // fallbackRef selects the first branch (or, without branches, the first tag)
@@ -401,7 +393,7 @@ func (m Model) uninitialized() bool {
 func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	// Notes on a missing path or a file without blame last until the next
 	// key.
-	m.codeMissing, m.fileNotice = "", ""
+	m.code, m.fileNotice = m.code.ClearNote(), ""
 	if m.picker.IsOpen() {
 		var cmd tea.Cmd
 		m.picker, cmd = m.picker.Update(msg)
@@ -479,37 +471,10 @@ func (m Model) openEntry(e git.TreeEntry) (Model, tea.Cmd) {
 // directory with the cursor on the file.
 func (m Model) closeFile() (Model, tea.Cmd) {
 	p := m.file.Path()
-	return m.leaveFile(browse.ParentDir(p), p)
-}
-
-// leaveFile closes the file view for the Code tab, listing dir with the cursor
-// on the entry at selected, using the listing already loaded when it is the
-// right one.
-func (m Model) leaveFile(dir, selected string) (Model, tea.Cmd) {
 	m.file = m.file.Close()
 	m.tab = tabCode
-	m.codePath, m.codeSelect = dir, selected
-	if m.codeKey == codeKey(m.rev, dir) {
-		if i := entryIndex(m.codeEntries, selected); i >= 0 {
-			m.codeCursor = i
-		}
-		m.codeSelect = ""
-	}
+	m.code = m.code.Show(browse.ParentDir(p), p)
 	return m, m.ensureTabLoaded()
-}
-
-// childOn returns the entry directly under dir on the way to p, so the Code
-// cursor lands on the part of a missing path that still exists.
-func childOn(dir, p string) string {
-	rest := p
-	if dir != "" {
-		rest = strings.TrimPrefix(p, dir+"/")
-	}
-	first, _, _ := strings.Cut(rest, "/")
-	if dir == "" {
-		return first
-	}
-	return dir + "/" + first
 }
 
 // leave asks the parent to return to the repository list, stopping the
@@ -580,12 +545,7 @@ func (m Model) jumpTo(ref git.Ref) (Model, tea.Cmd) {
 
 // snapshot records the current revision as the user is leaving it.
 func (m Model) snapshot() revState {
-	s := revState{ref: m.ref, rev: m.rev, tab: m.tab, codePath: m.codePath}
-	if m.codeKey == codeKey(m.rev, m.codePath) {
-		if e, ok := m.currentEntry(); ok {
-			s.codeEntry = e.Path
-		}
-	}
+	s := revState{ref: m.ref, rev: m.rev, tab: m.tab, code: m.code.Place()}
 	s.history = m.history.Place()
 	s.file = m.file.Place()
 	return s
@@ -604,7 +564,7 @@ func (m Model) goBack() (Model, tea.Cmd) {
 	}
 	m, cmd := m.pin(s.ref, pin)
 	m.tab = s.tab
-	m.codePath, m.codeSelect = s.codePath, s.codeEntry
+	m.code = m.code.Resume(s.code)
 	m.history = m.history.Resume(s.history)
 	m.file = m.file.Resume(s.file)
 	return m, cmd
@@ -623,11 +583,13 @@ func (m Model) pin(ref git.Ref, rev string) (Model, tea.Cmd) {
 	if ref.Full != m.ref.Full {
 		// A new ref starts at the root, unless a file is open: that
 		// stays open, if the new revision has it.
-		m.codePath, m.codeSelect = "", ""
+		dir := ""
 		if m.file.IsOpen() {
-			m.codePath = browse.ParentDir(m.file.Path())
+			dir = browse.ParentDir(m.file.Path())
 		}
+		m.code = m.code.Show(dir, "")
 	}
+	m.code = m.code.Reset()
 	m.file = m.file.Unload()
 	m.history = m.history.Reset()
 	m.ref = ref
@@ -704,45 +666,13 @@ func (m Model) handleContentKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.readme, cmd = m.readme.Update(msg)
 		return m, cmd
 	case tabCode:
-		return m.handleCodeKey(msg)
+		var cmd tea.Cmd
+		m.code, cmd = m.code.Update(msg)
+		return m, cmd
 	case tabHistory:
 		var cmd tea.Cmd
 		m.history, cmd = m.history.Update(msg)
 		return m, cmd
-	}
-	return m, nil
-}
-
-// handleCodeKey moves the cursor in the file browser and enters/leaves
-// directories. Leaving a directory puts the cursor back on it in the parent.
-func (m Model) handleCodeKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
-	switch msg.String() {
-	case "up", "k":
-		if m.codeCursor > 0 {
-			m.codeCursor--
-		}
-	case "down", "j":
-		if m.codeCursor < len(m.codeEntries)-1 {
-			m.codeCursor++
-		}
-	case "enter", "space", "right", "l":
-		e, ok := m.currentEntry()
-		switch {
-		case !ok:
-		case e.Kind == git.EntryDir:
-			m.codePath, m.codeSelect = e.Path, ""
-			return m, m.ensureTabLoaded()
-		default:
-			return m.openEntry(e)
-		}
-	case "d":
-		return m.openDiff(m.rev, "")
-	case "backspace", "left", "h", "-":
-		if m.codePath != "" {
-			m.codeSelect = m.codePath
-			m.codePath = browse.ParentDir(m.codePath)
-			return m, m.ensureTabLoaded()
-		}
 	}
 	return m, nil
 }
@@ -765,44 +695,15 @@ func (m *Model) ensureTabLoaded() tea.Cmd {
 			return m.loadReadmeCmd()
 		}
 	case tabCode:
-		if m.codeKey != codeKey(m.rev, m.codePath) {
-			return m.loadTreeCmd(m.codePath)
-		}
+		var cmd tea.Cmd
+		m.code, cmd = m.code.Load(m.git, m.rev)
+		return cmd
 	case tabHistory:
 		var cmd tea.Cmd
 		m.history, cmd = m.history.Load(m.git, m.rev)
 		return cmd
 	}
 	return nil
-}
-
-// applyTree stores a loaded directory listing, placing the cursor on the
-// entry requested by codeSelect (the directory just left) or at the top.
-//
-// A listing of an ancestor in place of a missing directory moves the Code tab
-// there, with the cursor on the way to the missing one and a note saying so.
-func (m *Model) applyTree(msg treeLoadedMsg) {
-	m.codeEntries, m.codeErr = msg.entries, msg.err
-	if msg.missing != "" {
-		m.codePath, m.codeMissing = msg.dir, msg.missing
-		m.codeSelect = childOn(msg.dir, msg.missing)
-	}
-	m.codeKey = codeKey(msg.rev, msg.dir)
-	m.codeCursor, m.codeScroll = max(entryIndex(m.codeEntries, m.codeSelect), 0), 0
-	m.codeSelect = ""
-}
-
-// entryIndex is the index of the entry at path p, or -1.
-func entryIndex(entries []git.TreeEntry, p string) int {
-	return slices.IndexFunc(entries, func(e git.TreeEntry) bool { return e.Path == p })
-}
-
-// currentEntry returns the Code entry under the cursor.
-func (m Model) currentEntry() (git.TreeEntry, bool) {
-	if m.codeCursor < 0 || m.codeCursor >= len(m.codeEntries) {
-		return git.TreeEntry{}, false
-	}
-	return m.codeEntries[m.codeCursor], true
 }
 
 // layout recomputes the content region and resizes the viewports. It
@@ -823,20 +724,5 @@ func (m *Model) layout() {
 	m.file = m.file.SetSize(m.maxWidth(), m.contentH)
 	m.diff = m.diff.SetSize(m.maxWidth(), m.contentH)
 	m.history = m.history.SetSize(m.maxWidth(), m.contentH)
+	m.code = m.code.SetSize(m.maxWidth(), m.contentH)
 }
-
-// followCursors adjusts the Code list's scroll offset so its cursor is in
-// view (History follows its own). The offsets are kept as
-// state so the list only scrolls when the cursor would leave the window,
-// rather than being recomputed from the cursor on every frame. Only line
-// counts are needed, so no row is rendered.
-func (m *Model) followCursors() {
-	if m.codeListed() {
-		m.codeScroll = widget.Follow(m.codeScroll, m.codeCursor, m.codeCursor, len(m.codeEntries), m.codeListHeight())
-	}
-	m.picker = m.picker.SetHeight(m.contentH)
-}
-
-// codeKey identifies a Code listing by revision and directory, so the cache
-// knows when a reload is needed.
-func codeKey(rev, dir string) string { return rev + "\x00" + dir }

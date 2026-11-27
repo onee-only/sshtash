@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/go-git/go-billy/v6"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/code"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/history"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
@@ -104,8 +105,8 @@ func TestHistoryOpensCommit(t *testing.T) {
 			t.Errorf("%s: tab = %d, want Code", key, m.tab)
 		}
 		// The initial commit has only the README.
-		if len(m.codeEntries) != 1 || m.codeEntries[0].Name != "README.md" {
-			t.Errorf("%s: Code lists %v, want the initial commit's tree", key, m.codeEntries)
+		if e, _ := m.code.Selected(); e.Path != "README.md" || drive.Press(m, "j").code.Place().Entry != "README.md" {
+			t.Errorf("%s: Code lists more than the initial commit's README:\n%s", key, plainView(m))
 		}
 		row := lineWith(m, "(commit)")
 		if !strings.HasPrefix(row, git.ShortHash(want)+" (commit)  initial commit") {
@@ -274,21 +275,56 @@ func TestBackRestoresCodeDirectory(t *testing.T) {
 	}, metadata.Repo{Name: "tree", Path: "repo"})
 
 	m = enterPath(t, m, "docs")
-	if len(m.codeEntries) < 2 {
-		t.Fatalf("docs/ lists %d entries; the cursor needs somewhere other than the top", len(m.codeEntries))
+	top, _ := m.code.Selected()
+	m = drive.Press(m, "j", "j", "j", "j", "j", "j", "j", "j")
+	want, _ := m.code.Selected()
+	if want.Path == top.Path {
+		t.Fatalf("docs/ lists only %s; the cursor needs somewhere other than the top", top.Path)
 	}
-	m.codeCursor = len(m.codeEntries) - 1
-	want, _ := m.currentEntry()
 
 	m = typeHash(m, parent[:8])
-	if m.rev != parent || m.tab != tabCode || m.codePath != "" {
-		t.Fatalf("hash jump: rev %s tab %d dir %q; want %s in Code at the root", m.rev, m.tab, m.codePath, parent)
+	if m.rev != parent || m.tab != tabCode || m.code.Dir() != "" {
+		t.Fatalf("hash jump: rev %s tab %d dir %q; want %s in Code at the root", m.rev, m.tab, m.code.Dir(), parent)
 	}
 
 	m = drive.Press(m, "esc")
-	got, _ := m.currentEntry()
-	if m.tab != tabCode || m.codePath != "docs" || got.Path != want.Path {
-		t.Errorf("Code not restored: tab %d dir %q cursor %q; want docs, cursor %q", m.tab, m.codePath, got.Path, want.Path)
+	got, _ := m.code.Selected()
+	if m.tab != tabCode || m.code.Dir() != "docs" || got.Path != want.Path {
+		t.Errorf("Code not restored: tab %d dir %q cursor %q; want docs, cursor %q", m.tab, m.code.Dir(), got.Path, want.Path)
+	}
+}
+
+// TestBackRestoresSameDirectory goes back to a revision from another that
+// shows the same directory, and checks the cursor is restored on the
+// revision gone back to, not lost on the listing left.
+func TestBackRestoresSameDirectory(t *testing.T) {
+	var parent string
+	m := newModel(t, func(fs billy.Filesystem) error {
+		b := git_util.FileTree(fs, "repo")
+		parent = b.Head().String()
+		return b.Write("docs/zz.md", "x\n").Commit("add to docs").Err()
+	}, metadata.Repo{Name: "tree", Path: "repo"})
+	m = drive.Press(enterPath(t, m, "docs"), "j")
+	want, _ := m.code.Selected()
+
+	m = enterPath(t, typeHash(m, parent[:8]), "docs") // the same directory at the parent
+	if m = drive.Press(m, "esc"); m.code.Place() != (code.Place{Dir: "docs", Entry: want.Path}) {
+		t.Errorf("back at %+v, want docs on %s", m.code.Place(), want.Path)
+	}
+}
+
+// TestNewRefStartsAtRoot checks another ref lists its root, while the same
+// ref picked again keeps the directory.
+func TestNewRefStartsAtRoot(t *testing.T) {
+	m := newModel(t, func(fs billy.Filesystem) error {
+		return git_util.FileTree(fs, "repo").Tag("v1").Err()
+	}, metadata.Repo{Name: "tree", Path: "repo"})
+	m = enterPath(t, m, "docs")
+	if m = drive.Press(pickWhere(t, drive.Press(m, "b"), isBranch), "enter"); m.code.Dir() != "docs" {
+		t.Errorf("the same branch again: in %q, want docs", m.code.Dir())
+	}
+	if m = drive.Press(pickWhere(t, drive.Press(m, "b"), isTag), "enter"); m.code.Dir() != "" {
+		t.Errorf("the tag: in %q, want the root", m.code.Dir())
 	}
 }
 

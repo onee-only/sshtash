@@ -111,11 +111,11 @@ func TestLoadsStopWithTheScreen(t *testing.T) {
 			session, endSession := context.WithCancel(t.Context())
 			defer endSession()
 			m := newModelIn(t, session, builder(git_util.FileTree), metadata.Repo{Name: "file-tree", Path: "repo"})
-			load := m.loadTreeCmd("")
+			load := m.loadReadmeCmd()
 
 			end(&m, endSession)
-			if msg := load().(treeLoadedMsg); !errors.Is(msg.err, context.Canceled) {
-				t.Errorf("the listing returned %d entries, %v; want context.Canceled", len(msg.entries), msg.err)
+			if msg := load().(readmeLoadedMsg); !errors.Is(msg.err, context.Canceled) {
+				t.Errorf("the README load found %v, %v; want context.Canceled", msg.found, msg.err)
 			}
 		})
 	}
@@ -173,30 +173,4 @@ func TestViewFillsScreen(t *testing.T) {
 		check("picker", drive.Press(m, "b"))
 		check("picker, hash box", drive.Press(m, "b", ":"))
 	}
-}
-
-// TestRowsInViewMatchFullList moves the Code cursor from end to end and
-// checks the rows rendered in view are the full list, rendered whole, cut at
-// the scroll offset (History checks its own).
-func TestRowsInViewMatchFullList(t *testing.T) {
-	t.Run("Code", func(t *testing.T) {
-		m := newModel(t, func(fs billy.Filesystem) error {
-			b := git_util.NewBareRepo(fs, "repo")
-			for i := range 40 {
-				b.Write(fmt.Sprintf("f%02d.txt", i), "x\n")
-			}
-			return b.Commit("many").Err()
-		}, metadata.Repo{Name: "many", Path: "repo"})
-		m = switchTo(m, tabCode)
-		for range len(m.codeEntries) {
-			m = drive.Press(m, "j")
-			if !strings.Contains(plainView(m), "> "+m.codeEntries[m.codeCursor].Name) {
-				t.Fatalf("cursor row %d not in view:\n%s", m.codeCursor, plainView(m))
-			}
-			first := m.entryRow(m.codeEntries[m.codeScroll], m.codeScroll == m.codeCursor)
-			if !strings.Contains(m.View(), first) {
-				t.Fatalf("scroll %d: the first row in view is not entry %d", m.codeScroll, m.codeScroll)
-			}
-		}
-	})
 }

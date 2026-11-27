@@ -4,8 +4,6 @@
 package detail
 
 import (
-	"context"
-	"errors"
 	"strings"
 	"testing"
 
@@ -51,16 +49,16 @@ func reselectBranch(t *testing.T, m Model) Model {
 // directory left, with a note that lasts until the next key.
 func TestCodeMissingDirClimbs(t *testing.T) {
 	m, b := movingBranch(t)
-	if m = enterPath(t, m, "a/b/c"); m.codePath != "a/b/c" {
-		t.Fatalf("codePath %q, want a/b/c", m.codePath)
+	if m = enterPath(t, m, "a/b/c"); m.code.Dir() != "a/b/c" {
+		t.Fatalf("codePath %q, want a/b/c", m.code.Dir())
 	}
 
 	if err := b.Remove("a/b/c/x.go").Commit("drop c").Err(); err != nil {
 		t.Fatal(err)
 	}
 	m = reselectBranch(t, m)
-	if m.codePath != "a" || m.codeErr != nil {
-		t.Fatalf("codePath %q err %v; want a listing of a", m.codePath, m.codeErr)
+	if m.code.Dir() != "a" {
+		t.Fatalf("codePath %q, want a listing of a", m.code.Dir())
 	}
 	want := "/a  · b/c not found at " + git.ShortHash(m.rev)
 	if !strings.Contains(plainView(m), want) {
@@ -72,57 +70,5 @@ func TestCodeMissingDirClimbs(t *testing.T) {
 
 	if m = drive.Press(m, "j"); strings.Contains(plainView(m), "not found") {
 		t.Errorf("the note outlived the next key:\n%s", plainView(m))
-	}
-}
-
-// TestCodeMissingDirCursor checks the cursor lands on the part of the missing
-// path that is left, here a file where the directory was.
-func TestCodeMissingDirCursor(t *testing.T) {
-	m, b := movingBranch(t)
-	m = enterPath(t, m, "a/b")
-
-	// a/b becomes a file, sorted after a/a.txt so the cursor has to move.
-	b.Remove("a/b/c/x.go")
-	wtfs := b.Worktree().Filesystem() // Remove leaves the emptied directories
-	for _, dir := range []string{"a/b/c", "a/b"} {
-		if err := wtfs.Remove(dir); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := b.Write("a/a.txt", "0\n").Write("a/b", "now a file\n").Commit("b is a file").Err(); err != nil {
-		t.Fatal(err)
-	}
-	m = reselectBranch(t, m)
-	if m.codePath != "a" {
-		t.Fatalf("codePath %q, want a", m.codePath)
-	}
-	if e, _ := m.currentEntry(); e.Path != "a/b" || m.codeCursor == 0 {
-		t.Errorf("cursor %d on %q, want the file a/b", m.codeCursor, e.Path)
-	}
-}
-
-// failingTree fails every listing of one directory with an error other than
-// a missing path.
-type failingTree struct {
-	Git
-	dir string
-}
-
-func (f failingTree) Tree(ctx context.Context, rev, dir string) ([]git.TreeEntry, error) {
-	if dir == f.dir {
-		return nil, errors.New("disk on fire")
-	}
-	return f.Git.Tree(ctx, rev, dir)
-}
-
-// TestCodeTreeErrorShown checks a real failure is shown in place of the
-// listing instead of climbing.
-func TestCodeTreeErrorShown(t *testing.T) {
-	m, _ := movingBranch(t)
-	m.git = failingTree{Git: m.git, dir: "a"}
-	m = enterPath(t, m, "a")
-	plain := plainView(m)
-	if m.codePath != "a" || !strings.Contains(plain, "Failed to load tree") || !strings.Contains(plain, "disk on fire") {
-		t.Errorf("codePath %q; want the error shown for a:\n%s", m.codePath, plain)
 	}
 }

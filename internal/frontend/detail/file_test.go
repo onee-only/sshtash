@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/go-git/go-billy/v6"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/code"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/tests/utils/drive"
@@ -77,14 +78,13 @@ func TestFileViewEscCloses(t *testing.T) {
 	m := newFileKindsModel(t)
 	m.back = []revState{{ref: m.ref, rev: m.rev}} // something esc could go back to
 	m = openPath(t, m, "src/main.go")
-	m.codeCursor = 0 // src/long.txt; closing must still land on main.go
 
 	m = drive.Press(m, "esc")
-	if m.file.IsOpen() || m.tab != tabCode || m.codePath != "src" || len(m.back) != 1 {
+	if m.file.IsOpen() || m.tab != tabCode || m.code.Dir() != "src" || len(m.back) != 1 {
 		t.Fatalf("after esc: file %q tab %d dir %q back %d; want Code in src, the stack untouched",
-			m.file.Path(), m.tab, m.codePath, len(m.back))
+			m.file.Path(), m.tab, m.code.Dir(), len(m.back))
 	}
-	if e, ok := m.currentEntry(); !ok || e.Path != "src/main.go" {
+	if e, ok := m.code.Selected(); !ok || e.Path != "src/main.go" {
 		t.Errorf("cursor on %q, want src/main.go", e.Path)
 	}
 	if !strings.Contains(plainView(m), "History") {
@@ -154,6 +154,16 @@ func TestFileViewFollowsRevision(t *testing.T) {
 	}
 }
 
+// TestFileViewClosesOnFile checks closing a file followed to another
+// revision lists its directory there with the cursor on it.
+func TestFileViewClosesOnFile(t *testing.T) {
+	m := newModel(t, moveFixture, metadata.Repo{Name: "move", Path: "repo"})
+	m = jumpToTag(t, openPath(t, m, "kept.txt")) // the root at v1 starts with gone/
+	if m = drive.Press(m, "esc"); m.file.IsOpen() || m.code.Place() != (code.Place{Entry: "kept.txt"}) {
+		t.Errorf("closed onto %+v, want the root on kept.txt", m.code.Place())
+	}
+}
+
 // TestFileViewMissingAtRevision opens a file only the tag has, moves to the
 // branch, and checks the view closes onto the nearest directory that exists.
 func TestFileViewMissingAtRevision(t *testing.T) {
@@ -165,8 +175,8 @@ func TestFileViewMissingAtRevision(t *testing.T) {
 	if m.ref.Kind != git.RefBranch {
 		t.Fatalf("ref %+v, want the branch", m.ref)
 	}
-	if m.file.IsOpen() || m.tab != tabCode || m.codePath != "" {
-		t.Errorf("file %q tab %d dir %q; want the file closed, Code at the root", m.file.Path(), m.tab, m.codePath)
+	if m.file.IsOpen() || m.tab != tabCode || m.code.Dir() != "" {
+		t.Errorf("file %q tab %d dir %q; want the file closed, Code at the root", m.file.Path(), m.tab, m.code.Dir())
 	}
 	if want := "/  · gone/deep/old.txt not found at " + git.ShortHash(m.rev); !strings.Contains(plainView(m), want) {
 		t.Errorf("view lacks %q:\n%s", want, plainView(m))

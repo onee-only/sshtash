@@ -37,7 +37,7 @@ type requests struct {
 // revRequests are the loads for the pinned revision, forgotten together when
 // another revision is pinned.
 type revRequests struct {
-	readme, tree uint64
+	readme uint64
 }
 
 // Loaded-data messages. Each carries its request id, plus the revision (and
@@ -71,14 +71,6 @@ type (
 		name  string
 		raw   string
 		err   error
-	}
-	treeLoadedMsg struct {
-		id      uint64
-		rev     string
-		dir     string // the directory listed
-		entries []git.TreeEntry
-		err     error
-		missing string // the directory asked for, when it was not found and dir is its nearest ancestor
 	}
 )
 
@@ -137,20 +129,5 @@ func (m *Model) loadReadmeCmd() tea.Cmd {
 	return func() tea.Msg {
 		readme, err := browse.ReadReadme(ctx, g, rev)
 		return readmeLoadedMsg{id: id, rev: rev, found: readme.Name != "", name: readme.Name, raw: readme.Raw, err: err}
-	}
-}
-
-// loadTreeCmd lists the entries under dir at the pinned revision. A dir the
-// revision does not have is replaced by its nearest ancestor that it does.
-func (m *Model) loadTreeCmd(dir string) tea.Cmd {
-	id := track(&m.req.rev.tree)
-	ctx, g, rev := m.ctx, m.git, m.rev
-	return func() tea.Msg {
-		msg := treeLoadedMsg{id: id, rev: rev}
-		msg.dir, msg.entries, msg.err = browse.NearestDir(ctx, g, rev, dir)
-		if msg.dir != dir {
-			msg.missing = dir
-		}
-		return msg
 	}
 }

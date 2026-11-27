@@ -90,15 +90,19 @@ func pickWhere(t *testing.T, m Model, match func(git.Ref) bool) Model {
 func isBranch(r git.Ref) bool { return r.Kind == git.RefBranch }
 func isTag(r git.Ref) bool    { return r.Kind == git.RefTag }
 
-// cursorOn puts the Code cursor on the entry at p in the listing shown.
+// cursorOn moves the Code cursor, by keys, onto the entry at p in the
+// listing shown.
 func cursorOn(t *testing.T, m Model, p string) Model {
 	t.Helper()
-	i := entryIndex(m.codeEntries, p)
-	if i < 0 {
-		t.Fatalf("%s not listed in %q", p, m.codePath)
+	for {
+		e, _ := m.code.Selected()
+		if e.Path == p {
+			return m
+		}
+		if m = drive.Press(m, "j"); m.code.Place().Entry == e.Path {
+			t.Fatalf("%s not listed in %q", p, m.code.Dir())
+		}
 	}
-	m.codeCursor = i
-	return m
 }
 
 // enterPath walks the Code tab from the listing shown to p, pressing enter on
@@ -243,43 +247,6 @@ func TestCodeTabShowsNamesOnly(t *testing.T) {
 		l := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lineWith(m, name)), ">"))
 		if l != name {
 			t.Errorf("%s row = %q, want just the name", name, l)
-		}
-	}
-}
-
-func TestEnterAndLeaveDirectory(t *testing.T) {
-	m := switchTo(newFileTreeModel(t), tabCode)
-
-	idx := -1
-	for i, e := range m.codeEntries {
-		if e.Name == "internal" {
-			idx = i
-		}
-	}
-	if idx < 0 {
-		t.Fatal("internal directory not in root listing")
-	}
-	m.codeCursor = idx
-
-	for _, key := range []string{"enter", "space", "l", "right"} {
-		in := drive.Press(m, key)
-		if in.tab != tabCode || in.codePath != "internal" {
-			t.Fatalf("%s: tab = %d, codePath = %q; want Code tab in internal", key, in.tab, in.codePath)
-		}
-		if !strings.Contains(plainView(in), "db/") {
-			t.Errorf("%s: entered directory view missing db/; got:\n%s", key, plainView(in))
-		}
-	}
-
-	in := drive.Press(m, "l")
-	for _, key := range []string{"h", "left", "backspace", "-"} {
-		out := drive.Press(in, key)
-		if out.tab != tabCode || out.codePath != "" {
-			t.Fatalf("%s: tab = %d, codePath = %q; want Code tab at root", key, out.tab, out.codePath)
-		}
-		// Leaving a directory puts the cursor back on it.
-		if e, ok := out.currentEntry(); !ok || e.Name != "internal" {
-			t.Errorf("%s: cursor on %q after leaving internal/, want internal", key, e.Name)
 		}
 	}
 }

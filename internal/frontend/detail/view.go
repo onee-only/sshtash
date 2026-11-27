@@ -155,7 +155,7 @@ func (m Model) contentView(height int) string {
 	}
 	switch m.tab {
 	case tabCode:
-		return m.codeView(height)
+		return text.Fit(m.code.View(), height)
 	case tabHistory:
 		return text.Fit(m.history.View(), height)
 	default:
@@ -193,72 +193,6 @@ func (m Model) screenStatus() (string, bool) {
 		return m.styles.dim.Render("Loading…"), true
 	}
 	return "", false
-}
-
-// codeView renders the file browser: a path breadcrumb and the directory
-// listing, windowed to keep the cursor in view.
-func (m Model) codeView(height int) string {
-	if m.codeKey != codeKey(m.rev, m.codePath) {
-		return text.Fit(m.styles.dim.Render("Loading…"), height)
-	}
-	if m.codeErr != nil {
-		return text.Fit(m.styles.dim.Render("Failed to load tree:\n"+m.codeErr.Error()), height)
-	}
-
-	crumb := m.styles.dim.Render("/" + m.codePath)
-	if m.codeMissing != "" {
-		crumb += m.styles.dim.Render("  · " + m.missingNote())
-	}
-	listH := m.codeListHeight()
-
-	if len(m.codeEntries) == 0 {
-		return stack(crumb, text.Fit(m.styles.dim.Render("(empty)"), listH))
-	}
-	// Only the rows in view are rendered.
-	start := max(min(m.codeScroll, len(m.codeEntries)), 0)
-	end := min(start+listH, len(m.codeEntries))
-	rows := make([]string, 0, listH)
-	for i := start; i < end; i++ {
-		rows = append(rows, m.entryRow(m.codeEntries[i], i == m.codeCursor))
-	}
-	return stack(crumb, strings.Join(text.Window(rows, 0, listH), "\n"))
-}
-
-// missingNote says which path the revision lacks, relative to the directory
-// shown in its place.
-func (m Model) missingNote() string {
-	rel := m.codeMissing
-	if m.codePath != "" {
-		rel = strings.TrimPrefix(rel, m.codePath+"/")
-	}
-	return rel + " not found at " + git.ShortHash(m.rev)
-}
-
-// codeListHeight is how many listing rows fit under the breadcrumb.
-func (m Model) codeListHeight() int {
-	return max(m.contentH-1, 1)
-}
-
-// codeListed reports whether a non-empty listing is loaded for the pinned
-// revision and directory.
-func (m Model) codeListed() bool {
-	return m.codeKey == codeKey(m.rev, m.codePath) && m.codeErr == nil && len(m.codeEntries) > 0
-}
-
-// entryRow renders one Code listing row: a cursor marker and the name, with
-// directories styled and suffixed with "/".
-func (m Model) entryRow(e git.TreeEntry, active bool) string {
-	marker := "  "
-	if active {
-		marker = m.styles.cursor.Render("> ")
-	}
-	label := e.Name
-	style := m.styles.entryFile
-	if e.Kind == git.EntryDir {
-		label += "/"
-		style = m.styles.entryDir
-	}
-	return marker + style.Render(widget.Truncate(label, m.maxWidth()-2))
 }
 
 // footerView is the key hints, tailored to the screen's state, on one line.
@@ -302,7 +236,7 @@ func (m Model) hints() []keyhint.Binding {
 	}
 	hints = []keyhint.Binding{keyhint.Bind("tab", "switch"), keyhint.Bind("b", "branch/tag").Dropped(3)}
 	if m.tab == tabCode {
-		hints = append(hints, keyhint.Bind("d", "diff").Dropped(1))
+		hints = append(hints, m.code.Hints()...)
 	}
 	if m.tab == tabHistory {
 		hints = append(hints, m.history.Hints()...)
