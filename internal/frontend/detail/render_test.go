@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"image/color"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -43,7 +42,7 @@ func TestReadmeRendersInBackground(t *testing.T) {
 		t.Error("a second render started while the first runs")
 	}
 
-	stale := cmd().(markdownRenderedMsg)
+	stale := cmd().(readmeRenderedMsg)
 	stale.key.width++
 	stale.out = "stale"
 	if m, _ = m.Update(stale); m.readmeKey == stale.key || strings.Contains(m.readmeView(), "stale") {
@@ -102,80 +101,6 @@ func TestBackgroundChangeRestyles(t *testing.T) {
 	}
 }
 
-// TestFileMarkdownRendersInBackground checks a Markdown file shown rendered
-// waits for its rendering, and keeps the last one on screen while a resize
-// re-renders it.
-func TestFileMarkdownRendersInBackground(t *testing.T) {
-	m := openPath(t, newFileKindsModel(t), "docs/guide.md")
-	m, cmd := m.Update(drive.Key("r"))
-	if !strings.Contains(plainView(m), "Rendering…") || cmd == nil {
-		t.Fatalf("r: no note or no render started:\n%s", plainView(m))
-	}
-	if _, again := m.Update(nil); again != nil {
-		t.Error("a second render started while the first runs")
-	}
-	stale := cmd().(markdownRenderedMsg)
-	stale.key.width++
-	stale.out = "stale"
-	if m, _ = m.Update(stale); m.file.md == "stale" {
-		t.Error("a rendering at another width was shown")
-	}
-	if m = drive.Run(m, cmd); strings.Contains(plainView(m), "Rendering…") || strings.Contains(plainView(m), "*emphasis*") {
-		t.Fatalf("the rendering did not arrive:\n%s", plainView(m))
-	}
-
-	m, cmd = m.Update(tea.WindowSizeMsg{Width: 70, Height: 30})
-	if strings.Contains(plainView(m), "Rendering…") || cmd == nil {
-		t.Errorf("resize: the last rendering was not kept, or no render started:\n%s", plainView(m))
-	}
-	if m = drive.Run(m, cmd); m.file.mdKey.width != 68 {
-		t.Errorf("rendered at width %d, want 68", m.file.mdKey.width)
-	}
-}
-
-// TestHighlightForBackgroundBack checks a highlight for a background that has
-// changed back before it finished is cancelled, as the colors shown are right
-// again.
-func TestHighlightForBackgroundBack(t *testing.T) {
-	m := openPath(t, newFileKindsModel(t), "src/main.go")
-	m, cmd := m.Update(tea.BackgroundColorMsg{Color: color.White})
-	if m.highlighting == (renderKey{}) {
-		t.Fatal("no highlight for the light background")
-	}
-	cmds := []tea.Cmd{cmd} // the highlight, and the README's re-render
-	if batch, ok := cmd().(tea.BatchMsg); ok {
-		cmds = batch
-	}
-	if m, _ = m.Update(tea.BackgroundColorMsg{Color: color.Black}); m.highlighting != (renderKey{}) {
-		t.Errorf("still highlighting for %+v", m.highlighting)
-	}
-	for _, c := range cmds {
-		if msg, ok := c().(fileHighlightedMsg); ok && msg.err == nil {
-			t.Error("the light highlight was not cancelled")
-		}
-	}
-}
-
-// TestLeaveStopsBackgroundWork checks leaving the screen with a file open
-// cancels a running highlight and starts nothing more. (A key leaves only from
-// the tabs, since esc and q close the file first; leave is what that key runs.)
-func TestLeaveStopsBackgroundWork(t *testing.T) {
-	m := openPath(t, newFileKindsModel(t), "src/main.go")
-	m.file.colored, m.file.color = nil, renderKey{}
-	running := m.highlightCmd()
-
-	m, cmd := m.leave()
-	if _, ok := cmd().(BackMsg); !ok {
-		t.Fatalf("q started more than leaving: %T", cmd())
-	}
-	if msg := running().(fileHighlightedMsg); msg.err == nil {
-		t.Error("the running highlight was not cancelled")
-	}
-	if _, cmd = m.Update(tea.WindowSizeMsg{Width: 90, Height: 30}); cmd != nil {
-		t.Error("the left screen started background work")
-	}
-}
-
 // TestLoadsStopWithTheScreen checks a load that has not run yet gives up once
 // the user has left the screen, or once the session has ended.
 func TestLoadsStopWithTheScreen(t *testing.T) {
@@ -221,9 +146,9 @@ func TestOpenFromListingSkipsTree(t *testing.T) {
 	if m = openPath(t, m, "kept.txt"); trees.n.Load() != before {
 		t.Errorf("opening from the listing listed %d directories", trees.n.Load()-before)
 	}
-	if m = jumpToTag(t, m); m.file.path != "kept.txt" || !m.fileLoaded() || trees.n.Load() == before {
-		t.Errorf("restoring at the tag: file %q loaded %v, listings %d; want it looked up",
-			m.file.path, m.fileLoaded(), trees.n.Load()-before)
+	if m = jumpToTag(t, m); m.file.Path() != "kept.txt" || fileTop(m) != "1 │ one" || trees.n.Load() == before {
+		t.Errorf("restoring at the tag: file %q at %q, listings %d; want it looked up",
+			m.file.Path(), fileTop(m), trees.n.Load()-before)
 	}
 }
 
@@ -299,34 +224,4 @@ func TestRowsInViewMatchFullList(t *testing.T) {
 			}
 		}
 	})
-}
-
-// TestRendersConcurrently runs Markdown renders and highlights side by side,
-// as overlapping commands do; run with -race.
-func TestRendersConcurrently(t *testing.T) {
-	var cmds []tea.Cmd
-	for i := range 4 {
-		cmds = append(cmds, renderMarkdownCmd(renderKey{id: "x", width: 40 + i, dark: i%2 == 0}, "# Title\n\n```go\nfunc main() {}\n```\n"))
-	}
-	m := openPath(t, newFileKindsModel(t), "src/main.go")
-	for range 4 {
-		cmds = append(cmds, m.highlightCmd())
-		m.highlightStop = nil // keep each running
-	}
-	var wg sync.WaitGroup
-	for _, c := range cmds {
-		wg.Go(func() {
-			switch msg := c().(type) {
-			case markdownRenderedMsg:
-				if msg.err != nil || !strings.Contains(ansi.Strip(msg.out), "func main") {
-					t.Errorf("render: %v %q", msg.err, msg.out)
-				}
-			case fileHighlightedMsg:
-				if msg.err != nil || len(msg.lines) == 0 {
-					t.Errorf("highlight: %v", msg.err)
-				}
-			}
-		})
-	}
-	wg.Wait()
 }

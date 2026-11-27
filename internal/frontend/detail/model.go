@@ -29,13 +29,14 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
-	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/diff"
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/file"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/picker"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
@@ -67,10 +68,7 @@ type revState struct {
 	codeEntry  string
 	histPage   int
 	histCommit string
-	filePath   string // the open file, "" when none
-	fileLine   int    // the open file's first visible line
-	fileBlame  bool   // the open file showed its blame
-	fileCursor int    // the open file's blame cursor line
+	file       file.Place // the open file, if any, as it was left
 }
 
 // tab identifies which content tab is active.
@@ -134,9 +132,6 @@ type Model struct {
 	picker     picker.Model
 	pickerBase bool // the picker chooses the diff's base rather than a revision
 
-	// The file view's find input (see find.go).
-	findInput textinput.Model
-
 	// Previous revisions, most recent last (see revState).
 	back []revState
 
@@ -176,14 +171,9 @@ type Model struct {
 	histLoad    int    // page the next first load of the tab requests (a restored page)
 	histSelect  string // commit hash to put the cursor on when the page loads
 
-	// File view, opened from the Code tab (see file.go).
-	file          fileState
-	fileVP        viewport.Model
-	highlightStop context.CancelFunc // cancels the running highlight (nil = none)
-	highlighting  renderKey          // what the running highlight is for
-	blameStop     context.CancelFunc // cancels the running blame (nil = none)
-	blaming       string             // the file key the running blame is for
-	fileNotice    string             // a note on the path line (or the diff's) until the next key
+	// File view, opened from the Code tab in its place.
+	file       file.Model
+	fileNotice string // a note on the path line (or the diff's) until the next key
 
 	// Diff view, opened over the rest.
 	diff diff.Model
@@ -211,10 +201,9 @@ func New(ctx context.Context, repo metadata.Repo, open Opener, remoteAddr string
 		dark:       dark,
 		styles:     defaultStyles(),
 		readme:     viewport.New(),
-		fileVP:     viewport.New(),
+		file:       file.New(ctx, defaultStyles().file).SetDark(dark),
 		diff:       diff.New(ctx, defaultStyles().diff),
 		picker:     picker.New(ctx, defaultStyles().picker),
-		findInput:  newFindInput(),
 		pageSize:   logPageSize,
 	}
 }
@@ -255,6 +244,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	case tea.BackgroundColorMsg:
 		m.dark = msg.IsDark()
+		m.file = m.file.SetDark(m.dark)
 		return m, nil
 
 	case openedMsg:
@@ -326,17 +316,31 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.applyTree(msg)
 		return m, nil
 
-	case fileLoadedMsg:
-		if msg.id != m.req.rev.file {
+	case file.CloseMsg:
+		if msg.Path != m.file.Path() {
 			return m, nil
 		}
-		return m.applyFile(msg)
+		return m.closeFile()
 
-	case fileHighlightedMsg:
-		if msg.id != m.req.rev.highlight {
+	case file.MissingMsg:
+		if msg.Path != m.file.Path() {
 			return m, nil
 		}
-		return m.applyHighlight(msg)
+		m, cmd := m.leaveFile(msg.Dir, childOn(msg.Dir, msg.Path))
+		m.codeMissing = msg.Path
+		return m, cmd
+
+	case file.DiffMsg:
+		return m.openDiff(msg.Commit, msg.Path)
+
+	case file.JumpMsg:
+		m, cmd := m.jumpTo(git.CommitRef(msg.Commit))
+		m.file = m.file.Restore(msg.Offset)
+		return m, cmd
+
+	case file.NoticeMsg:
+		m.fileNotice = msg.Text
+		return m, nil
 
 	case diff.CompareMsg:
 		return m.openComparePicker()
@@ -345,16 +349,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.fileNotice = msg.Text
 		return m, nil
 
-	case fileBlamedMsg:
-		if msg.id != m.req.rev.blame {
-			return m, nil
-		}
-		m.applyBlame(msg)
-		return m, nil
-
-	case markdownRenderedMsg:
+	case readmeRenderedMsg:
 		m.applyReadmeRender(msg)
-		m.applyFileMarkdown(msg)
 		return m, nil
 
 	case logLoadedMsg:
@@ -376,21 +372,15 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
-
-	case tea.PasteMsg:
-		if m.file.finding {
-			var cmd tea.Cmd
-			m.findInput, cmd = m.findInput.Update(msg)
-			return m, cmd
-		}
 	}
 
-	// The rest is the components': pastes into the picker's hash box, and
-	// the replies to their jobs.
-	var pick, dif tea.Cmd
+	// The rest is the components': pastes into the picker's hash box or
+	// the file's find, and the replies to their jobs.
+	var pick, dif, fil tea.Cmd
 	m.picker, pick = m.picker.Update(msg)
 	m.diff, dif = m.diff.Update(msg)
-	return m, tea.Batch(pick, dif)
+	m.file, fil = m.file.Update(msg)
+	return m, tea.Batch(pick, dif, fil)
 }
 
 // fallbackRef selects the first branch (or, without branches, the first tag)
@@ -429,8 +419,8 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.picker, cmd = m.picker.Update(msg)
 		return m, cmd
 	}
-	if m.file.finding {
-		return m.handleFindKey(msg)
+	if m.file.Finding() {
+		return m.updateFile(msg)
 	}
 
 	switch msg.String() {
@@ -440,12 +430,8 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.diff, cmd = m.diff.Update(msg)
 			return m, cmd
 		}
-		if m.file.findQuery != "" {
-			m.clearFind()
-			return m, nil
-		}
-		if m.file.path != "" {
-			return m.closeFile()
+		if m.file.IsOpen() {
+			return m.updateFile(msg)
 		}
 		if len(m.back) > 0 {
 			return m.goBack()
@@ -466,11 +452,11 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.diff, cmd = m.diff.Update(msg)
 		return m, cmd
 	}
-	if m.file.path != "" {
+	if m.file.IsOpen() {
 		if msg.String() == "b" {
 			return m.openPicker()
 		}
-		return m.handleFileKey(msg)
+		return m.updateFile(msg)
 	}
 
 	switch msg.String() {
@@ -487,11 +473,61 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m.handleContentKey(msg)
 }
 
+// updateFile hands msg to the file view.
+func (m Model) updateFile(msg tea.Msg) (Model, tea.Cmd) {
+	var cmd tea.Cmd
+	m.file, cmd = m.file.Update(msg)
+	return m, cmd
+}
+
+// openEntry shows the file of a Code entry listed for the pinned revision,
+// which spares loading it a directory listing.
+func (m Model) openEntry(e git.TreeEntry) (Model, tea.Cmd) {
+	m.file = m.file.OpenEntry(e, m.rev)
+	return m, m.ensureTabLoaded()
+}
+
+// closeFile leaves the file view for the Code tab, listing the file's
+// directory with the cursor on the file.
+func (m Model) closeFile() (Model, tea.Cmd) {
+	p := m.file.Path()
+	return m.leaveFile(browse.ParentDir(p), p)
+}
+
+// leaveFile closes the file view for the Code tab, listing dir with the cursor
+// on the entry at selected, using the listing already loaded when it is the
+// right one.
+func (m Model) leaveFile(dir, selected string) (Model, tea.Cmd) {
+	m.file = m.file.Close()
+	m.tab = tabCode
+	m.codePath, m.codeSelect = dir, selected
+	if m.codeKey == codeKey(m.rev, dir) {
+		if i := entryIndex(m.codeEntries, selected); i >= 0 {
+			m.codeCursor = i
+		}
+		m.codeSelect = ""
+	}
+	return m, m.ensureTabLoaded()
+}
+
+// childOn returns the entry directly under dir on the way to p, so the Code
+// cursor lands on the part of a missing path that still exists.
+func childOn(dir, p string) string {
+	rest := p
+	if dir != "" {
+		rest = strings.TrimPrefix(p, dir+"/")
+	}
+	first, _, _ := strings.Cut(rest, "/")
+	if dir == "" {
+		return first
+	}
+	return dir + "/" + first
+}
+
 // leave asks the parent to return to the repository list, stopping the
 // screen's background work: whatever is still loading gives up.
 func (m Model) leave() (Model, tea.Cmd) {
-	m.stopHighlight()
-	m.stopBlame()
+	m.file = m.file.Close()
 	m.diff = m.diff.Close()
 	m.closePager()
 	if m.stop != nil {
@@ -566,13 +602,7 @@ func (m Model) snapshot() revState {
 		s.histPage = m.histPage
 		s.histCommit = m.commits[m.histCursor].Hash
 	}
-	if m.file.path != "" {
-		s.filePath = m.file.path
-		if m.fileLoaded() {
-			s.fileLine = m.fileVP.YOffset()
-		}
-		s.fileBlame, s.fileCursor = m.file.blame, m.file.line
-	}
+	s.file = m.file.Place()
 	return s
 }
 
@@ -591,7 +621,7 @@ func (m Model) goBack() (Model, tea.Cmd) {
 	m.tab = s.tab
 	m.codePath, m.codeSelect = s.codePath, s.codeEntry
 	m.histLoad, m.histSelect = s.histPage, s.histCommit
-	m.file = fileState{path: s.filePath, restore: s.fileLine, blame: s.fileBlame, line: s.fileCursor}
+	m.file = m.file.Resume(s.file)
 	return m, cmd
 }
 
@@ -609,12 +639,11 @@ func (m Model) pin(ref git.Ref, rev string) (Model, tea.Cmd) {
 		// A new ref starts at the root, unless a file is open: that
 		// stays open, if the new revision has it.
 		m.codePath, m.codeSelect = "", ""
-		if m.file.path != "" {
-			m.codePath = browse.ParentDir(m.file.path)
+		if m.file.IsOpen() {
+			m.codePath = browse.ParentDir(m.file.Path())
 		}
 	}
-	m.stopHighlight()
-	m.file.fileContent, m.file.restore = fileContent{}, 0
+	m.file = m.file.Unload()
 	m.histLoad, m.histSelect = 0, ""
 	m.ref = ref
 	m.rev = ""
@@ -783,11 +812,10 @@ func (m *Model) ensureTabLoaded() tea.Cmd {
 	if m.rev == "" {
 		return nil
 	}
-	if m.file.path != "" {
-		if !m.fileLoaded() {
-			return m.loadFileCmd()
-		}
-		return nil
+	if m.file.IsOpen() {
+		var cmd tea.Cmd
+		m.file, cmd = m.file.Load(m.git, m.rev)
+		return cmd
 	}
 	switch m.tab {
 	case tabReadme:
@@ -862,13 +890,12 @@ func (m *Model) layout() {
 	if m.headerFor != m.width {
 		m.header, m.headerFor = m.renderHeader(), m.width
 	}
-	m.sizeFindInput()
 	top := lipgloss.Height(m.header) + 2 + lipgloss.Height(m.controlRow()) + lipgloss.Height(m.tabBarOrFile())
 	// One blank line above and below the content, and the footer.
 	m.contentH = max(m.height-top-lipgloss.Height(m.footerView())-2, 1)
 	m.readme.SetWidth(m.width)
 	m.readme.SetHeight(m.contentH)
-	m.layoutFile(false)
+	m.file = m.file.SetSize(m.maxWidth(), m.contentH)
 	m.diff = m.diff.SetSize(m.maxWidth(), m.contentH)
 }
 

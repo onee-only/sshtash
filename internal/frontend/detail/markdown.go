@@ -8,113 +8,59 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/glamour"
-	glamourstyles "github.com/charmbracelet/glamour/styles"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/markdown"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
-	"github.com/onee-only/sshtash/internal/frontend/utils/highlight"
 	"github.com/onee-only/sshtash/internal/git"
 )
 
-// Markdown (the README, and a Markdown file shown rendered) is rendered off
-// the UI goroutine, since glamour can take a while on a long document. After
-// every update the screen compares what it shows with what it should show
-// (renderCmds) and starts the renders that are missing; a reply is kept only
-// if it is still wanted. Until it arrives the last render stays on screen, so
-// a resize re-wraps the text without flashing a placeholder.
+// The README is rendered off the UI goroutine, since glamour can take a
+// while on a long document. After every update the screen compares what it
+// shows with what it should show (renderCmds) and starts the render that is
+// missing; a reply is kept only if it is still wanted. Until it arrives the
+// last render stays on screen, so a resize re-wraps the text without
+// flashing a placeholder. The file view does the same for a Markdown file
+// (see file.Model.Work).
 
-// markdownRenderedMsg carries Markdown rendered in the background.
-type markdownRenderedMsg struct {
+// renderKey identifies a rendering of the README: the revision, at which
+// width and for which background. The zero key is nothing.
+type renderKey struct {
+	id    string
+	width int
+	dark  bool
+}
+
+// readmeRenderedMsg carries the README rendered in the background.
+type readmeRenderedMsg struct {
 	key renderKey // what was rendered
 	out string
 	err error
 }
 
-// renderMarkdownCmd renders raw for key: at key.width columns, in the style for
-// key.dark. Each render builds its own glamour renderer, which is not safe for
-// concurrent use.
-func renderMarkdownCmd(key renderKey, raw string) tea.Cmd {
+// renderReadmeCmd renders raw for key: at key.width columns, in the style
+// for key.dark.
+func renderReadmeCmd(key renderKey, raw string) tea.Cmd {
 	return func() tea.Msg {
-		r, err := newMarkdownRenderer(key.width, key.dark)
-		if err != nil {
-			return markdownRenderedMsg{key: key, err: err}
-		}
-		out, err := r.Render(raw)
-		return markdownRenderedMsg{key: key, out: strings.TrimRight(out, "\n"), err: err}
+		out, err := markdown.Render(raw, key.width, key.dark)
+		return readmeRenderedMsg{key: key, out: out, err: err}
 	}
-}
-
-// newMarkdownRenderer is a glamour renderer for a width and background.
-// Images are not displayed; glamour renders them as their alt text and link.
-func newMarkdownRenderer(width int, dark bool) (*glamour.TermRenderer, error) {
-	// Point glamour at our shared palette by name instead of letting it
-	// register its own under the fixed "charm" name, which it does only once
-	// per process (so the first background rendered would win for every later
-	// session) and which the file view needs to match.
-	cfg := glamourstyles.LightStyleConfig
-	if dark {
-		cfg = glamourstyles.DarkStyleConfig
-	}
-	cfg.CodeBlock.Chroma = nil
-	cfg.CodeBlock.Theme = highlight.StyleName(dark)
-	return glamour.NewTermRenderer(
-		glamour.WithStyles(cfg),
-		glamour.WithWordWrap(width),
-	)
-}
-
-// markdownText is a render's output, or a note on why it failed.
-func markdownText(st styles, msg markdownRenderedMsg) string {
-	if msg.err != nil {
-		return st.dim.Render("Failed to render Markdown:\n" + msg.err.Error())
-	}
-	return msg.out
-}
-
-// markdownWidth is the width Markdown is wrapped at: the screen less a column
-// on each side.
-func (m Model) markdownWidth() int {
-	return max(m.width-2, 1)
 }
 
 // renderCmds starts the background work the screen is missing: the README's
-// and the open file's Markdown renders, and the open file's highlight, each
-// for the current revision, width and background. A leftover highlight for
-// something no longer shown is cancelled.
+// render for the current revision, width and background, and the file
+// view's and the diff's jobs.
 func (m *Model) renderCmds() tea.Cmd {
 	if m.closed {
 		return nil
 	}
-	var cmds []tea.Cmd
+	var readme, fil, dif tea.Cmd
 	if want := m.readmeWant(); want != (renderKey{}) && want != m.readmeKey && want != m.readmeDoing {
 		m.readmeDoing = want
-		cmds = append(cmds, renderMarkdownCmd(want, m.readmeRaw))
+		readme = renderReadmeCmd(want, m.readmeRaw)
 	}
-	if want := m.fileMarkdownWant(); want != (renderKey{}) && want != m.file.mdKey && want != m.file.mdDoing {
-		m.file.mdDoing = want
-		cmds = append(cmds, renderMarkdownCmd(want, m.file.raw))
-	}
-	want := m.highlightWant()
-	switch {
-	case want == m.file.color || want == (renderKey{}):
-		if m.highlighting != (renderKey{}) {
-			m.stopHighlight()
-		}
-	case want != m.highlighting:
-		cmds = append(cmds, m.highlightCmd())
-	}
-	switch blame := m.blameWant(); {
-	case blame == "" || m.file.blamed:
-		if m.blaming != "" {
-			m.stopBlame()
-		}
-	case blame != m.blaming:
-		cmds = append(cmds, m.blameCmd())
-	}
-	var work tea.Cmd
-	m.diff, work = m.diff.Work()
-	cmds = append(cmds, work)
-	return tea.Batch(cmds...)
+	m.file, fil = m.file.Work()
+	m.diff, dif = m.diff.Work()
+	return tea.Batch(readme, fil, dif)
 }
 
 // readmeWant is what the README tab should show rendered, or the zero key
@@ -123,7 +69,7 @@ func (m Model) readmeWant() renderKey {
 	if m.rev == "" || m.readmeRev != m.rev || !m.readmeFound || m.readmeErr != nil {
 		return renderKey{}
 	}
-	return renderKey{id: m.rev, width: m.markdownWidth(), dark: m.dark}
+	return renderKey{id: m.rev, width: markdown.Width(m.width), dark: m.dark}
 }
 
 // applyReadme stores a loaded README; renderCmds then renders it.
@@ -138,7 +84,7 @@ func (m *Model) applyReadme(msg readmeLoadedMsg) {
 // applyReadmeRender shows a rendered README, if it is the one wanted now. A
 // new README starts at the top; the same one re-wrapped (a resize, a theme
 // change) keeps the reader's place, proportionally.
-func (m *Model) applyReadmeRender(msg markdownRenderedMsg) {
+func (m *Model) applyReadmeRender(msg readmeRenderedMsg) {
 	if msg.key != m.readmeWant() {
 		return
 	}
@@ -147,7 +93,11 @@ func (m *Model) applyReadmeRender(msg markdownRenderedMsg) {
 		frac = float64(m.readme.YOffset()) / float64(total)
 	}
 	same := m.readmeKey.id == msg.key.id
-	m.readmeLines = strings.Split(markdownText(m.styles, msg), "\n")
+	out := msg.out
+	if msg.err != nil {
+		out = m.styles.dim.Render("Failed to render Markdown:\n" + msg.err.Error())
+	}
+	m.readmeLines = strings.Split(out, "\n")
 	m.readme.SetContentLines(m.readmeLines)
 	if same {
 		m.readme.SetYOffset(int(frac * float64(m.readme.TotalLineCount())))

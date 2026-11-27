@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/go-git/go-billy/v6"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/tests/utils/drive"
@@ -356,7 +357,7 @@ func TestHashBoxBesideRefList(t *testing.T) {
 func TestHistoryDateAtRightEdge(t *testing.T) {
 	m := switchTo(newLinearModel(t), tabHistory)
 	c := m.commits[2]
-	date := c.Committer.When.Format(dateLayout)
+	date := c.Committer.When.Format(text.DateLayout)
 	row := strings.TrimRight(lineWith(m, c.Subject), " ")
 	if !strings.HasSuffix(row, date) || ansi.StringWidth(row) != m.width {
 		t.Errorf("row %q (width %d) does not end with %s at column %d", row, ansi.StringWidth(row), date, m.width)

@@ -78,8 +78,8 @@ func TestDiffFromBlame(t *testing.T) {
 	if m.diff.Commit() != m.rev || lineWith(m, "poem.txt  M") == "" || !strings.Contains(plainView(m), "+line 10 edited") {
 		t.Fatalf("diff %s; want poem.txt open in the newest commit's diff:\n%s", git.ShortHash(m.diff.Commit()), plainView(m))
 	}
-	if m = drive.Press(m, "esc", "esc"); m.diff.IsOpen() || !m.blameShown() || m.file.line != 9 {
-		t.Errorf("after esc esc: diff open %v, blame %v, cursor %d", m.diff.IsOpen(), m.blameShown(), m.file.line)
+	if m = drive.Press(m, "esc", "esc"); m.diff.IsOpen() || !strings.HasPrefix(lineWith(m, "│ line 10"), git.ShortHash(m.rev)) || m.file.Place().Line != 9 {
+		t.Errorf("after esc esc: diff open %v, file %+v:\n%s", m.diff.IsOpen(), m.file.Place(), plainView(m))
 	}
 }
 

@@ -15,9 +15,6 @@ import (
 	"github.com/onee-only/sshtash/internal/git"
 )
 
-// dateLayout is how commit dates are shown in the History tab.
-const dateLayout = "2006-01-02"
-
 // View renders the whole screen at its full size: the header, control row and
 // tab bar on top, the active tab (or the ref picker when open) in the middle,
 // and the key hints at the bottom. Every line is clipped to the screen width.
@@ -60,8 +57,8 @@ func (m Model) tabBarOrFile() string {
 	if m.diff.IsOpen() {
 		return m.diff.Bar(m.fileNotice)
 	}
-	if m.file.path != "" {
-		return m.fileBar()
+	if m.file.IsOpen() {
+		return m.file.Bar(m.fileNotice)
 	}
 	return m.tabBar()
 }
@@ -153,8 +150,8 @@ func (m Model) contentView(height int) string {
 	if m.diff.IsOpen() {
 		return text.Fit(m.diff.View(), height)
 	}
-	if m.file.path != "" {
-		return m.fileView(height)
+	if m.file.IsOpen() {
+		return text.Fit(m.file.View(), height)
 	}
 	switch m.tab {
 	case tabCode:
@@ -364,7 +361,7 @@ func (m Model) commitRow(c git.Commit, active bool) string {
 		marker = m.styles.cursor.Render("> ")
 	}
 	hash := git.ShortHash(c.Hash)
-	date := c.Committer.When.Format(dateLayout)
+	date := c.Committer.When.Format(text.DateLayout)
 
 	more := !active && hasBody(c)
 	// The subject gets what is left after the hash and the date, keeping
@@ -425,12 +422,16 @@ func (m Model) hints() []keyhint.Binding {
 		return m.picker.Hints()
 	case m.git == nil:
 		return []keyhint.Binding{keyhint.Bind("esc/q", "back")}
-	case m.file.finding:
-		return []keyhint.Binding{keyhint.Bind("enter", "find"), keyhint.Bind("esc", "cancel")}
+	case m.file.Finding():
+		return m.file.Hints()
 	case m.diff.IsOpen():
 		return m.diff.Hints()
-	case m.file.path != "":
-		return m.fileHints()
+	case m.file.IsOpen():
+		extra := []keyhint.Binding{keyhint.Bind("b", "branch/tag").Dropped(4)}
+		if m.remoteAddr != "" {
+			extra = append(extra, keyhint.Bind("c", "copy remote").Dropped(5))
+		}
+		return m.file.Hints(extra...)
 	}
 	var hints []keyhint.Binding
 	if m.uninitialized() {

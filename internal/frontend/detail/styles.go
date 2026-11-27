@@ -7,8 +7,8 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/diff"
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/file"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/picker"
-	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
@@ -35,22 +35,14 @@ type styles struct {
 	entryDate lipgloss.Style // commit dates in History, fainter than subjects
 	cursor    lipgloss.Style // the row cursor marker
 
-	filePath    lipgloss.Style // the open file's path, in place of the tab bar
-	lineNumber  lipgloss.Style // the file view's line number gutter
-	blameCursor lipgloss.Style // the blame column on the cursor's line
+	filePath   lipgloss.Style // the open file's path, in place of the tab bar
+	lineNumber lipgloss.Style // the file and diff views' line number gutter
+	file       file.Styles
 
 	diffAdd    lipgloss.Style // an added line, and the count of them
 	diffDelete lipgloss.Style // a deleted line, and the count of them
 	diffHunk   lipgloss.Style // a hunk's "@@" header
 	diff       diff.Styles
-
-	findHit     lipgloss.Style // a match of the file view's find
-	findCurrent lipgloss.Style // the current match
-	findLabel   lipgloss.Style // "find" on the path line, as a banner
-	findQuery   lipgloss.Style // the query on the path line
-	// The escape sequences that open findHit and findCurrent, for painting
-	// a match without lipgloss (see paintASCII).
-	findHitOpen, findCurrentOpen string
 
 	page widget.PageStyles // the History page indicator
 
@@ -115,25 +107,6 @@ func defaultStyles() styles {
 			Foreground(palette.Red),
 		diffHunk: lipgloss.NewStyle().
 			Foreground(accent),
-		blameCursor: lipgloss.NewStyle().
-			Foreground(palette.Bright).
-			Background(accent),
-
-		findHit: lipgloss.NewStyle().
-			Foreground(palette.Bright).
-			Background(subtle),
-		findCurrent: lipgloss.NewStyle().
-			Foreground(palette.Black).
-			Background(palette.Yellow).
-			Bold(true),
-		// A banner like the titles, in blue to tell it from them.
-		findLabel: lipgloss.NewStyle().
-			Foreground(palette.Bright).
-			Background(palette.Label).
-			Bold(true).
-			Padding(0, 1),
-		findQuery: lipgloss.NewStyle().
-			Foreground(palette.Bright),
 
 		page: widget.PageStyles{
 			Active:   lipgloss.NewStyle().Foreground(palette.Bright),
@@ -145,7 +118,28 @@ func defaultStyles() styles {
 		dim: lipgloss.NewStyle().
 			Foreground(subtle),
 	}
-	s.findHitOpen, s.findCurrentOpen = text.SGROpen(s.findHit), text.SGROpen(s.findCurrent)
+	s.file = file.Styles{
+		Note: s.dim, Path: s.filePath, Rule: s.tabRule, LineNumber: s.lineNumber,
+		BlameCursor: lipgloss.NewStyle().
+			Foreground(palette.Bright).
+			Background(accent),
+		Hash: s.hash, Author: s.entryFile, Date: s.entryDate,
+		FindHit: lipgloss.NewStyle().
+			Foreground(palette.Bright).
+			Background(subtle),
+		FindCurrent: lipgloss.NewStyle().
+			Foreground(palette.Black).
+			Background(palette.Yellow).
+			Bold(true),
+		// A banner like the titles, in blue to tell it from them.
+		FindLabel: lipgloss.NewStyle().
+			Foreground(palette.Bright).
+			Background(palette.Label).
+			Bold(true).
+			Padding(0, 1),
+		FindQuery: lipgloss.NewStyle().
+			Foreground(palette.Bright),
+	}
 	s.picker = picker.Styles{
 		Box: lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).

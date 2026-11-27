@@ -18,6 +18,9 @@ import (
 // TabWidth is the tab stop width text is expanded to.
 const TabWidth = 4
 
+// DateLayout is how commit dates are shown.
+const DateLayout = "2006-01-02"
+
 // MinPathWidth is the least of a path that a line cutting it keeps.
 const MinPathWidth = 8
 

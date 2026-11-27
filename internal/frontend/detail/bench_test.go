@@ -5,13 +5,10 @@ package detail
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/go-git/go-billy/v6"
 
-	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
-	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
@@ -56,38 +53,6 @@ func BenchmarkKeypress(b *testing.B) {
 		b.Run(c.name+"/view", func(b *testing.B) {
 			for b.Loop() {
 				_ = m.View()
-			}
-		})
-	}
-}
-
-// BenchmarkReadContent measures preparing a large text file for display (its
-// lines and language), which runs in the file view's load command.
-func BenchmarkReadContent(b *testing.B) {
-	const line = "\tif x := compute(a, b); x > limit {\t// tabs to expand\n"
-	data := []byte(strings.Repeat(line, (900<<10)/len(line)))
-	f := browse.File{Kind: browse.Text, Size: len(data), Data: data}
-	b.SetBytes(int64(len(data)))
-	for b.Loop() {
-		readContent("key", "big.go", f, nil)
-	}
-}
-
-// BenchmarkFindHits searches about 900 KiB of source, the size of the largest
-// file shown, for a query that matches nowhere (the whole text is read) and
-// one that matches on every line (stopping at findLimit).
-func BenchmarkFindHits(b *testing.B) {
-	const line = "    if x := compute(a, b); x > limit {    // tabs expanded\n"
-	lines := text.Lines(strings.Repeat(line, (900<<10)/len(line)))
-	for _, c := range []struct{ name, q string }{
-		{"none/ascii-fold", "nowhere"},
-		{"none/case", "Nowhere"},
-		{"none/unicode-fold", "nöwhere"},
-		{"every-line", "limit"},
-	} {
-		b.Run(c.name, func(b *testing.B) {
-			for b.Loop() {
-				findHits(lines, c.q)
 			}
 		})
 	}
