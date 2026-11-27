@@ -10,7 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
-	"github.com/onee-only/sshtash/internal/frontend/keyhint"
+	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
 )
@@ -41,10 +41,10 @@ func (m Model) View() string {
 // no refs.
 func (m Model) uninitializedView() string {
 	header := m.headerView()
-	footer := m.footerView()
-	h := max(m.height-lipgloss.Height(header)-lipgloss.Height(footer)-2, 1)
+	hints := m.footerView()
+	h := max(m.height-lipgloss.Height(header)-lipgloss.Height(hints)-2, 1)
 	note := m.styles.dim.Render("This repository is not initialized.")
-	return stack(header, "", text.Fit(note, h), "", footer)
+	return stack(header, "", text.Fit(note, h), "", hints)
 }
 
 // topView stacks the header, control row and tab bar.
@@ -191,12 +191,7 @@ func (m Model) screenStatus() (string, bool) {
 // with help expanded ("?") they are all shown, over as many lines as they
 // need.
 func (m Model) footerView() string {
-	hints := m.hints()
-	line, cut := m.styles.keys.Fit(m.maxWidth(), keyhint.Bind("?", "more"), hints...)
-	if cut && m.helpOpen {
-		return m.styles.keys.Wrap(m.maxWidth(), append(hints, keyhint.Bind("?", "less"))...)
-	}
-	return line
+	return m.footer.View(m.hints()...)
 }
 
 // hints are the key hints for the screen's state. Their Drop ranks order

@@ -19,8 +19,8 @@ import (
 	"github.com/go-git/go-billy/v6/memfs"
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/file"
-	"github.com/onee-only/sshtash/internal/frontend/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/highlight"
+	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/tests/utils/drive"

@@ -26,7 +26,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
-	"github.com/onee-only/sshtash/internal/frontend/keyhint"
+	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
 )

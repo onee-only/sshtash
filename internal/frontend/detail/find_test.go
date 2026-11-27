@@ -25,8 +25,8 @@ func findFor(m Model, q string) Model {
 // pastes.
 func TestFindInputTakesText(t *testing.T) {
 	m := drive.Press(openPath(t, newFileKindsModel(t), "src/main.go"), ":", "?", "q", "b", "c", "tab")
-	if m.helpOpen || m.closed || m.picker.IsOpen() || m.tab != tabCode || !strings.Contains(lineWith(m, "/src/main.go"), "find  ?qbc") {
-		t.Errorf("help %v, closed %v, picker %v, path line %q; want every key typed", m.helpOpen, m.closed, m.picker.IsOpen(), lineWith(m, "/src/main.go"))
+	if m.footer.Expanded() || m.closed || m.picker.IsOpen() || m.tab != tabCode || !strings.Contains(lineWith(m, "/src/main.go"), "find  ?qbc") {
+		t.Errorf("help %v, closed %v, picker %v, path line %q; want every key typed", m.footer.Expanded(), m.closed, m.picker.IsOpen(), lineWith(m, "/src/main.go"))
 	}
 	m, _ = m.Update(tea.PasteMsg{Content: "x\ny"})
 	if !strings.Contains(lineWith(m, "/src/main.go"), "find  ?qbcx y") {

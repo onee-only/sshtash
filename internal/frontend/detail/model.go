@@ -32,6 +32,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/components/footer"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/code"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/diff"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/file"
@@ -100,8 +101,8 @@ type Model struct {
 	remoteAddr string // clone address copied with "c"; "" when unknown
 	dark       bool   // terminal background, selects the Markdown and highlight styles
 	styles     styles
-	closed     bool // the user left the screen; no more background work starts
-	helpOpen   bool // show every key hint, not only those that fit one line
+	closed     bool         // the user left the screen; no more background work starts
+	footer     footer.Model // the key hints, folded behind "? more" or expanded
 
 	req requests // latest request id of each kind
 
@@ -173,6 +174,7 @@ func New(ctx context.Context, repo metadata.Repo, open Opener, remoteAddr string
 		picker:     picker.New(ctx, defaultStyles().picker),
 		history:    history.New(ctx, defaultStyles().history),
 		code:       code.New(ctx, defaultStyles().code),
+		footer:     footer.New(defaultStyles().keys),
 	}
 }
 
@@ -405,7 +407,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "c":
 		return m.copyRemote()
 	case "?":
-		m.helpOpen = !m.helpOpen
+		m.footer = m.footer.Toggle()
 		return m, nil
 	}
 	if m.git == nil || m.uninitialized() {
@@ -691,6 +693,7 @@ func (m *Model) ensureTabLoaded() tea.Cmd {
 // measures the short rows above and below the content by rendering them, but
 // renders the header (whose description wraps) only when the width changes.
 func (m *Model) layout() {
+	m.footer = m.footer.SetWidth(m.width)
 	if m.width <= 0 || m.height <= 0 {
 		return
 	}

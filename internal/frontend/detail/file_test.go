@@ -253,7 +253,7 @@ func TestFooterFitsAndExpands(t *testing.T) {
 // TestHelpKeyTypedInHashBox checks ? is text while a commit hash is typed.
 func TestHelpKeyTypedInHashBox(t *testing.T) {
 	m := drive.Press(newFileKindsModel(t), "b", ":", "?")
-	if box := ansi.Strip(m.picker.View()); m.helpOpen || !m.picker.Typing() || !strings.Contains(box, "?") {
-		t.Errorf("help open %v, typing %v, picker:\n%s\nwant ? typed into the box", m.helpOpen, m.picker.Typing(), box)
+	if box := ansi.Strip(m.picker.View()); m.footer.Expanded() || !m.picker.Typing() || !strings.Contains(box, "?") {
+		t.Errorf("help open %v, typing %v, picker:\n%s\nwant ? typed into the box", m.footer.Expanded(), m.picker.Typing(), box)
 	}
 }

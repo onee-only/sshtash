@@ -16,7 +16,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/onee-only/sshtash/internal/frontend/keyhint"
+	"github.com/onee-only/sshtash/internal/frontend/components/footer"
+	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/metadata"
 )
 
@@ -63,9 +64,9 @@ type Model struct {
 	sort  sortMode
 	query string // the active filter query, empty when unfiltered
 
-	filtering    bool            // whether the inline search input is active
-	filter       textinput.Model // search query input, shown above the footer
-	helpExpanded bool            // whether the footer shows the full key map
+	filtering bool            // whether the inline search input is active
+	filter    textinput.Model // search query input, shown above the footer
+	footer    footer.Model    // the key hints, folded or showing the full key map
 
 	width  int
 	height int
@@ -105,6 +106,7 @@ func newModel(loader Loader, now func() time.Time) Model {
 		list:    l,
 		loading: true,
 		filter:  ti,
+		footer:  footer.New(st.keys),
 	}
 }
 
@@ -153,6 +155,7 @@ func (m Model) IsFiltering() bool {
 func (m *Model) SetSize(width, height int) {
 	m.width = width
 	m.height = height
+	m.footer = m.footer.SetWidth(width)
 	m.relayout()
 }
 
@@ -220,7 +223,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, m.filter.Focus()
 		case "?":
 			// Toggle the expanded key map, which changes the footer height.
-			m.helpExpanded = !m.helpExpanded
+			m.footer = m.footer.Toggle()
 			m.relayout()
 			return m, nil
 		case "r":
@@ -367,12 +370,7 @@ func (m Model) pageIndicator() string {
 // least useful behind "? more" when they do not all fit, or with help
 // expanded ("?") all of them, over as many lines as they need.
 func (m Model) footerView() string {
-	width := max(m.width, 1)
-	line, cut := m.styles.keys.Fit(width, keyhint.Bind("?", "more"), hints...)
-	if cut && m.helpExpanded {
-		line = m.styles.keys.Wrap(width, append(hints, keyhint.Bind("?", "less"))...)
-	}
-	return lipgloss.PlaceHorizontal(m.width, lipgloss.Center, line)
+	return lipgloss.PlaceHorizontal(m.width, lipgloss.Center, m.footer.View(hints...))
 }
 
 // hints are the list's key hints. Their Drop ranks order which are left out
