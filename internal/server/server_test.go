@@ -14,10 +14,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/vt"
 	"github.com/go-git/go-billy/v6"
 	"github.com/go-git/go-billy/v6/memfs"
 	gossh "golang.org/x/crypto/ssh"
@@ -119,16 +121,31 @@ func (f *fixture) session(t *testing.T) (*gossh.Session, *gossh.Client) {
 	return sess, client
 }
 
-// terminal is the client side of a TUI session: what the server drew, and
-// keys to send it.
+// terminal is the client side of a TUI session: a terminal emulator that
+// draws what the server sends and answers its queries, as the user's
+// terminal would, and keys to send it.
 type terminal struct {
-	keys io.Writer
+	vt   *vt.SafeEmulator
+	keys *lockedWriter // the session's stdin: keys and the emulator's answers
 
 	mu     sync.Mutex
-	out    []byte
-	seen   int           // how much of out earlier waits have matched
-	update chan struct{} // signalled whenever out grows or ends
+	sent   []byte        // everything the server sent
+	update chan struct{} // signalled whenever the server sends more, or ends
 	ended  bool
+	done   chan struct{} // closed once the server's output has ended
+}
+
+// lockedWriter serialises the writes of the keys and of the emulator's
+// answers.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // openTUI starts the TUI in a 120x40 terminal.
@@ -146,20 +163,38 @@ func (f *fixture) openTUI(t *testing.T) (*gossh.Session, *gossh.Client, *termina
 	if err != nil {
 		t.Fatal(err)
 	}
-	term := &terminal{keys: keys, update: make(chan struct{}, 1)}
+	term := &terminal{
+		vt:     vt.NewSafeEmulator(120, 40),
+		keys:   &lockedWriter{w: keys},
+		update: make(chan struct{}, 1),
+		done:   make(chan struct{}),
+	}
 	go term.read(out)
+	var stop atomic.Bool
+	go term.answer(&stop)
+	t.Cleanup(func() {
+		_ = sess.Close()
+		<-term.done
+		// The emulator cannot be closed while it is read from (its Close
+		// races with Read), so answer is woken to see it should stop.
+		stop.Store(true)
+		_, _ = term.vt.InputPipe().Write([]byte{0})
+	})
 	if err := sess.Shell(); err != nil {
 		t.Fatalf("shell: %v", err)
 	}
 	return sess, client, term
 }
 
+// read feeds what the server sends to the emulator.
 func (term *terminal) read(r io.Reader) {
+	defer close(term.done)
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := r.Read(buf)
+		_, _ = term.vt.Write(buf[:n])
 		term.mu.Lock()
-		term.out = append(term.out, buf[:n]...)
+		term.sent = append(term.sent, buf[:n]...)
 		term.ended = err != nil
 		term.mu.Unlock()
 		select {
@@ -172,6 +207,19 @@ func (term *terminal) read(r io.Reader) {
 	}
 }
 
+// answer sends the emulator's answers to the server's queries, until stop is
+// set and the emulator has something more to read.
+func (term *terminal) answer(stop *atomic.Bool) {
+	buf := make([]byte, 4<<10)
+	for {
+		n, err := term.vt.Read(buf)
+		if err != nil || stop.Load() {
+			return
+		}
+		_, _ = term.keys.Write(buf[:n]) // fails once the session is over
+	}
+}
+
 func (term *terminal) press(t *testing.T, keys string) {
 	t.Helper()
 	if _, err := io.WriteString(term.keys, keys); err != nil {
@@ -179,43 +227,60 @@ func (term *terminal) press(t *testing.T, keys string) {
 	}
 }
 
-// waitFor waits until the server has drawn every one of texts since the last
-// wait matched. Text is compared without escapes and spaces: the renderer
-// moves the cursor over runs of blanks rather than drawing them.
-func (term *terminal) waitFor(t *testing.T, texts ...string) {
+// resize resizes the terminal, as a user resizing their window does.
+func (term *terminal) resize(t *testing.T, sess *gossh.Session, width, height int) {
+	t.Helper()
+	term.vt.Resize(width, height)
+	if err := sess.WindowChange(height, width); err != nil {
+		t.Fatalf("resize: %v", err)
+	}
+}
+
+// screen is the text on the terminal's screen, a line per row.
+func (term *terminal) screen() string {
+	return ansi.Strip(term.vt.Render())
+}
+
+// waitFor waits until the screen shows every one of texts, and none of
+// gone (when given): what the screen shows at once, not what was drawn at
+// some point.
+func (term *terminal) waitFor(t *testing.T, texts []string, gone ...string) {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
 	for {
-		term.mu.Lock()
-		got := strings.Join(strings.Fields(ansi.Strip(string(term.out[term.seen:]))), "")
-		found := true
+		screen := term.screen()
+		ok := true
 		for _, text := range texts {
-			found = found && strings.Contains(got, strings.Join(strings.Fields(text), ""))
+			ok = ok && strings.Contains(screen, text)
 		}
-		ended := term.ended
-		if found {
-			term.seen = len(term.out)
+		for _, text := range gone {
+			ok = ok && !strings.Contains(screen, text)
 		}
-		term.mu.Unlock()
-		if found {
+		if ok {
 			return
 		}
+		term.mu.Lock()
+		ended := term.ended
+		term.mu.Unlock()
 		if ended {
-			t.Fatalf("session ended before %q was drawn", texts)
+			t.Fatalf("session ended before the screen showed %q without %q:\n%s", texts, gone, screen)
 		}
 		select {
 		case <-term.update:
 		case <-deadline:
-			t.Fatalf("%q not drawn within 5s; drew %q", texts, got)
+			t.Fatalf("the screen did not show %q without %q within 5s:\n%s", texts, gone, screen)
 		}
 	}
 }
+
+// shows is the texts waitFor waits for.
+func shows(texts ...string) []string { return texts }
 
 // raw is everything the server sent.
 func (term *terminal) raw() string {
 	term.mu.Lock()
 	defer term.mu.Unlock()
-	return string(term.out)
+	return string(term.sent)
 }
 
 // waitEnd waits for sess to end and returns its error.
@@ -238,14 +303,15 @@ func TestTUI(t *testing.T) {
 	f := start(t)
 	sess, _, term := f.openTUI(t)
 
-	term.waitFor(t, "TTY diagnostics", "xterm-256color", "120×40")
+	// The emulator answers the screen's queries, as a terminal would.
+	term.waitFor(t, shows("TTY diagnostics", "xterm-256color", "120×40", "Background      dark"), "(querying…)")
 
 	term.press(t, "\r")
-	term.waitFor(t, "Repositories", "the team/linear fixture", "the tagged fixture")
+	term.waitFor(t, shows("Repositories", "the team/linear fixture", "the tagged fixture"), "TTY diagnostics")
 
 	// The catalog lists in its own order, so team/linear is selected.
 	term.press(t, "\r")
-	term.waitFor(t, "print greeting")
+	term.waitFor(t, shows("print greeting"), "the tagged fixture")
 
 	// c copies the clone address to the client's clipboard (OSC 52).
 	term.press(t, "c")
@@ -259,25 +325,22 @@ func TestTUI(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	if err := sess.WindowChange(20, 60); err != nil {
-		t.Fatalf("resize: %v", err)
-	}
-	term.waitFor(t, "Terminal too small", "have 60×20")
-	if err := sess.WindowChange(40, 120); err != nil {
-		t.Fatalf("resize: %v", err)
-	}
-	term.waitFor(t, "print greeting")
+	term.resize(t, sess, 60, 20)
+	term.waitFor(t, shows("Terminal too small", "have 60×20"), "print greeting")
+	term.resize(t, sess, 120, 40)
+	term.waitFor(t, shows("print greeting"), "Terminal too small")
 
 	// Back to the index, to the hello screen, and out.
 	term.press(t, "q")
-	term.waitFor(t, "Repositories")
+	term.waitFor(t, shows("Repositories"), "print greeting")
 	term.press(t, "q")
-	term.waitFor(t, "TTY diagnostics")
+	term.waitFor(t, shows("TTY diagnostics"), "Repositories")
 	term.press(t, "q")
 	if err := waitEnd(t, sess); err != nil {
 		t.Errorf("session ended with %v, want a clean exit", err)
 	}
-	if !strings.Contains(term.raw(), ansi.ResetModeAltScreenSaveCursor) {
+	<-term.done
+	if term.vt.IsAltScreen() {
 		t.Error("the terminal was left in the alternate screen")
 	}
 }
@@ -288,7 +351,7 @@ func TestTUI(t *testing.T) {
 func TestShutdownEndsTUI(t *testing.T) {
 	f := start(t)
 	sess, client, term := f.openTUI(t)
-	term.waitFor(t, "TTY diagnostics")
+	term.waitFor(t, shows("TTY diagnostics"))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -300,7 +363,8 @@ func TestShutdownEndsTUI(t *testing.T) {
 	if d := time.Since(begun); d > 2*time.Second {
 		t.Errorf("the session took %v to end", d)
 	}
-	if !strings.Contains(term.raw(), ansi.ResetModeAltScreenSaveCursor) {
+	<-term.done
+	if term.vt.IsAltScreen() {
 		t.Error("the terminal was left in the alternate screen")
 	}
 	_ = client.Close()
@@ -314,7 +378,7 @@ func TestShutdownEndsTUI(t *testing.T) {
 func TestShutdownTimesOut(t *testing.T) {
 	f := start(t)
 	_, client, term := f.openTUI(t)
-	term.waitFor(t, "TTY diagnostics")
+	term.waitFor(t, shows("TTY diagnostics"))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
