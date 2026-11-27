@@ -9,8 +9,8 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
-	"github.com/onee-only/sshtash/internal/frontend/util/palette"
-	"github.com/onee-only/sshtash/internal/frontend/util/widget"
+	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
+	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 )
 
 // styles holds all styling for the detail screen.

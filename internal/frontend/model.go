@@ -17,7 +17,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/frontend/hello"
 	"github.com/onee-only/sshtash/internal/frontend/index"
-	"github.com/onee-only/sshtash/internal/frontend/util/palette"
+	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 	"github.com/onee-only/sshtash/internal/metadata"
 )
 

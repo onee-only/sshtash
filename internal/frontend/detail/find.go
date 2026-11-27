@@ -18,7 +18,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/onee-only/sshtash/internal/frontend/util/widget"
+	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 )
 
 // The file view can find text in the file shown as source. ":" opens an input

@@ -15,7 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/go-git/go-billy/v6"
 
-	"github.com/onee-only/sshtash/internal/frontend/util/highlight"
+	"github.com/onee-only/sshtash/internal/frontend/utils/highlight"
 
 	"github.com/onee-only/sshtash/internal/metadata"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"

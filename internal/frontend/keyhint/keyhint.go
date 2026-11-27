@@ -15,7 +15,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/onee-only/sshtash/internal/frontend/util/palette"
+	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 )
 
 // Binding is a key (or several, as "↑/k") and what it does.

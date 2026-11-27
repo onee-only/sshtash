@@ -19,7 +19,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/onee-only/sshtash/internal/frontend/util/palette"
+	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 )
 
 // DoneMsg is emitted when the user accepts the diagnostics screen (enter). The

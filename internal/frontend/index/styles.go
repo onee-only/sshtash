@@ -7,8 +7,8 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
-	"github.com/onee-only/sshtash/internal/frontend/util/palette"
-	"github.com/onee-only/sshtash/internal/frontend/util/widget"
+	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
+	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 )
 
 // itemStyles bundles the lipgloss styles used to render a single row.

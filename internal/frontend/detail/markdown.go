@@ -11,7 +11,7 @@ import (
 	"github.com/charmbracelet/glamour"
 	glamourstyles "github.com/charmbracelet/glamour/styles"
 
-	"github.com/onee-only/sshtash/internal/frontend/util/highlight"
+	"github.com/onee-only/sshtash/internal/frontend/utils/highlight"
 	"github.com/onee-only/sshtash/internal/git"
 )
 
