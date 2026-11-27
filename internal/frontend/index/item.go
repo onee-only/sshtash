@@ -31,13 +31,13 @@ func (i item) Description() string { return strings.TrimSpace(i.repo.Description
 // FilterValue implements list.Item. Filtering matches on the repo name.
 func (i item) FilterValue() string { return i.repo.Name }
 
-// updatedString is the "upd: <rel> ago" string shown on the right, or "" when
-// the update time is unknown.
-func (i item) updatedString() string {
+// updatedString is the "upd: <rel> ago" string shown on the right, as of now,
+// or "" when the update time is unknown.
+func (i item) updatedString(now time.Time) string {
 	if i.repo.LastUpdate.IsZero() {
 		return ""
 	}
-	return "upd: " + relTime(time.Since(i.repo.LastUpdate))
+	return "upd: " + relTime(now.Sub(i.repo.LastUpdate))
 }
 
 // createdString is the "(YYYY-MM-DD)" creation date shown next to the title, or
@@ -97,9 +97,10 @@ const descGutter = 8
 // the metaWidth column; the second is the dimmed description.
 type delegate struct {
 	styles styles
+	now    func() time.Time // the clock update times are told by
 }
 
-func newDelegate(s styles) delegate { return delegate{styles: s} }
+func newDelegate(s styles, now func() time.Time) delegate { return delegate{styles: s, now: now} }
 
 func (d delegate) Height() int  { return 2 }
 func (d delegate) Spacing() int { return 1 }
@@ -175,7 +176,7 @@ func (d delegate) Render(w io.Writer, m list.Model, index int, listItem list.Ite
 	// Right column: the update time on the title line, right-aligned.
 	right := lipgloss.JoinVertical(
 		lipgloss.Right,
-		st.updated.Align(lipgloss.Right).Width(metaW).Render(it.updatedString()),
+		st.updated.Align(lipgloss.Right).Width(metaW).Render(it.updatedString(d.now())),
 		"",
 	)
 

@@ -9,6 +9,7 @@ package index
 
 import (
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/list"
 	"charm.land/bubbles/v2/textinput"
@@ -72,9 +73,14 @@ type Model struct {
 
 // New builds a repo list screen backed by loader.
 func New(loader Loader) Model {
+	return newModel(loader, time.Now)
+}
+
+// newModel is New with the clock relative times are told by.
+func newModel(loader Loader, now func() time.Time) Model {
 	st := defaultStyles()
 
-	l := list.New(nil, newDelegate(st), 0, 0)
+	l := list.New(nil, newDelegate(st, now), 0, 0)
 	// Model composes and draws the title line itself (heading left, sort
 	// indicator flush right) so the sort indicator can reach the edge, which
 	// the list's own title bar prevents by reserving a status-message gap.
