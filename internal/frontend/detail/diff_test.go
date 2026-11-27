@@ -46,8 +46,10 @@ func diffCursorOn(t *testing.T, m Model, p string) Model {
 func TestDiffList(t *testing.T) {
 	m := diffFromHistory(t, newChangeKindsModel(t))
 	head := m.commits[0]
-	if bar := lineWith(m, git.ShortHash(head.Hash)); !strings.Contains(bar, head.Subject) {
-		t.Errorf("diff bar = %q, want the commit's subject", bar)
+	parent := m.commits[1]
+	want := "parent " + git.ShortHash(parent.Hash) + " → master " + git.ShortHash(head.Hash)
+	if bar := strings.TrimRight(lineWith(m, "→"), " "); bar != want {
+		t.Errorf("diff bar = %q, want %q (no subject)", bar, want)
 	}
 	for _, want := range []struct{ row, stat string }{
 		{"A  added.txt", "+1"},
@@ -80,8 +82,11 @@ func TestDiffFile(t *testing.T) {
 			t.Errorf("diff lacks %q:\n%s", want, view)
 		}
 	}
-	if bar := lineWith(m, "poem.txt  M"); !strings.HasPrefix(bar, git.ShortHash(m.diff.commit)) || !strings.Contains(bar, "+2 −2  5/6") {
-		t.Errorf("diff bar = %q, want the commit, the file, its counts and its place", bar)
+	if bar := lineWith(m, "poem.txt  M"); !strings.HasPrefix(bar, "poem.txt  M  +2 −2  5/6") {
+		t.Errorf("diff bar = %q, want the file, its counts and its place", bar)
+	}
+	if bar := lineWith(m, "→"); !strings.Contains(bar, "→ master "+git.ShortHash(m.diff.commit)) {
+		t.Errorf("diff bar = %q, want what is compared above the file", bar)
 	}
 
 	if m = press(m, "n"); !strings.Contains(plainView(m), "Subproject commit "+git_util.ChangeKindsSubmoduleAfter) {
@@ -130,7 +135,7 @@ func TestDiffFocusUnchanged(t *testing.T) {
 	if m.diff.open || !m.diff.listed {
 		t.Fatalf("open %v listed %v, want the list", m.diff.open, m.diff.listed)
 	}
-	if bar := lineWith(m, "README.md is not changed in "+git.ShortHash(m.rev)); !strings.HasPrefix(bar, git.ShortHash(m.rev)) {
+	if bar := lineWith(m, "README.md is not changed here."); !strings.Contains(bar, "→ master "+git.ShortHash(m.rev)) {
 		t.Errorf("diff bar = %q, want the commit and a note", bar)
 	}
 }
@@ -203,16 +208,16 @@ func TestDiffCompare(t *testing.T) {
 	if m.pickerOpen || m.diff.base.Full == "" || rowsOf(m) != "A widget.txt" {
 		t.Fatalf("compare: picker %v, base %q, rows %q; want only the feature's file", m.pickerOpen, main, rowsOf(m))
 	}
-	bar := lineWith(m, main+"...feature/widget")
-	if !strings.Contains(bar, "from merge base "+git.ShortHash(m.diff.cmp.Base)+" · 1 file") {
-		t.Errorf("bar = %q, want the merge base and the count", bar)
+	want := "merge base " + git.ShortHash(m.diff.cmp.Base) + " of " + main + " → feature/widget " + git.ShortHash(m.diff.commit) + "  1 file"
+	if bar := lineWith(m, "→"); !strings.HasPrefix(bar, want) {
+		t.Errorf("bar = %q, want %q", bar, want)
 	}
 	if footer := lineWith(m, "esc/q commit"); !strings.Contains(footer, ". direct") || !strings.Contains(footer, "b base") {
 		t.Errorf("hints = %q", footer)
 	}
 
 	m = press(m, ".")
-	if !m.diff.twoDot || rowsOf(m) != "M app.txt, A widget.txt" || lineWith(m, main+"..feature/widget  2 files") == "" {
+	if !m.diff.twoDot || rowsOf(m) != "M app.txt, A widget.txt" || !strings.HasPrefix(lineWith(m, "→"), main+" "+git.ShortHash(m.diff.cmp.Base)+" → feature/widget") {
 		t.Errorf("direct: rows %q:\n%s", rowsOf(m), plainView(m))
 	}
 	if footer := lineWith(m, "esc/q commit"); !strings.Contains(footer, ". from merge base") {
@@ -242,8 +247,8 @@ func TestDiffCompareHash(t *testing.T) {
 	if m.pickerOpen || m.diff.base.Name != base || rowsOf(m) != "A widget.txt" {
 		t.Fatalf("hash base: picker %v, base %q, rows %q", m.pickerOpen, m.diff.base.Name, rowsOf(m))
 	}
-	if bar := lineWith(m, base+"...feature/widget"); !strings.HasSuffix(strings.TrimRight(bar, " "), "  1 file") {
-		t.Errorf("bar = %q, want no merge base note for an ancestor", bar)
+	if bar := lineWith(m, "→"); !strings.HasPrefix(bar, base+" → feature/widget") || !strings.HasSuffix(strings.TrimRight(bar, " "), "  1 file") {
+		t.Errorf("bar = %q, want the ancestor itself compared from", bar)
 	}
 	if footer := lineWith(m, "esc/q commit"); strings.Contains(footer, ". ") {
 		t.Errorf("hints offer a toggle for an ancestor: %q", footer)
@@ -253,5 +258,13 @@ func TestDiffCompareHash(t *testing.T) {
 	}
 	if m = press(m, "b", "esc"); m.pickerOpen || m.diff.base.Name != base {
 		t.Errorf("esc in the picker: open %v, base %q; want the comparison kept", m.pickerOpen, m.diff.base.Name)
+	}
+}
+
+// TestDiffBarRoot checks a root commit's diff is shown as from an empty tree.
+func TestDiffBarRoot(t *testing.T) {
+	m := press(switchTo(newChangeKindsModel(t), tabHistory), "j", "d")
+	if bar := strings.TrimRight(lineWith(m, "→"), " "); bar != "empty tree → "+git.ShortHash(m.diff.commit) {
+		t.Errorf("diff bar = %q, want from an empty tree", bar)
 	}
 }
