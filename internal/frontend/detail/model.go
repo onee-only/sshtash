@@ -111,8 +111,9 @@ type Model struct {
 	rev       string
 	tipCommit *git.Commit
 	tipErr    error
-	noHead    bool  // HEAD does not lead to a commit (an empty repo or a dangling HEAD)
-	headErr   error // HEAD could not be read at all
+	headRef   git.Ref // the ref HEAD names, once read
+	noHead    bool    // HEAD does not lead to a commit (an empty repo or a dangling HEAD)
+	headErr   error   // HEAD could not be read at all
 
 	tab tab
 
@@ -123,6 +124,7 @@ type Model struct {
 	tags         []git.Ref
 	picker       refPicker
 	pickerOpen   bool
+	pickerBase   bool // the picker chooses the diff's base rather than a revision
 	pickerScroll int
 
 	// Commit hash entry in the picker (":"): the input, whether it is open,
@@ -285,6 +287,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		switch {
 		case msg.err == nil:
+			m.headRef = msg.ref
 			return m.selectRef(msg.ref)
 		case errors.Is(msg.err, git.ErrNoHead):
 			m.noHead = true
@@ -301,7 +304,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.refsLoaded = true
 		m.branches, m.tags, m.refsErr = msg.branches, msg.tags, msg.err
 		if m.pickerOpen {
-			m.picker = newRefPicker(m.branches, m.tags, m.ref.Full)
+			m.picker = newRefPicker(m.branches, m.tags, m.pickerSeed())
 		}
 		return m.fallbackRef()
 
@@ -390,7 +393,11 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			m.hashErr = msg.err
 			return m, nil
 		}
+		base := m.pickerBase
 		m = m.closePicker()
+		if base {
+			return m.compareWith(git.CommitRef(msg.commit.Hash))
+		}
 		return m.jumpTo(git.CommitRef(msg.commit.Hash))
 
 	case tea.KeyPressMsg:
@@ -526,8 +533,12 @@ func (m Model) handlePickerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m, m.hashInput.Focus()
 	case "enter", "space":
 		ref, ok := m.picker.selected()
+		base := m.pickerBase
 		m = m.closePicker()
-		if ok {
+		switch {
+		case ok && base:
+			return m.compareWith(ref)
+		case ok:
 			return m.jumpTo(ref)
 		}
 		return m, nil
@@ -557,16 +568,37 @@ func (m Model) handleHashKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 
 // openPicker builds and opens the ref dropdown, seeded on the current ref.
 func (m Model) openPicker() (Model, tea.Cmd) {
-	m.picker = newRefPicker(m.branches, m.tags, m.ref.Full)
-	m.pickerOpen = true
+	m.pickerOpen, m.pickerBase = true, false
+	m.picker = newRefPicker(m.branches, m.tags, m.pickerSeed())
 	m.pickerScroll = 0
 	return m, nil
+}
+
+// openComparePicker opens the ref dropdown to choose what the open diff's
+// commit is compared against, seeded on the current base, else on HEAD's
+// ref (most often the default branch).
+func (m Model) openComparePicker() (Model, tea.Cmd) {
+	m, cmd := m.openPicker()
+	m.pickerBase = true
+	m.picker = newRefPicker(m.branches, m.tags, m.pickerSeed())
+	return m, cmd
+}
+
+// pickerSeed is the full name of the ref the picker's cursor starts on.
+func (m Model) pickerSeed() string {
+	switch {
+	case !m.pickerBase:
+		return m.ref.Full
+	case m.diff.base.Full != "":
+		return m.diff.base.Full
+	}
+	return m.headRef.Full
 }
 
 // closePicker closes the dropdown, abandoning any hash being typed or looked
 // up.
 func (m Model) closePicker() Model {
-	m.pickerOpen = false
+	m.pickerOpen, m.pickerBase = false, false
 	return m.stopHashInput()
 }
 

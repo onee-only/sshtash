@@ -43,10 +43,10 @@ type Git interface {
 	// file view's blame column). ctx is cancelled when the file is no
 	// longer shown.
 	Blame(ctx context.Context, rev, path string) ([]git.BlameHunk, error)
-	// Changes lists the files a commit changed, and FileDiff diffs one of
-	// them (the diff view). ctx is cancelled when the diff is no longer
-	// shown.
-	Changes(ctx context.Context, rev string) ([]git.Change, error)
+	// Compare lists the files changed between two commits (or a commit
+	// and its parent), and FileDiff diffs one of them (the diff view). ctx
+	// is cancelled when the diff is no longer shown.
+	Compare(ctx context.Context, base, head string, mergeBase bool) (git.Comparison, error)
 	FileDiff(ctx context.Context, c git.Change, maxSize int64) (git.FileDiff, error)
 }
 

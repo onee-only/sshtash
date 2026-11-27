@@ -219,13 +219,16 @@ func (m Model) pickerView() string {
 // the picker's border.
 func (m Model) pickerRefLines() []string {
 	var body []string
+	if m.pickerBase {
+		body = append(body, m.styles.pickerHeader.Render("Compare "+git.ShortHash(m.diff.commit)+" against"), "")
+	}
 	switch {
 	case !m.refsLoaded:
-		body = []string{m.styles.dim.Render("loading branches and tags…")}
+		body = append(body, m.styles.dim.Render("loading branches and tags…"))
 	case m.picker.empty() && m.refsErr != nil:
-		body = []string{m.styles.dim.Render("Failed to list refs:\n" + m.refsErr.Error())}
+		body = append(body, m.styles.dim.Render("Failed to list refs:\n"+m.refsErr.Error()))
 	case m.picker.empty():
-		body = []string{m.styles.dim.Render("no branches or tags")}
+		body = append(body, m.styles.dim.Render("no branches or tags"))
 	default:
 		rows, _ := m.picker.rows()
 		height := min(m.pickerListHeight(), len(rows))
@@ -268,6 +271,9 @@ func hashErrText(err error) string {
 
 // pickerListHeight is how many ref rows fit inside the picker's border.
 func (m Model) pickerListHeight() int {
+	if m.pickerBase {
+		return max(m.contentH-4, 1) // the title and a blank line
+	}
 	return max(m.contentH-2, 1)
 }
 

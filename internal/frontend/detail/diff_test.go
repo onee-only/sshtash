@@ -155,3 +155,103 @@ func TestDiffStaleAndCancelled(t *testing.T) {
 		t.Error("leaving the screen left the diff's job running")
 	}
 }
+
+func newBranchedModel(t *testing.T) Model {
+	t.Helper()
+	return newModel(t, builder(git_util.Branched), metadata.Repo{Name: "branched", Path: "repo"})
+}
+
+// pickOther picks, in the open picker, the branch that is not ref.
+func pickOther(t *testing.T, m Model, ref string) Model {
+	t.Helper()
+	for i, r := range m.picker.refs {
+		if r.Kind == git.RefBranch && r.Name != ref {
+			m.picker.cursor = i
+			return press(m, "enter")
+		}
+	}
+	t.Fatalf("no branch but %s", ref)
+	return m
+}
+
+// rowsOf is the diff list's changes as status letters and paths.
+func rowsOf(m Model) string {
+	var out []string
+	for _, c := range m.diff.changes {
+		out = append(out, c.Status.Letter()+" "+c.Path())
+	}
+	return strings.Join(out, ", ")
+}
+
+// TestDiffCompare checks b compares the diff's commit against another branch
+// from their merge base, . compares the trees directly, and esc goes back to
+// the commit's own diff, then closes it.
+func TestDiffCompare(t *testing.T) {
+	m := press(newBranchedModel(t), "d") // HEAD is the feature branch
+	if !strings.Contains(lineWith(m, "esc/q close"), "b compare") {
+		t.Errorf("hints = %q, want b compare", lineWith(m, "esc/q close"))
+	}
+	m = press(m, "b")
+	if !m.pickerOpen || !strings.Contains(plainView(m), "Compare "+git.ShortHash(m.diff.commit)+" against") {
+		t.Fatalf("b did not open the picker to compare:\n%s", plainView(m))
+	}
+	if r, _ := m.picker.selected(); r.Full != m.headRef.Full {
+		t.Errorf("picker starts on %s, want HEAD's ref", r.Name)
+	}
+	m = pickOther(t, m, "feature/widget")
+	main := m.diff.base.Name
+	if m.pickerOpen || m.diff.base.Full == "" || rowsOf(m) != "A widget.txt" {
+		t.Fatalf("compare: picker %v, base %q, rows %q; want only the feature's file", m.pickerOpen, main, rowsOf(m))
+	}
+	bar := lineWith(m, main+"...feature/widget")
+	if !strings.Contains(bar, "from merge base "+git.ShortHash(m.diff.cmp.Base)+" · 1 file") {
+		t.Errorf("bar = %q, want the merge base and the count", bar)
+	}
+	if footer := lineWith(m, "esc/q commit"); !strings.Contains(footer, ". direct") || !strings.Contains(footer, "b base") {
+		t.Errorf("hints = %q", footer)
+	}
+
+	m = press(m, ".")
+	if !m.diff.twoDot || rowsOf(m) != "M app.txt, A widget.txt" || lineWith(m, main+"..feature/widget  2 files") == "" {
+		t.Errorf("direct: rows %q:\n%s", rowsOf(m), plainView(m))
+	}
+	if footer := lineWith(m, "esc/q commit"); !strings.Contains(footer, ". from merge base") {
+		t.Errorf("hints = %q", footer)
+	}
+
+	// The open file stays open across a change of base.
+	m = press(diffCursorOn(t, m, "widget.txt"), "enter", ".")
+	if !m.diff.open || m.diff.changes[m.diff.cursor].Path() != "widget.txt" || m.diff.twoDot {
+		t.Errorf("after . on a file: open %v on %q, two dots %v", m.diff.open, m.diff.changes[m.diff.cursor].Path(), m.diff.twoDot)
+	}
+
+	if m = press(m, "esc", "esc"); m.diff.base.Full != "" || m.diff.commit == "" || rowsOf(m) != "A widget.txt" {
+		t.Errorf("esc esc: base %q, rows %q; want the commit's own diff", m.diff.base.Name, rowsOf(m))
+	}
+	if m = press(m, "esc"); m.diff.commit != "" {
+		t.Error("third esc left the diff open")
+	}
+}
+
+// TestDiffCompareHash checks a commit typed in the compare picker becomes
+// the base, and a base the commit descends from offers no toggle.
+func TestDiffCompareHash(t *testing.T) {
+	m := press(newBranchedModel(t), "d")
+	base := hashOf(t, m, "base commit")
+	m = typeHash(m, base)
+	if m.pickerOpen || m.diff.base.Name != base || rowsOf(m) != "A widget.txt" {
+		t.Fatalf("hash base: picker %v, base %q, rows %q", m.pickerOpen, m.diff.base.Name, rowsOf(m))
+	}
+	if bar := lineWith(m, base+"...feature/widget"); !strings.HasSuffix(strings.TrimRight(bar, " "), "  1 file") {
+		t.Errorf("bar = %q, want no merge base note for an ancestor", bar)
+	}
+	if footer := lineWith(m, "esc/q commit"); strings.Contains(footer, ". ") {
+		t.Errorf("hints offer a toggle for an ancestor: %q", footer)
+	}
+	if m = press(m, "."); m.diff.twoDot {
+		t.Error(". toggled a comparison where both ways are the same")
+	}
+	if m = press(m, "b", "esc"); m.pickerOpen || m.diff.base.Name != base {
+		t.Errorf("esc in the picker: open %v, base %q; want the comparison kept", m.pickerOpen, m.diff.base.Name)
+	}
+}

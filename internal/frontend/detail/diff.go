@@ -27,6 +27,13 @@ import (
 // The commit is the diff's own, not the pinned revision, which it leaves as
 // it is.
 //
+// b compares the commit against another ref (or a commit typed in the
+// picker) instead of its parent: by default from where the two histories
+// meet, as git diff base...commit does, so only what the commit's history
+// brought is shown; . toggles to comparing the two trees directly
+// (base..commit). esc from a comparison's list goes back to the commit's own
+// diff.
+//
 // The list comes first, from the trees alone. Then the files are diffed one
 // at a time in the background, the open one first, which fills in each
 // row's +/- counts; a file opened later is shown at once. Only one job runs
@@ -38,14 +45,24 @@ type diffState struct {
 	commit string
 	info   *git.Commit // the commit's details, once listed
 
-	listed  bool // the changes have arrived (changes or err)
-	changes []git.Change
+	// base is the ref the commit is compared against; Full "" compares it
+	// with its first parent. twoDot compares the trees directly rather
+	// than from the merge base, and own is the cursor in the commit's own
+	// diff, restored when the comparison is closed.
+	base   git.Ref
+	twoDot bool
+	own    int
+
+	listed  bool // the changes have arrived (cmp or err)
+	cmp     git.Comparison
+	changes []git.Change // cmp.Changes
 	files   []fileResult // per change, its diff once computed
 	err     error
 
 	cursor, scroll int
 	open           bool   // the file under the cursor is shown, not the list
-	focus          string // a path to open once the list arrives
+	focus          string // a path to put the cursor on once the list arrives
+	focusOpen      bool   // and to open
 	busy           bool   // a file is being diffed in the background
 	wrap           bool   // soft-wrap long lines instead of scrolling sideways
 
@@ -65,10 +82,10 @@ type fileResult struct {
 
 // changesLoadedMsg carries a commit's details and the files it changed.
 type changesLoadedMsg struct {
-	id      uint64
-	info    *git.Commit
-	changes []git.Change
-	err     error
+	id   uint64
+	info *git.Commit
+	cmp  git.Comparison
+	err  error
 }
 
 // fileDiffedMsg carries the diff of the change at index of the open diff.
@@ -82,9 +99,46 @@ type fileDiffedMsg struct {
 // openDiff shows the diff of commit, opening the file at focus (if it is
 // among the changes) once the list arrives.
 func (m Model) openDiff(commit, focus string) (Model, tea.Cmd) {
+	return m.showDiff(diffState{commit: commit, focus: focus, focusOpen: focus != ""})
+}
+
+// showDiff shows d, a diff not yet listed, listing its changes.
+func (m Model) showDiff(d diffState) (Model, tea.Cmd) {
 	m.stopDiff()
-	m.diff = diffState{commit: commit, focus: focus, shown: -1}
+	d.shown = -1
+	m.diff = d
 	return m, m.listChangesCmd()
+}
+
+// compareWith compares the open diff's commit against base, keeping the
+// cursor (or the open file) on the same path if the comparison has it.
+func (m Model) compareWith(base git.Ref) (Model, tea.Cmd) {
+	d := m.diff
+	next := diffState{commit: d.commit, base: base, twoDot: d.twoDot, own: d.own, wrap: d.wrap}
+	if d.base.Full == "" {
+		next.own = d.cursor
+	}
+	if d.cursor < len(d.changes) {
+		next.focus, next.focusOpen = d.changes[d.cursor].Path(), d.open
+	}
+	return m.showDiff(next)
+}
+
+// toggleDots switches the comparison between from the merge base and
+// directly, when the two differ.
+func (m Model) toggleDots() (Model, tea.Cmd) {
+	if !m.diff.dotsMatter() {
+		return m, nil
+	}
+	m.diff.twoDot = !m.diff.twoDot
+	return m.compareWith(m.diff.base)
+}
+
+// dotsMatter reports whether the diff is a comparison whose two ways (from
+// the merge base, or directly) differ: not when the base is an ancestor of
+// the commit, nor when they share no history.
+func (d diffState) dotsMatter() bool {
+	return d.base.Full != "" && d.listed && d.err == nil && !d.cmp.Linear && !d.cmp.Unrelated
 }
 
 // closeDiff closes the diff view, returning to what was under it.
@@ -116,13 +170,14 @@ func (m *Model) diffCtx() context.Context {
 func (m *Model) listChangesCmd() tea.Cmd {
 	id := track(&m.req.diffList)
 	g, commit, ctx := m.git, m.diff.commit, m.diffCtx()
+	base, mergeBase := m.diff.base.Full, !m.diff.twoDot
 	return func() tea.Msg {
 		info, err := g.Commit(commit)
 		if err != nil {
 			return changesLoadedMsg{id: id, err: err}
 		}
-		changes, err := g.Changes(ctx, commit)
-		return changesLoadedMsg{id: id, info: info, changes: changes, err: err}
+		cmp, err := g.Compare(ctx, base, commit, mergeBase)
+		return changesLoadedMsg{id: id, info: info, cmp: cmp, err: err}
 	}
 }
 
@@ -130,26 +185,29 @@ func (m *Model) listChangesCmd() tea.Cmd {
 func (m *Model) applyChanges(msg changesLoadedMsg) {
 	m.stopDiff() // done; releases the context
 	d := &m.diff
-	d.listed, d.info, d.changes, d.err = true, msg.info, msg.changes, msg.err
+	d.listed, d.info, d.cmp, d.changes, d.err = true, msg.info, msg.cmp, msg.cmp.Changes, msg.err
 	d.files = make([]fileResult, len(d.changes))
 	d.cursor = max(min(d.cursor, len(d.changes)-1), 0)
 	if d.focus == "" {
 		return
 	}
-	focus := d.focus
-	d.focus = ""
+	focus, open := d.focus, d.focusOpen
+	d.focus, d.focusOpen = "", false
 	if i := slices.IndexFunc(d.changes, func(c git.Change) bool { return c.To == focus || c.From == focus }); i >= 0 {
-		d.cursor, d.open = i, true
-		m.layoutDiff(true)
+		d.cursor, d.open = i, open
+		if open {
+			m.layoutDiff(true)
+		}
 		return
 	}
-	if msg.err == nil {
-		m.fileNotice = focus + " is not changed in " + git.ShortHash(d.commit) + "."
+	if msg.err == nil && open {
+		m.fileNotice = focus + " is not changed in " + m.diffName() + "."
 	}
 }
 
 // diffWant is the change to diff next in the background: the open one, else
-// the first not yet diffed, or -1 when there is none.
+// the first on screen not yet diffed, else the first anywhere, or -1 when
+// there is none.
 func (m Model) diffWant() int {
 	d := m.diff
 	if d.commit == "" || !d.listed {
@@ -157,6 +215,11 @@ func (m Model) diffWant() int {
 	}
 	if d.open && d.cursor < len(d.files) && !d.files[d.cursor].done {
 		return d.cursor
+	}
+	start := max(min(d.scroll, len(d.files)), 0)
+	end := min(start+max(m.contentH, 1), len(d.files))
+	if i := slices.IndexFunc(d.files[start:end], func(f fileResult) bool { return !f.done }); i >= 0 {
+		return start + i
 	}
 	return slices.IndexFunc(d.files, func(f fileResult) bool { return !f.done })
 }
@@ -195,6 +258,12 @@ func (m *Model) applyFileDiff(msg fileDiffedMsg) {
 // (see diffBack).
 func (m Model) handleDiffKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	d := &m.diff
+	switch msg.String() {
+	case "b":
+		return m.openComparePicker()
+	case ".":
+		return m.toggleDots()
+	}
 	if d.open {
 		vp := &m.diffVP
 		if scrollKey(vp, msg.String()) {
@@ -236,11 +305,16 @@ func (m Model) handleDiffKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 }
 
 // diffBack is esc (or q) in the diff view: from a file back to the list,
-// from the list back to where the diff was opened.
+// from a comparison's list back to the commit's own diff, and from that back
+// to where the diff was opened.
 func (m Model) diffBack() (Model, tea.Cmd) {
-	if m.diff.open {
+	d := m.diff
+	switch {
+	case d.open:
 		m.diff.open = false
 		return m, nil
+	case d.base.Full != "":
+		return m.showDiff(diffState{commit: d.commit, cursor: d.own, wrap: d.wrap})
 	}
 	m.closeDiff()
 	return m, nil
@@ -402,24 +476,71 @@ func (m Model) diffBar() string {
 // follows either.
 func (m Model) diffLine() string {
 	d := m.diff
-	hash := m.styles.hash.Render(git.ShortHash(d.commit))
+	name := m.diffName()
+	title := m.styles.hash.Render(name)
 	var tail string
 	if m.fileNotice != "" {
 		tail = "  " + m.styles.dim.Render(m.fileNotice)
 	}
 	if !d.open || d.cursor >= len(d.changes) {
+		if d.base.Full != "" {
+			return title + m.styles.dim.Render(m.compareNote()) + tail
+		}
 		subject := ""
 		if d.info != nil {
 			subject = d.info.Subject
 		}
-		room := m.maxWidth() - ansi.StringWidth(git.ShortHash(d.commit)) - 1 - ansi.StringWidth(tail)
-		return hash + " " + m.styles.subject.Render(truncateRight(subject, room)) + tail
+		room := m.maxWidth() - ansi.StringWidth(name) - 1 - ansi.StringWidth(tail)
+		return title + " " + m.styles.subject.Render(truncateRight(subject, room)) + tail
 	}
 	c := d.changes[d.cursor]
 	info := "  " + m.statusLetter(c.Status) + "  " + m.diffStat(d.files[d.cursor]) +
 		m.styles.dim.Render(fmt.Sprintf("  %d/%d", d.cursor+1, len(d.changes)))
-	room := m.maxWidth() - ansi.StringWidth(git.ShortHash(d.commit)) - 2 - ansi.StringWidth(info) - ansi.StringWidth(tail)
-	return hash + "  " + m.styles.filePath.Render(truncateLeft(changeLabel(c), max(room, minPathWidth))) + info + tail
+	room := m.maxWidth() - ansi.StringWidth(name) - 2 - ansi.StringWidth(info) - ansi.StringWidth(tail)
+	return title + "  " + m.styles.filePath.Render(truncateLeft(changeLabel(c), max(room, minPathWidth))) + info + tail
+}
+
+// diffName names what the diff shows: the commit's short hash, or for a
+// comparison base...commit (base..commit when compared directly). The
+// commit goes by the pinned ref's name when it is that ref's tip.
+func (m Model) diffName() string {
+	d := m.diff
+	head := git.ShortHash(d.commit)
+	if d.base.Full == "" {
+		return head
+	}
+	if d.commit == m.rev && m.ref.Kind != git.RefCommit {
+		head = m.ref.Name
+	}
+	dots := "..."
+	if d.twoDot || (d.listed && d.cmp.Unrelated) {
+		dots = ".."
+	}
+	return d.base.Name + dots + head
+}
+
+// compareNote follows a comparison's name in the bar: where it is compared
+// from and how many files changed, once listed.
+func (m Model) compareNote() string {
+	d := m.diff
+	if !d.listed || d.err != nil {
+		return ""
+	}
+	var note string
+	switch {
+	case d.cmp.Unrelated:
+		note = "no common history"
+	case d.cmp.MergeBase && !d.cmp.Linear:
+		note = "from merge base " + git.ShortHash(d.cmp.Base)
+	}
+	files := fmt.Sprintf("%d files", len(d.changes))
+	if len(d.changes) == 1 {
+		files = "1 file"
+	}
+	if note == "" {
+		return "  " + files
+	}
+	return "  " + note + " · " + files
 }
 
 // truncateRight shortens s to width cells, marked "…".
@@ -530,7 +651,18 @@ func (m Model) diffHints() []keyhint.Binding {
 	if d.listed && len(d.changes) > 0 {
 		hints = append(hints, keyhint.Bind("↑/↓", "move"), keyhint.Bind("enter", "diff"))
 	}
-	return append(hints, keyhint.Bind("esc/q", "close"))
+	if d.base.Full == "" {
+		return append(hints, keyhint.Bind("b", "compare").Dropped(2), keyhint.Bind("esc/q", "close"))
+	}
+	hints = append(hints, keyhint.Bind("b", "base").Dropped(2))
+	if d.dotsMatter() {
+		desc := "direct"
+		if d.twoDot {
+			desc = "from merge base"
+		}
+		hints = append(hints, keyhint.Bind(".", desc).Dropped(2))
+	}
+	return append(hints, keyhint.Bind("esc/q", "commit"))
 }
 
 // scrollKey scrolls vp for the scrolling keys the file and diff views share,
