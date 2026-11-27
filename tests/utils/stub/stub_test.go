@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/internal/metadata"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
@@ -107,4 +108,41 @@ func TestLongReadme(t *testing.T) {
 		return
 	}
 	t.Fatal("long-readme has no README.md")
+}
+
+// TestMemStoreWrites checks the in-memory store's writes match the Store
+// contract: Create refuses a taken name, Update renames or updates in place
+// and refuses a taken or missing name, Delete refuses a missing one.
+func TestMemStoreWrites(t *testing.T) {
+	ctx := context.Background()
+	m := newMemStore()
+	for _, name := range []string{"a", "b"} {
+		if err := m.Create(ctx, metadata.Repo{Name: name}); err != nil {
+			t.Fatalf("Create(%s): %v", name, err)
+		}
+	}
+	if err := m.Create(ctx, metadata.Repo{Name: "a"}); !errors.Is(err, metadata.ErrExists) {
+		t.Errorf("Create(a) again err = %v, want ErrExists", err)
+	}
+	if err := m.Update(ctx, "a", metadata.Repo{Name: "a", Description: "in place"}); err != nil {
+		t.Errorf("Update(a) in place: %v", err)
+	}
+	if err := m.Update(ctx, "a", metadata.Repo{Name: "b"}); !errors.Is(err, metadata.ErrExists) {
+		t.Errorf("Update(a → b) err = %v, want ErrExists", err)
+	}
+	if err := m.Update(ctx, "missing", metadata.Repo{Name: "c"}); !errors.Is(err, metadata.ErrNotFound) {
+		t.Errorf("Update(missing) err = %v, want ErrNotFound", err)
+	}
+	if err := m.Update(ctx, "a", metadata.Repo{Name: "c"}); err != nil {
+		t.Fatalf("Update(a → c): %v", err)
+	}
+	if _, err := m.Get(ctx, "a"); !errors.Is(err, metadata.ErrNotFound) {
+		t.Errorf("Get(a) after the rename err = %v, want ErrNotFound", err)
+	}
+	if err := m.Delete(ctx, "c"); err != nil {
+		t.Fatalf("Delete(c): %v", err)
+	}
+	if err := m.Delete(ctx, "c"); !errors.Is(err, metadata.ErrNotFound) {
+		t.Errorf("Delete(c) again err = %v, want ErrNotFound", err)
+	}
 }

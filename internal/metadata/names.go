@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+package metadata
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// ErrInvalid is returned, wrapped with what is wrong, for a name or a
+// description the catalog does not take.
+var ErrInvalid = errors.New("metadata: invalid repository")
+
+const (
+	// MaxNameLength caps a name, in bytes.
+	MaxNameLength = 100
+	// MaxDescriptionLength caps a description, in characters.
+	MaxDescriptionLength = 300
+)
+
+// ValidateName reports whether name can name a repository: letters,
+// digits, ".", "_" and "-", starting with a letter, a digit or "_", and not
+// ending in ".git". So a name is the path of its clone address as written,
+// which reads back as the same name: one part, nothing that path.Clean
+// would change, and no ".git" that the address's own suffix could be
+// mistaken for.
+func ValidateName(name string) error {
+	switch {
+	case name == "":
+		return fmt.Errorf("%w: a name is required", ErrInvalid)
+	case len(name) > MaxNameLength:
+		return fmt.Errorf("%w: a name is at most %d characters", ErrInvalid, MaxNameLength)
+	}
+	for i, c := range name {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '_':
+		case c == '.' || c == '-':
+			if i == 0 {
+				return fmt.Errorf("%w: a name does not start with %q", ErrInvalid, c)
+			}
+		default:
+			return fmt.Errorf("%w: a name is letters, digits, '.', '_' and '-', not %q", ErrInvalid, c)
+		}
+	}
+	if strings.HasSuffix(strings.ToLower(name), ".git") {
+		return fmt.Errorf("%w: a name does not end in .git", ErrInvalid)
+	}
+	return nil
+}
+
+// ValidateDescription reports whether desc can describe a repository: one
+// line of printable characters, at most MaxDescriptionLength of them.
+func ValidateDescription(desc string) error {
+	if !utf8.ValidString(desc) {
+		return fmt.Errorf("%w: a description is UTF-8 text", ErrInvalid)
+	}
+	if utf8.RuneCountInString(desc) > MaxDescriptionLength {
+		return fmt.Errorf("%w: a description is at most %d characters", ErrInvalid, MaxDescriptionLength)
+	}
+	if strings.ContainsFunc(desc, func(c rune) bool { return !unicode.IsPrint(c) }) {
+		return fmt.Errorf("%w: a description is one line of printable characters", ErrInvalid)
+	}
+	return nil
+}

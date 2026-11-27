@@ -68,7 +68,22 @@ func (m *memStore) Get(_ context.Context, name string) (Repo, error) {
 	return r, nil
 }
 
-func (m *memStore) Put(_ context.Context, repo Repo) error {
+func (m *memStore) Create(_ context.Context, repo Repo) error {
+	if _, ok := m.repos[repo.Name]; ok {
+		return ErrExists
+	}
+	m.repos[repo.Name] = repo
+	return nil
+}
+
+func (m *memStore) Update(_ context.Context, name string, repo Repo) error {
+	if _, ok := m.repos[name]; !ok {
+		return ErrNotFound
+	}
+	if _, ok := m.repos[repo.Name]; ok && repo.Name != name {
+		return ErrExists
+	}
+	delete(m.repos, name)
 	m.repos[repo.Name] = repo
 	return nil
 }
@@ -114,6 +129,46 @@ func TestServiceGet(t *testing.T) {
 
 	if _, err := svc.Get(context.Background(), "missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+// TestServiceWrites checks that the Service creates, updates and deletes
+// through the Store, refusing invalid names and descriptions before the
+// Store sees them.
+func TestServiceWrites(t *testing.T) {
+	ctx := context.Background()
+	store := newMemStore(Repo{Name: "alpha"})
+	svc := NewService(store)
+
+	if err := svc.Create(ctx, Repo{Name: "team-beta", Description: "beta"}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := svc.Create(ctx, Repo{Name: "alpha"}); !errors.Is(err, ErrExists) {
+		t.Errorf("Create(alpha) err = %v, want ErrExists", err)
+	}
+	for _, r := range []Repo{{Name: "bad name"}, {Name: "gamma", Description: "two\nlines"}} {
+		if err := svc.Create(ctx, r); !errors.Is(err, ErrInvalid) {
+			t.Errorf("Create(%+v) err = %v, want ErrInvalid", r, err)
+		}
+		if err := svc.Update(ctx, "alpha", r); !errors.Is(err, ErrInvalid) {
+			t.Errorf("Update(alpha, %+v) err = %v, want ErrInvalid", r, err)
+		}
+	}
+	if _, ok := store.repos["gamma"]; ok || len(store.repos) != 2 {
+		t.Errorf("an invalid write reached the store: %v", store.repos)
+	}
+
+	if err := svc.Update(ctx, "team-beta", Repo{Name: "team-gamma", Description: "renamed"}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if got, err := svc.Get(ctx, "team-gamma"); err != nil || got.Description != "renamed" {
+		t.Errorf("Get(team-gamma) = %+v, %v", got, err)
+	}
+	if err := svc.Delete(ctx, "team-gamma"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if err := svc.Delete(ctx, "team-gamma"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Delete again err = %v, want ErrNotFound", err)
 	}
 }
 

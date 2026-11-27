@@ -24,7 +24,7 @@ func openTestStore(t *testing.T) *BoltStore {
 	return store
 }
 
-func TestBoltPutGet(t *testing.T) {
+func TestBoltCreateGet(t *testing.T) {
 	store := openTestStore(t)
 	ctx := context.Background()
 
@@ -35,8 +35,8 @@ func TestBoltPutGet(t *testing.T) {
 		Created:     time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC),
 		LastUpdate:  time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC),
 	}
-	if err := store.Put(ctx, want); err != nil {
-		t.Fatalf("Put: %v", err)
+	if err := store.Create(ctx, want); err != nil {
+		t.Fatalf("Create: %v", err)
 	}
 
 	got, err := store.Get(ctx, "team/project")
@@ -67,11 +67,11 @@ func TestBoltListOrdersByUpdateDescending(t *testing.T) {
 	recent := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 
 	// Insert out of order to prove the index, not insertion order, sorts.
-	mustPut(t, store, Repo{Name: "old", LastUpdate: old})
-	mustPut(t, store, Repo{Name: "recent", LastUpdate: recent})
-	mustPut(t, store, Repo{Name: "mid", LastUpdate: mid})
+	mustCreate(t, store, Repo{Name: "old", LastUpdate: old})
+	mustCreate(t, store, Repo{Name: "recent", LastUpdate: recent})
+	mustCreate(t, store, Repo{Name: "mid", LastUpdate: mid})
 	// A repo with no update time must sort last.
-	mustPut(t, store, Repo{Name: "never"})
+	mustCreate(t, store, Repo{Name: "never"})
 
 	repos, err := store.List(ctx, ListOptions{})
 	if err != nil {
@@ -91,10 +91,10 @@ func TestBoltListOrdersByCreatedDescending(t *testing.T) {
 
 	// Created and LastUpdate deliberately run in opposite directions so the
 	// created ordering cannot accidentally match the update ordering.
-	mustPut(t, store, Repo{Name: "old", Created: old, LastUpdate: recent})
-	mustPut(t, store, Repo{Name: "recent", Created: recent, LastUpdate: old})
-	mustPut(t, store, Repo{Name: "mid", Created: mid, LastUpdate: mid})
-	mustPut(t, store, Repo{Name: "never"})
+	mustCreate(t, store, Repo{Name: "old", Created: old, LastUpdate: recent})
+	mustCreate(t, store, Repo{Name: "recent", Created: recent, LastUpdate: old})
+	mustCreate(t, store, Repo{Name: "mid", Created: mid, LastUpdate: mid})
+	mustCreate(t, store, Repo{Name: "never"})
 
 	byCreated, err := store.List(ctx, ListOptions{OrderBy: OrderByCreated})
 	if err != nil {
@@ -116,7 +116,7 @@ func TestBoltListOffsetLimit(t *testing.T) {
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for i, name := range []string{"a", "b", "c", "d", "e"} {
 		// a is newest, e is oldest.
-		mustPut(t, store, Repo{Name: name, LastUpdate: base.AddDate(0, 0, 4-i)})
+		mustCreate(t, store, Repo{Name: name, LastUpdate: base.AddDate(0, 0, 4-i)})
 	}
 
 	// Newest-first order is a,b,c,d,e; skip 1, take 2 -> b,c.
@@ -152,18 +152,20 @@ func assertOrder(t *testing.T, repos []Repo, want ...string) {
 	}
 }
 
-func TestBoltPutUpdatesIndex(t *testing.T) {
+func TestBoltUpdateMovesIndex(t *testing.T) {
 	store := openTestStore(t)
 	ctx := context.Background()
 
 	t1 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	t2 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
-	mustPut(t, store, Repo{Name: "a", LastUpdate: t2})
-	mustPut(t, store, Repo{Name: "b", LastUpdate: t1})
+	mustCreate(t, store, Repo{Name: "a", LastUpdate: t2})
+	mustCreate(t, store, Repo{Name: "b", LastUpdate: t1})
 
 	// b starts behind a; bump b to the newest time and it should move ahead.
-	mustPut(t, store, Repo{Name: "b", LastUpdate: t2.AddDate(0, 0, 1)})
+	if err := store.Update(ctx, "b", Repo{Name: "b", LastUpdate: t2.AddDate(0, 0, 1)}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
 
 	repos, err := store.List(ctx, ListOptions{})
 	if err != nil {
@@ -190,8 +192,8 @@ func TestBoltDelete(t *testing.T) {
 	store := openTestStore(t)
 	ctx := context.Background()
 
-	mustPut(t, store, Repo{Name: "a", LastUpdate: time.Now()})
-	mustPut(t, store, Repo{Name: "b", LastUpdate: time.Now()})
+	mustCreate(t, store, Repo{Name: "a", LastUpdate: time.Now()})
+	mustCreate(t, store, Repo{Name: "b", LastUpdate: time.Now()})
 
 	if err := store.Delete(ctx, "a"); err != nil {
 		t.Fatalf("Delete: %v", err)
@@ -221,7 +223,7 @@ func TestBoltPersistsAcrossReopen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenBolt: %v", err)
 	}
-	mustPut(t, store, Repo{Name: "a", Path: "a.git", LastUpdate: time.Now()})
+	mustCreate(t, store, Repo{Name: "a", Path: "a.git", LastUpdate: time.Now()})
 	if err := store.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
@@ -241,9 +243,99 @@ func TestBoltPersistsAcrossReopen(t *testing.T) {
 	}
 }
 
-func mustPut(t *testing.T, store *BoltStore, r Repo) {
+func mustCreate(t *testing.T, store *BoltStore, r Repo) {
 	t.Helper()
-	if err := store.Put(context.Background(), r); err != nil {
-		t.Fatalf("Put(%s): %v", r.Name, err)
+	if err := store.Create(context.Background(), r); err != nil {
+		t.Fatalf("Create(%s): %v", r.Name, err)
 	}
+}
+
+func TestBoltCreateExists(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+	mustCreate(t, store, Repo{Name: "a", Description: "first"})
+	if err := store.Create(ctx, Repo{Name: "a", Description: "second"}); !errors.Is(err, ErrExists) {
+		t.Fatalf("Create(a) again err = %v, want ErrExists", err)
+	}
+	if got, _ := store.Get(ctx, "a"); got.Description != "first" {
+		t.Errorf("Description = %q after a refused Create, want first", got.Description)
+	}
+	if err := store.Create(ctx, Repo{}); err == nil {
+		t.Error("Create of a nameless repository succeeded")
+	}
+}
+
+// TestBoltUpdateRenames checks that a rename moves the record and both index
+// entries to the new name, and that refused updates change nothing.
+func TestBoltUpdateRenames(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+	t1 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	mustCreate(t, store, Repo{Name: "a", Path: "id-a", Created: t1, LastUpdate: t1})
+	mustCreate(t, store, Repo{Name: "b", Path: "id-b", Created: t2, LastUpdate: t2})
+
+	if err := store.Update(ctx, "a", Repo{Name: "c", Path: "id-a", Description: "renamed", Created: t1, LastUpdate: t1}); err != nil {
+		t.Fatalf("Update(a → c): %v", err)
+	}
+	if _, err := store.Get(ctx, "a"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Get(a) after the rename err = %v, want ErrNotFound", err)
+	}
+	if got, err := store.Get(ctx, "c"); err != nil || got.Path != "id-a" || got.Description != "renamed" {
+		t.Errorf("Get(c) = %+v, %v; want the renamed record", got, err)
+	}
+	for _, by := range []OrderBy{OrderByUpdate, OrderByCreated, OrderByName} {
+		repos, err := store.List(ctx, ListOptions{OrderBy: by, Direction: DirAsc})
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		if by == OrderByName {
+			assertOrder(t, repos, "b", "c")
+		} else {
+			assertOrder(t, repos, "c", "b")
+		}
+	}
+
+	if err := store.Update(ctx, "c", Repo{Name: "b"}); !errors.Is(err, ErrExists) {
+		t.Errorf("Update(c → b) err = %v, want ErrExists", err)
+	}
+	if err := store.Update(ctx, "missing", Repo{Name: "d"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Update(missing) err = %v, want ErrNotFound", err)
+	}
+	if err := store.Update(ctx, "c", Repo{}); err == nil {
+		t.Error("Update to no name succeeded")
+	}
+	if got, _ := store.Get(ctx, "c"); got.Description != "renamed" {
+		t.Errorf("c = %+v after refused updates, want it unchanged", got)
+	}
+	if got, _ := store.Get(ctx, "b"); got.Path != "id-b" {
+		t.Errorf("b = %+v after refused updates, want it unchanged", got)
+	}
+	if _, err := store.Get(ctx, "d"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Get(d) err = %v, want ErrNotFound", err)
+	}
+
+	// The old name's index entries went with it: a new repository under that
+	// name is listed once, in its own place.
+	mustCreate(t, store, Repo{Name: "a", Created: t2.AddDate(0, 0, 1), LastUpdate: t2.AddDate(0, 0, 1)})
+	for _, by := range []OrderBy{OrderByUpdate, OrderByCreated} {
+		repos, err := store.List(ctx, ListOptions{OrderBy: by, Direction: DirAsc})
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		assertOrder(t, repos, "c", "b", "a")
+	}
+	if err := store.Delete(ctx, "a"); err != nil {
+		t.Fatalf("Delete(a): %v", err)
+	}
+
+	// Updating in place keeps the name and moves the index entries.
+	if err := store.Update(ctx, "c", Repo{Name: "c", Path: "id-a", LastUpdate: t2.AddDate(0, 0, 1)}); err != nil {
+		t.Fatalf("Update(c): %v", err)
+	}
+	repos, err := store.List(ctx, ListOptions{})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	assertOrder(t, repos, "c", "b")
 }

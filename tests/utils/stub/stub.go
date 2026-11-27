@@ -46,7 +46,7 @@ func Build() (billy.Filesystem, metadata.Store, error) {
 			return nil, nil, fmt.Errorf("stub: catalog %q: %w", f.name, err)
 		}
 		repo.Description = f.description
-		if err := store.Put(context.Background(), repo); err != nil {
+		if err := store.Create(context.Background(), repo); err != nil {
 			return nil, nil, fmt.Errorf("stub: put %q: %w", f.name, err)
 		}
 	}

@@ -97,9 +97,26 @@ func (m *memStore) Get(_ context.Context, name string) (metadata.Repo, error) {
 	return r, nil
 }
 
-func (m *memStore) Put(_ context.Context, repo metadata.Repo) error {
+func (m *memStore) Create(_ context.Context, repo metadata.Repo) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if _, ok := m.repos[repo.Name]; ok {
+		return metadata.ErrExists
+	}
+	m.repos[repo.Name] = repo
+	return nil
+}
+
+func (m *memStore) Update(_ context.Context, name string, repo metadata.Repo) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.repos[name]; !ok {
+		return metadata.ErrNotFound
+	}
+	if _, ok := m.repos[repo.Name]; ok && repo.Name != name {
+		return metadata.ErrExists
+	}
+	delete(m.repos, name)
 	m.repos[repo.Name] = repo
 	return nil
 }

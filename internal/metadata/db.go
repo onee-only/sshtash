@@ -38,10 +38,15 @@ type BoltStore struct {
 
 var _ Store = (*BoltStore)(nil)
 
+// openTimeout is how long OpenBolt waits for a database another process
+// has open.
+const openTimeout = time.Second
+
 // OpenBolt opens (creating if necessary) the bbolt database at path and
-// returns a BoltStore. The caller must Close the store when done.
+// returns a BoltStore. The caller must Close the store when done. A database
+// another process has open is an error, after waiting openTimeout for it.
 func OpenBolt(path string) (*BoltStore, error) {
-	db, err := bolt.Open(path, 0o600, nil)
+	db, err := bolt.Open(path, 0o600, &bolt.Options{Timeout: openTimeout})
 	if err != nil {
 		return nil, fmt.Errorf("metadata: open bolt db: %w", err)
 	}
@@ -167,80 +172,102 @@ func orderTime(r Repo, by OrderBy) time.Time {
 func (s *BoltStore) Get(_ context.Context, name string) (Repo, error) {
 	var r Repo
 	err := s.db.View(func(tx *bolt.Tx) error {
-		raw := tx.Bucket(bucketRepos).Get([]byte(name))
-		if raw == nil {
-			return ErrNotFound
-		}
-		return json.Unmarshal(raw, &r)
+		var err error
+		r, err = get(tx, name)
+		return err
 	})
-	if err != nil {
-		return Repo{}, err
+	return r, err
+}
+
+// Create adds repo, with its index entries, or returns ErrExists if its Name
+// is taken.
+func (s *BoltStore) Create(_ context.Context, repo Repo) error {
+	if repo.Name == "" {
+		return errNoName
+	}
+	return s.db.Update(func(tx *bolt.Tx) error {
+		if tx.Bucket(bucketRepos).Get([]byte(repo.Name)) != nil {
+			return ErrExists
+		}
+		return put(tx, repo)
+	})
+}
+
+// Update replaces the repository named name with repo in one transaction:
+// its old record and index entries go, and repo's are written, under a new
+// name if repo renames it. It returns ErrNotFound if there is no such
+// repository, and ErrExists if the new name is taken.
+func (s *BoltStore) Update(_ context.Context, name string, repo Repo) error {
+	if repo.Name == "" {
+		return errNoName
+	}
+	return s.db.Update(func(tx *bolt.Tx) error {
+		prev, err := get(tx, name)
+		if err != nil {
+			return err
+		}
+		if repo.Name != name && tx.Bucket(bucketRepos).Get([]byte(repo.Name)) != nil {
+			return ErrExists
+		}
+		if err := remove(tx, prev); err != nil {
+			return err
+		}
+		return put(tx, repo)
+	})
+}
+
+// Delete removes the repository with the given name and its index entries.
+func (s *BoltStore) Delete(_ context.Context, name string) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		r, err := get(tx, name)
+		if err != nil {
+			return err
+		}
+		return remove(tx, r)
+	})
+}
+
+// errNoName is returned for a repository with no name.
+var errNoName = errors.New("metadata: repository name is required")
+
+// get reads the repository named name in tx, or returns ErrNotFound.
+func get(tx *bolt.Tx, name string) (Repo, error) {
+	raw := tx.Bucket(bucketRepos).Get([]byte(name))
+	if raw == nil {
+		return Repo{}, ErrNotFound
+	}
+	var r Repo
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return Repo{}, fmt.Errorf("metadata: decode %q: %w", name, err)
 	}
 	return r, nil
 }
 
-// Put inserts or updates a repository by its Name, keeping the update-time
-// index consistent in the same transaction.
-func (s *BoltStore) Put(_ context.Context, repo Repo) error {
-	if repo.Name == "" {
-		return errors.New("metadata: repository name is required")
-	}
-
+// put writes repo's record and its index entries in tx.
+func put(tx *bolt.Tx, repo Repo) error {
 	raw, err := json.Marshal(repo)
 	if err != nil {
 		return fmt.Errorf("metadata: encode %q: %w", repo.Name, err)
 	}
 	name := []byte(repo.Name)
-
-	return s.db.Update(func(tx *bolt.Tx) error {
-		primary := tx.Bucket(bucketRepos)
-		byUpdate := tx.Bucket(bucketByUpdate)
-		byCreated := tx.Bucket(bucketByCreated)
-
-		// Remove any stale index entries for the previous times before
-		// writing the new ones.
-		if old := primary.Get(name); old != nil {
-			var prev Repo
-			if err := json.Unmarshal(old, &prev); err == nil {
-				if err := byUpdate.Delete(timeKey(prev.LastUpdate, prev.Name)); err != nil {
-					return err
-				}
-				if err := byCreated.Delete(timeKey(prev.Created, prev.Name)); err != nil {
-					return err
-				}
-			}
-		}
-
-		if err := primary.Put(name, raw); err != nil {
-			return err
-		}
-		if err := byUpdate.Put(timeKey(repo.LastUpdate, repo.Name), name); err != nil {
-			return err
-		}
-		return byCreated.Put(timeKey(repo.Created, repo.Name), name)
-	})
+	if err := tx.Bucket(bucketRepos).Put(name, raw); err != nil {
+		return err
+	}
+	if err := tx.Bucket(bucketByUpdate).Put(timeKey(repo.LastUpdate, repo.Name), name); err != nil {
+		return err
+	}
+	return tx.Bucket(bucketByCreated).Put(timeKey(repo.Created, repo.Name), name)
 }
 
-// Delete removes the repository with the given name and its index entry.
-func (s *BoltStore) Delete(_ context.Context, name string) error {
-	key := []byte(name)
-	return s.db.Update(func(tx *bolt.Tx) error {
-		primary := tx.Bucket(bucketRepos)
-		raw := primary.Get(key)
-		if raw == nil {
-			return ErrNotFound
-		}
-		var r Repo
-		if err := json.Unmarshal(raw, &r); err == nil {
-			if err := tx.Bucket(bucketByUpdate).Delete(timeKey(r.LastUpdate, r.Name)); err != nil {
-				return err
-			}
-			if err := tx.Bucket(bucketByCreated).Delete(timeKey(r.Created, r.Name)); err != nil {
-				return err
-			}
-		}
-		return primary.Delete(key)
-	})
+// remove deletes r's record and its index entries in tx.
+func remove(tx *bolt.Tx, r Repo) error {
+	if err := tx.Bucket(bucketByUpdate).Delete(timeKey(r.LastUpdate, r.Name)); err != nil {
+		return err
+	}
+	if err := tx.Bucket(bucketByCreated).Delete(timeKey(r.Created, r.Name)); err != nil {
+		return err
+	}
+	return tx.Bucket(bucketRepos).Delete([]byte(r.Name))
 }
 
 // timeKey builds a sortable index key for a repository from a timestamp: a

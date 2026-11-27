@@ -23,6 +23,10 @@ import (
 // requested name exists.
 var ErrNotFound = errors.New("metadata: repository not found")
 
+// ErrExists is returned by Store and Service when a repository is created, or
+// renamed, under a name another repository has.
+var ErrExists = errors.New("metadata: repository already exists")
+
 // OrderBy selects the field a listing is ordered by. The direction (ascending
 // or descending) is chosen separately via Direction. Repositories with a zero
 // time always sort last when ordering by a time field, regardless of
@@ -72,7 +76,8 @@ type ListOptions struct {
 // repository through internal/git.
 type Repo struct {
 	// Name is the repository's unique, human-facing identifier (e.g.
-	// "team/project"). It is the key used throughout the catalog.
+	// "my-project"; see ValidateName). It is the key used throughout the
+	// catalog.
 	Name string
 	// Path is the location at which the repository can be opened, relative to
 	// the filesystem that holds repositories.
@@ -107,8 +112,13 @@ type Store interface {
 	List(ctx context.Context, opts ListOptions) ([]Repo, error)
 	// Get returns the repository with the given name, or ErrNotFound.
 	Get(ctx context.Context, name string) (Repo, error)
-	// Put inserts or updates a repository by its Name.
-	Put(ctx context.Context, repo Repo) error
+	// Create adds repo to the catalog, or returns ErrExists if its Name is
+	// taken.
+	Create(ctx context.Context, repo Repo) error
+	// Update replaces the repository named name with repo, which may rename
+	// it. It returns ErrNotFound if there is no such repository, and
+	// ErrExists if repo is renamed to a name another repository has.
+	Update(ctx context.Context, name string, repo Repo) error
 	// Delete removes the repository with the given name. Deleting a name that
 	// does not exist returns ErrNotFound.
 	Delete(ctx context.Context, name string) error
@@ -134,4 +144,39 @@ func (s *Service) List(ctx context.Context, opts ListOptions) ([]Repo, error) {
 // Get returns a single repository's metadata by name, or ErrNotFound.
 func (s *Service) Get(ctx context.Context, name string) (Repo, error) {
 	return s.store.Get(ctx, name)
+}
+
+// Create adds repo to the catalog. Its name and description must be valid
+// (ValidateName, ValidateDescription; else an error wrapping ErrInvalid), and
+// its name free (else ErrExists).
+func (s *Service) Create(ctx context.Context, repo Repo) error {
+	if err := validate(repo); err != nil {
+		return err
+	}
+	return s.store.Create(ctx, repo)
+}
+
+// Update replaces the repository named name with repo, which may rename it.
+// The new name and description must be valid (else an error wrapping
+// ErrInvalid), and a new name free (else ErrExists); a missing repository is
+// ErrNotFound.
+func (s *Service) Update(ctx context.Context, name string, repo Repo) error {
+	if err := validate(repo); err != nil {
+		return err
+	}
+	return s.store.Update(ctx, name, repo)
+}
+
+// Delete removes the repository named name from the catalog, or returns
+// ErrNotFound.
+func (s *Service) Delete(ctx context.Context, name string) error {
+	return s.store.Delete(ctx, name)
+}
+
+// validate reports whether repo's name and description are valid.
+func validate(repo Repo) error {
+	if err := ValidateName(repo.Name); err != nil {
+		return err
+	}
+	return ValidateDescription(repo.Description)
 }
