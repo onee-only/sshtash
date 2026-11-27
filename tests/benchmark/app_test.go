@@ -154,3 +154,37 @@ func BenchmarkResize(b *testing.B) {
 		i++
 	}
 }
+
+// bigChange is bigSource's file, then a commit changing every tenth line of
+// it.
+func bigChange(size int) func(billy.Filesystem, string) *git_util.Builder {
+	return func(fs billy.Filesystem, rel string) *git_util.Builder {
+		b := bigSource(size)(fs, rel)
+		const chunk = "func f(x int) string {\n\tif x > 10 {\n\t\treturn \"big\" // comment\n\t}\n\treturn fmt.Sprintf(\"%d\", x)\n}\n"
+		lines := strings.Split("package big\n\n"+strings.Repeat(chunk, size/len(chunk)), "\n")
+		for i := 0; i < len(lines); i += 10 {
+			lines[i] += " // changed"
+		}
+		return b.Write("big.go", strings.Join(lines, "\n")).Commit("change a big file")
+	}
+}
+
+// BenchmarkDiff shows the diff of a commit changing every tenth line of a
+// 256 KiB file: opening the file's diff from the list and going back (once
+// diffed, it is cached), and scrolling it.
+func BenchmarkDiff(b *testing.B) {
+	m := openRepo(b, bigChange(256<<10))
+	m = drive.Press(m, "d", "enter") // the Code tab's commit, then its file
+	enter, esc := drive.Key("enter"), drive.Key("esc")
+	b.Run("open", func(b *testing.B) {
+		for b.Loop() {
+			m = frame(m, esc)
+			m = frame(m, enter)
+		}
+	})
+	b.Run("scroll", func(b *testing.B) {
+		for b.Loop() {
+			m = frame(m, drive.Key("j"))
+		}
+	})
+}

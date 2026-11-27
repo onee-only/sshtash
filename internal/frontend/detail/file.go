@@ -538,28 +538,10 @@ func (m Model) handleFileKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return m, cmd
 		}
 	}
-	vp := &m.fileVP
+	if scrollKey(&m.fileVP, msg.String()) {
+		return m, nil
+	}
 	switch msg.String() {
-	case "up", "k":
-		vp.ScrollUp(1)
-	case "down", "j":
-		vp.ScrollDown(1)
-	case "pgup":
-		vp.PageUp()
-	case "pgdown":
-		vp.PageDown()
-	case "ctrl+u":
-		vp.HalfPageUp()
-	case "ctrl+d":
-		vp.HalfPageDown()
-	case "g", "home":
-		vp.GotoTop()
-	case "G", "end":
-		vp.GotoBottom()
-	case "left", "h":
-		vp.ScrollLeft(fileHorizontalStep)
-	case "right", "l":
-		vp.ScrollRight(fileHorizontalStep)
 	case "w":
 		if m.fileLoaded() && m.file.kind == fileText && !m.file.rendered {
 			m.file.wrap = !m.file.wrap
@@ -567,6 +549,8 @@ func (m Model) handleFileKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 	case "a":
 		m.toggleBlame()
+	case "d":
+		return m.openDiff(m.rev, m.file.path)
 	case ":":
 		return m.startFind()
 	case "n":
@@ -749,7 +733,7 @@ func (m Model) fileHints() []keyhint.Binding {
 		}
 		hints = append(hints, keyhint.Bind("r", desc).Dropped(1))
 	}
-	hints = append(hints, keyhint.Bind("b", "branch/tag").Dropped(4))
+	hints = append(hints, keyhint.Bind("d", "diff").Dropped(5), keyhint.Bind("b", "branch/tag").Dropped(4))
 	if m.remoteAddr != "" {
 		hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(5))
 	}

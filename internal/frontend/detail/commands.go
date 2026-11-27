@@ -40,7 +40,10 @@ func track(slot *uint64) uint64 {
 // requests holds the id of the latest request of each kind.
 type requests struct {
 	open, head, refs, commit, hash uint64
-	rev                            revRequests
+	// diffList and diffFile are the diff view's (see diff.go), which shows
+	// a commit of its own rather than the pinned revision.
+	diffList, diffFile uint64
+	rev                revRequests
 }
 
 // revRequests are the loads for the pinned revision, forgotten together when

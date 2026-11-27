@@ -58,6 +58,9 @@ func (m Model) topView() string {
 
 // tabBarOrFile is the tab bar, or the open file's path in its place.
 func (m Model) tabBarOrFile() string {
+	if m.diff.commit != "" {
+		return m.diffBar()
+	}
 	if m.file.path != "" {
 		return m.fileBar()
 	}
@@ -147,6 +150,9 @@ func (m Model) contentView(height int) string {
 	}
 	if m.pickerOpen {
 		return fitHeight(m.pickerView(), height)
+	}
+	if m.diff.commit != "" {
+		return m.diffView(height)
 	}
 	if m.file.path != "" {
 		return m.fileView(height)
@@ -496,6 +502,8 @@ func (m Model) hints() []keyhint.Binding {
 		return []keyhint.Binding{keyhint.Bind("esc", "back")}
 	case m.file.finding:
 		return []keyhint.Binding{keyhint.Bind("enter", "find"), keyhint.Bind("esc", "cancel")}
+	case m.diff.commit != "":
+		return m.diffHints()
 	case m.file.path != "":
 		return m.fileHints()
 	}
@@ -507,8 +515,11 @@ func (m Model) hints() []keyhint.Binding {
 		return append(hints, keyhint.Bind("esc", "back"))
 	}
 	hints = []keyhint.Binding{keyhint.Bind("tab", "switch"), keyhint.Bind("b", "branch/tag").Dropped(3)}
+	if m.tab == tabCode {
+		hints = append(hints, keyhint.Bind("d", "diff").Dropped(1))
+	}
 	if m.tab == tabHistory {
-		hints = append(hints, keyhint.Bind("enter", "view rev").Dropped(1))
+		hints = append(hints, keyhint.Bind("enter", "view rev").Dropped(1), keyhint.Bind("d", "diff").Dropped(1))
 		if m.multiPage() {
 			hints = append(hints, keyhint.Bind("←/→ h/l", "page").Dropped(2))
 		}

@@ -42,6 +42,13 @@ type styles struct {
 	lineNumber  lipgloss.Style // the file view's line number gutter
 	blameCursor lipgloss.Style // the blame column on the cursor's line
 
+	diffAdd    lipgloss.Style // an added line, and the count of them
+	diffDelete lipgloss.Style // a deleted line, and the count of them
+	diffHunk   lipgloss.Style // a hunk's "@@" header
+	// The escape sequences that open diffAdd, diffDelete and diffHunk, for
+	// painting lines without lipgloss (see diffLines).
+	diffAddOpen, diffDeleteOpen, diffHunkOpen string
+
 	findHit     lipgloss.Style // a match of the file view's find
 	findCurrent lipgloss.Style // the current match
 	findLabel   lipgloss.Style // "find" on the path line, as a banner
@@ -124,6 +131,12 @@ func defaultStyles() styles {
 			Bold(true),
 		lineNumber: lipgloss.NewStyle().
 			Foreground(subtle),
+		diffAdd: lipgloss.NewStyle().
+			Foreground(palette.Green),
+		diffDelete: lipgloss.NewStyle().
+			Foreground(palette.Red),
+		diffHunk: lipgloss.NewStyle().
+			Foreground(accent),
 		blameCursor: lipgloss.NewStyle().
 			Foreground(palette.Bright).
 			Background(accent),
@@ -155,6 +168,7 @@ func defaultStyles() styles {
 			Foreground(subtle),
 	}
 	s.findHitOpen, s.findCurrentOpen = sgrOpen(s.findHit), sgrOpen(s.findCurrent)
+	s.diffAddOpen, s.diffDeleteOpen, s.diffHunkOpen = sgrOpen(s.diffAdd), sgrOpen(s.diffDelete), sgrOpen(s.diffHunk)
 	return s
 }
 

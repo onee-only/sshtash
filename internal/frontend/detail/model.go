@@ -68,6 +68,9 @@ type revState struct {
 	fileLine   int    // the open file's first visible line
 	fileBlame  bool   // the open file showed its blame
 	fileCursor int    // the open file's blame cursor line
+	diffCommit string // the open diff's commit, "" when none
+	diffFile   string // the open diff's open file, "" for its list
+	diffCursor int    // the open diff's cursor
 }
 
 // tab identifies which content tab is active.
@@ -181,7 +184,12 @@ type Model struct {
 	highlighting  renderKey          // what the running highlight is for
 	blameStop     context.CancelFunc // cancels the running blame (nil = none)
 	blaming       string             // the file key the running blame is for
-	fileNotice    string             // a note on the path line until the next key
+	fileNotice    string             // a note on the path line (or the diff's) until the next key
+
+	// Diff view, opened over the rest (see diff.go).
+	diff     diffState
+	diffVP   viewport.Model
+	diffStop context.CancelFunc // cancels the diff's background job (nil = none)
 
 	width     int
 	height    int
@@ -204,6 +212,7 @@ func New(repo metadata.Repo, open Opener, remoteAddr string, dark bool) Model {
 		styles:     defaultStyles(),
 		readme:     viewport.New(),
 		fileVP:     viewport.New(),
+		diffVP:     viewport.New(),
 		hashInput:  newHashInput(),
 		findInput:  newFindInput(),
 		pageSize:   logPageSize,
@@ -342,6 +351,20 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		return m.applyHighlight(msg)
 
+	case changesLoadedMsg:
+		if msg.id != m.req.diffList {
+			return m, nil
+		}
+		m.applyChanges(msg)
+		return m, nil
+
+	case fileDiffedMsg:
+		if msg.id != m.req.diffFile {
+			return m, nil
+		}
+		m.applyFileDiff(msg)
+		return m, nil
+
 	case fileBlamedMsg:
 		if msg.id != m.req.rev.blame {
 			return m, nil
@@ -426,6 +449,12 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 
 	switch msg.String() {
+	case "q", "esc":
+		if m.diff.commit != "" {
+			return m.diffBack()
+		}
+	}
+	switch msg.String() {
 	case "q":
 		if m.file.path != "" {
 			return m.closeFile() // the file view first, like esc
@@ -453,6 +482,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m, nil // still opening, failed to open, or nothing to browse
 	}
 
+	if m.diff.commit != "" {
+		return m.handleDiffKey(msg)
+	}
 	if m.file.path != "" {
 		if msg.String() == "b" {
 			return m.openPicker()
@@ -479,6 +511,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 func (m Model) leave() (Model, tea.Cmd) {
 	m.stopHighlight()
 	m.stopBlame()
+	m.stopDiff()
 	m.closed = true
 	return m, func() tea.Msg { return BackMsg{} }
 }
@@ -591,6 +624,12 @@ func (m Model) snapshot() revState {
 		}
 		s.fileBlame, s.fileCursor = m.file.blame, m.file.line
 	}
+	if d := m.diff; d.commit != "" {
+		s.diffCommit, s.diffCursor = d.commit, d.cursor
+		if d.open && d.cursor < len(d.changes) {
+			s.diffFile = d.changes[d.cursor].Path()
+		}
+	}
 	return s
 }
 
@@ -610,6 +649,13 @@ func (m Model) goBack() (Model, tea.Cmd) {
 	m.codePath, m.codeSelect = s.codePath, s.codeEntry
 	m.histLoad, m.histSelect = s.histPage, s.histCommit
 	m.file = fileState{path: s.filePath, restore: s.fileLine, blame: s.fileBlame, line: s.fileCursor}
+	m.closeDiff()
+	if s.diffCommit != "" {
+		var list tea.Cmd
+		m, list = m.openDiff(s.diffCommit, s.diffFile)
+		m.diff.cursor = s.diffCursor
+		cmd = tea.Batch(cmd, list)
+	}
 	return m, cmd
 }
 
@@ -737,6 +783,8 @@ func (m Model) handleCodeKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		default:
 			return m.openEntry(e)
 		}
+	case "d":
+		return m.openDiff(m.rev, "")
 	case "backspace", "left", "h", "-":
 		if m.codePath != "" {
 			m.codeSelect = m.codePath
@@ -752,6 +800,10 @@ func (m Model) handleCodeKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 // cursor in the Code tab (enter / space).
 func (m Model) handleHistoryKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	switch msg.String() {
+	case "d":
+		if m.histRev == m.rev && m.histCursor < len(m.commits) {
+			return m.openDiff(m.commits[m.histCursor].Hash, "")
+		}
 	case "enter", "space":
 		if m.histRev != m.rev || m.histCursor >= len(m.commits) {
 			return m, nil
@@ -881,6 +933,7 @@ func (m *Model) layout() {
 	m.readme.SetWidth(m.width)
 	m.readme.SetHeight(m.contentH)
 	m.layoutFile(false)
+	m.layoutDiff(false)
 }
 
 // followCursors adjusts each list's scroll offset so its cursor (and, in
@@ -895,6 +948,9 @@ func (m *Model) followCursors() {
 	if m.historyListed() {
 		start, end, total := m.historySpan()
 		m.histScroll = follow(m.histScroll, start, end, total, m.historyListHeight())
+	}
+	if d := m.diff; d.commit != "" && d.listed && !d.open {
+		m.diff.scroll = follow(d.scroll, d.cursor, d.cursor, len(d.changes), m.contentH)
 	}
 	if m.pickerOpen {
 		rows, cursor := m.picker.rows()
