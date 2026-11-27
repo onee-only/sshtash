@@ -4,7 +4,6 @@
 package detail
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
@@ -34,9 +32,6 @@ import (
 // in the background too. Control characters are not replaced.
 
 const (
-	// binarySniffLen is how much of a file is searched for a NUL byte to
-	// decide it is binary, as git does.
-	binarySniffLen = 8000
 	// tabWidth is the tab stop width text is expanded to.
 	tabWidth = 4
 	// fileHorizontalStep is how many columns one sideways scroll moves.
@@ -237,7 +232,7 @@ func readContent(key, p string, e git.TreeEntry, data []byte, err error) fileCon
 		f.kind, f.target = fileSymlink, string(data)
 	case len(data) == 0:
 		f.kind = fileEmpty
-	case isBinary(data):
+	case git.IsBinary(data):
 		f.kind = fileBinary
 	default:
 		text := string(data)
@@ -354,12 +349,6 @@ func childOn(dir, p string) string {
 		return first
 	}
 	return dir + "/" + first
-}
-
-// isBinary reports whether content should not be shown as text: it has a NUL
-// byte near the start (git's test), or it is not valid UTF-8.
-func isBinary(content []byte) bool {
-	return bytes.IndexByte(content[:min(len(content), binarySniffLen)], 0) >= 0 || !utf8.Valid(content)
 }
 
 // textLines splits text into lines for display: a final newline does not

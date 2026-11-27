@@ -6,8 +6,6 @@ package git
 import (
 	"context"
 	"errors"
-	"runtime"
-	"sync"
 	"time"
 
 	gogit "github.com/go-git/go-git/v6"
@@ -31,58 +29,6 @@ type BlameHunk struct {
 // never changes, so going back to a file is free while it is cached.
 const blameCacheSize = 16
 
-// blameSlots bounds how many blames run at once in the process. A blame walks
-// history and cannot be stopped once started, so a burst of them (many
-// sessions, or one user flicking through files) would otherwise take every
-// CPU.
-var blameSlots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))
-
-// blameCache is a small LRU of finished blames, keyed by commit hash and
-// path. It is safe for concurrent use.
-type blameCache struct {
-	mu      sync.Mutex
-	entries map[string][]BlameHunk
-	order   []string // keys, least recently used first
-}
-
-func (c *blameCache) get(key string) ([]BlameHunk, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	h, ok := c.entries[key]
-	if ok {
-		c.touch(key)
-	}
-	return h, ok
-}
-
-func (c *blameCache) put(key string, h []BlameHunk) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.entries == nil {
-		c.entries = make(map[string][]BlameHunk)
-	}
-	if _, ok := c.entries[key]; ok {
-		c.touch(key)
-		return
-	}
-	if len(c.order) == blameCacheSize {
-		delete(c.entries, c.order[0])
-		c.order = c.order[1:]
-	}
-	c.entries[key] = h
-	c.order = append(c.order, key)
-}
-
-// touch marks key most recently used. The caller holds mu.
-func (c *blameCache) touch(key string) {
-	for i, k := range c.order {
-		if k == key {
-			c.order = append(append(c.order[:i:i], c.order[i+1:]...), key)
-			return
-		}
-	}
-}
-
 // Blame reports, for the file at path in revision rev, which commit last
 // changed each line, as hunks in line order. It returns ErrResolve if rev
 // does not name a commit and ErrPathNotFound if the revision has no file at
@@ -90,7 +36,9 @@ func (c *blameCache) touch(key string) {
 // gave the file its current name, as git blame does by default.
 //
 // ctx is honoured while the blame waits for its turn to run; once running, it
-// finishes (its result is cached, so asking again is free).
+// finishes (its result is cached, so asking again is free): go-git's Blame
+// takes no context, and the line diff it runs for every commit it walks
+// (utils/diff.Do) can be neither cancelled nor bounded in time.
 func (r *Repository) Blame(ctx context.Context, rev, path string) ([]BlameHunk, error) {
 	c, err := r.commitObject(rev)
 	if err != nil {
@@ -102,15 +50,11 @@ func (r *Repository) Blame(ctx context.Context, rev, path string) ([]BlameHunk, 
 		return h, nil
 	}
 
-	select {
-	case blameSlots <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	defer func() { <-blameSlots }()
-	if err := ctx.Err(); err != nil {
+	release, err := acquireWork(ctx)
+	if err != nil {
 		return nil, err
 	}
+	defer release()
 
 	h, err := blame(c, path)
 	if err != nil {

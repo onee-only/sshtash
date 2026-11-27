@@ -4,9 +4,12 @@
 package git
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/go-git/go-billy/v6/memfs"
+	"github.com/go-git/go-git/v6/utils/diff"
 
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
@@ -80,6 +83,25 @@ func BenchmarkTags(b *testing.B) {
 	for b.Loop() {
 		if _, err := r.Tags(); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkFileDiff diffs a 20000-line file with every 100th line changed,
+// bypassing the cache.
+func BenchmarkFileDiff(b *testing.B) {
+	var before, after strings.Builder
+	for i := range 20000 {
+		line := fmt.Sprintf("line %d of a long file\n", i)
+		before.WriteString(line)
+		if i%100 == 0 {
+			line = fmt.Sprintf("line %d changed\n", i)
+		}
+		after.WriteString(line)
+	}
+	for b.Loop() {
+		if d := hunksOf(diff.Do(before.String(), after.String())); len(d.Hunks) != 200 {
+			b.Fatalf("%d hunks, want 200", len(d.Hunks))
 		}
 	}
 }

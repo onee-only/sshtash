@@ -228,3 +228,45 @@ func FileKinds(fs billy.Filesystem, rel string) *Builder {
 		Submodule("vendor/lib", FileKindsSubmoduleCommit).
 		Commit("add one file of each kind")
 }
+
+// ChangeKinds builds a repo whose last commit ("change one file of each
+// way") changes files every way a diff shows: poem.txt has one line edited in
+// the middle and another near the end, gone.txt is deleted, old/name.txt is
+// renamed to new/name.txt, added.txt is added, image.bin (binary) is
+// rewritten and the vendor/lib submodule moves to another commit. The first
+// commit ("write the files") adds them all.
+func ChangeKinds(fs billy.Filesystem, rel string) *Builder {
+	var poem, edited strings.Builder
+	for i := 1; i <= 30; i++ {
+		line := fmt.Sprintf("line %d\n", i)
+		poem.WriteString(line)
+		switch i {
+		case 10:
+			line = "line 10 edited\n"
+		case 25:
+			line = "line 25 edited\n"
+		}
+		edited.WriteString(line)
+	}
+	name := strings.Repeat("a file that keeps its content when renamed\n", 5)
+	return NewBareRepo(fs, rel).
+		Write("poem.txt", poem.String()).
+		Write("gone.txt", "soon deleted\n").
+		Write("old/name.txt", name).
+		Write("image.bin", string([]byte{0x89, 'P', 'N', 'G', 0x00, 0x01})).
+		Submodule("vendor/lib", ChangeKindsSubmoduleBefore).
+		Commit("write the files").
+		Write("poem.txt", edited.String()).
+		Remove("gone.txt").
+		Move("old/name.txt", "new/name.txt").
+		Write("added.txt", "new here\n").
+		Write("image.bin", string([]byte{0x89, 'P', 'N', 'G', 0x00, 0x02})).
+		Submodule("vendor/lib", ChangeKindsSubmoduleAfter).
+		Commit("change one file of each way")
+}
+
+// The commits ChangeKinds pins its submodule to, before and after.
+const (
+	ChangeKindsSubmoduleBefore = "1111111111111111111111111111111111111111"
+	ChangeKindsSubmoduleAfter  = "2222222222222222222222222222222222222222"
+)

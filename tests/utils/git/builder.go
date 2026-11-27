@@ -224,9 +224,9 @@ func (b *Builder) Symlink(path, target string) *Builder {
 }
 
 // Submodule stages a submodule at path pinned to commit, a commit hash in
-// some other repository. Only the gitlink entry is staged (no .gitmodules),
-// which is all a tree listing sees. It does not commit; call Commit to
-// persist.
+// some other repository, or moves an existing one there. Only the gitlink
+// entry is staged (no .gitmodules), which is all a tree listing sees. It does
+// not commit; call Commit to persist.
 func (b *Builder) Submodule(path, commit string) *Builder {
 	if b.err != nil {
 		return b
@@ -241,10 +241,12 @@ func (b *Builder) Submodule(path, commit string) *Builder {
 		b.err = fmt.Errorf("index: %w", err)
 		return b
 	}
-	e, err := idx.Add(path)
+	e, err := idx.Entry(path) // moving a submodule updates its entry
 	if err != nil {
-		b.err = fmt.Errorf("index add %s: %w", path, err)
-		return b
+		if e, err = idx.Add(path); err != nil {
+			b.err = fmt.Errorf("index add %s: %w", path, err)
+			return b
+		}
 	}
 	e.Mode = filemode.Submodule
 	e.Hash = id

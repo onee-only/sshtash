@@ -30,8 +30,10 @@ var ErrOpen = errors.New("git: cannot open repository")
 // Repository is an open handle to a single git repository, the entry point for
 // reading its internals.
 type Repository struct {
-	repo   *gogit.Repository
-	blames *blameCache
+	repo    *gogit.Repository
+	blames  *lru[[]BlameHunk]
+	changes *lru[[]Change]
+	diffs   *lru[FileDiff]
 }
 
 // Commit is the subset of commit metadata callers currently need.
@@ -84,7 +86,12 @@ func Open(fsys billy.Filesystem, rel string) (*Repository, error) {
 	if err != nil {
 		return nil, errors.Join(ErrOpen, err)
 	}
-	return &Repository{repo: gr, blames: &blameCache{}}, nil
+	return &Repository{
+		repo:    gr,
+		blames:  newLRU[[]BlameHunk](blameCacheSize),
+		changes: newLRU[[]Change](changesCacheSize),
+		diffs:   newLRU[FileDiff](diffCacheSize),
+	}, nil
 }
 
 // isBare reports whether the chrooted repository filesystem is a bare repo. A

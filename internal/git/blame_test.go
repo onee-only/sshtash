@@ -142,8 +142,8 @@ func TestBlameCached(t *testing.T) {
 	}
 }
 
-func TestBlameCacheEvicts(t *testing.T) {
-	var c blameCache
+func TestLRUEvicts(t *testing.T) {
+	c := newLRU[[]BlameHunk](blameCacheSize)
 	for i := range blameCacheSize + 1 {
 		c.put(string(rune('a'+i)), []BlameHunk{{Count: i}})
 	}
