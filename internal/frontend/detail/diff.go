@@ -24,10 +24,8 @@ import (
 // first a list of the changed files, git status style, then one file's diff
 // at a time, with n/N for the next and previous file. esc (or q) goes back a
 // step: from a file to the list, from the list to where the diff was opened.
-//
-// The commit is the diff's own, not the pinned revision: o opens the file at
-// that commit, which moves there like any other jump, so esc comes back to
-// the diff.
+// The commit is the diff's own, not the pinned revision, which it leaves as
+// it is.
 //
 // The list comes first, from the trees alone. Then the files are diffed one
 // at a time in the background, the open one first, which fills in each
@@ -210,8 +208,6 @@ func (m Model) handleDiffKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		case "w":
 			d.wrap = !d.wrap
 			m.layoutDiff(true)
-		case "o":
-			return m.openDiffFile()
 		}
 		return m, nil
 	}
@@ -235,8 +231,6 @@ func (m Model) handleDiffKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "enter", "space", "right", "l":
 		d.open = true
 		m.layoutDiff(true)
-	case "o":
-		return m.openDiffFile()
 	}
 	return m, nil
 }
@@ -258,27 +252,6 @@ func (m *Model) moveDiffFile(delta int) {
 		m.diff.cursor = i
 		m.layoutDiff(true)
 	}
-}
-
-// openDiffFile opens the file under the cursor at the diff's commit, moving
-// there; esc then comes back to the diff.
-func (m Model) openDiffFile() (Model, tea.Cmd) {
-	d := m.diff
-	if d.cursor >= len(d.changes) {
-		return m, nil
-	}
-	c := d.changes[d.cursor]
-	if c.To == "" {
-		m.fileNotice = c.From + " is deleted in " + git.ShortHash(d.commit) + "."
-		return m, nil
-	}
-	m, cmd := m.jumpTo(git.CommitRef(d.commit)) // remembers the diff
-	m.closeDiff()
-	m.stopHighlight()
-	m.file = fileState{path: c.To}
-	m.tab = tabCode
-	m.codePath, m.codeSelect = parentDir(c.To), c.To
-	return m, cmd
 }
 
 // layoutDiff sizes the diff viewport to the content area and, with reset,
@@ -551,12 +524,11 @@ func (m Model) diffHints() []keyhint.Binding {
 		return append(hints,
 			keyhint.Bind("n/N", "next/prev file").Dropped(1),
 			keyhint.Bind("w", desc).Dropped(2),
-			keyhint.Bind("o", "open file").Dropped(1),
 			keyhint.Bind("esc/q", "files"))
 	}
 	var hints []keyhint.Binding
 	if d.listed && len(d.changes) > 0 {
-		hints = append(hints, keyhint.Bind("↑/↓", "move"), keyhint.Bind("enter", "diff"), keyhint.Bind("o", "open file").Dropped(1))
+		hints = append(hints, keyhint.Bind("↑/↓", "move"), keyhint.Bind("enter", "diff"))
 	}
 	return append(hints, keyhint.Bind("esc/q", "close"))
 }

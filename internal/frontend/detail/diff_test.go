@@ -135,34 +135,6 @@ func TestDiffFocusUnchanged(t *testing.T) {
 	}
 }
 
-// TestDiffOpenFile checks o opens the file at the diff's commit, and going
-// back returns to the diff as it was.
-func TestDiffOpenFile(t *testing.T) {
-	m := newChangeKindsModel(t)
-	first := hashOf(t, m, "write the files")
-	m = press(switchTo(m, tabHistory), "j", "d")
-	if git.ShortHash(m.diff.commit) != first {
-		t.Fatalf("diff of %s, want the first commit", git.ShortHash(m.diff.commit))
-	}
-	m = press(diffCursorOn(t, m, "poem.txt"), "enter", "o")
-	if m.diff.commit != "" || git.ShortHash(m.rev) != first || m.file.path != "poem.txt" || !strings.Contains(plainView(m), "line 10") {
-		t.Fatalf("o: diff %q, at %s with %q open:\n%s", m.diff.commit, git.ShortHash(m.rev), m.file.path, plainView(m))
-	}
-	m = press(m, "esc", "esc") // the file, then back
-	if git.ShortHash(m.diff.commit) != first || !m.diff.open || m.diff.changes[m.diff.cursor].Path() != "poem.txt" {
-		t.Errorf("back: diff %q open %v; want the diff on poem.txt", git.ShortHash(m.diff.commit), m.diff.open)
-	}
-}
-
-// TestDiffDeletedFileNotOpened checks o on a deleted file only explains.
-func TestDiffDeletedFileNotOpened(t *testing.T) {
-	m := diffFromHistory(t, newChangeKindsModel(t))
-	m = press(diffCursorOn(t, m, "gone.txt"), "o")
-	if m.diff.commit == "" || m.file.path != "" || !strings.HasPrefix(lineWith(m, "gone.txt is deleted in"), git.ShortHash(m.diff.commit)) {
-		t.Errorf("o on a deleted file: diff %q, file %q:\n%s", m.diff.commit, m.file.path, plainView(m))
-	}
-}
-
 // TestDiffStaleAndCancelled checks a reply for a diff no longer open is
 // dropped, and leaving the screen cancels the diff's job.
 func TestDiffStaleAndCancelled(t *testing.T) {

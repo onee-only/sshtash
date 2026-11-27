@@ -68,9 +68,6 @@ type revState struct {
 	fileLine   int    // the open file's first visible line
 	fileBlame  bool   // the open file showed its blame
 	fileCursor int    // the open file's blame cursor line
-	diffCommit string // the open diff's commit, "" when none
-	diffFile   string // the open diff's open file, "" for its list
-	diffCursor int    // the open diff's cursor
 }
 
 // tab identifies which content tab is active.
@@ -614,12 +611,6 @@ func (m Model) snapshot() revState {
 		}
 		s.fileBlame, s.fileCursor = m.file.blame, m.file.line
 	}
-	if d := m.diff; d.commit != "" {
-		s.diffCommit, s.diffCursor = d.commit, d.cursor
-		if d.open && d.cursor < len(d.changes) {
-			s.diffFile = d.changes[d.cursor].Path()
-		}
-	}
 	return s
 }
 
@@ -639,13 +630,6 @@ func (m Model) goBack() (Model, tea.Cmd) {
 	m.codePath, m.codeSelect = s.codePath, s.codeEntry
 	m.histLoad, m.histSelect = s.histPage, s.histCommit
 	m.file = fileState{path: s.filePath, restore: s.fileLine, blame: s.fileBlame, line: s.fileCursor}
-	m.closeDiff()
-	if s.diffCommit != "" {
-		var list tea.Cmd
-		m, list = m.openDiff(s.diffCommit, s.diffFile)
-		m.diff.cursor = s.diffCursor
-		cmd = tea.Batch(cmd, list)
-	}
 	return m, cmd
 }
 
