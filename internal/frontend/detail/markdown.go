@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/glamour"
 	glamourstyles "github.com/charmbracelet/glamour/styles"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/frontend/utils/highlight"
 	"github.com/onee-only/sshtash/internal/git"
 )
@@ -159,7 +160,7 @@ func (m *Model) applyReadmeRender(msg markdownRenderedMsg) {
 // screen, so the viewport's own View would only wrap and pad them again, at
 // a cost glamour's dense styling makes high.
 func (m Model) readmeView() string {
-	return strings.Join(window(m.readmeLines, m.readme.YOffset(), m.contentH), "\n")
+	return strings.Join(text.Window(m.readmeLines, m.readme.YOffset(), m.contentH), "\n")
 }
 
 // readmeNote is what the README tab shows instead of a rendering, if
@@ -167,7 +168,7 @@ func (m Model) readmeView() string {
 func (m Model) readmeNote() (string, bool) {
 	switch {
 	case errors.Is(m.readmeErr, git.ErrTooLarge):
-		return m.styles.dim.Render(m.readmeName + " is too large to display (" + tooLargeNote + ")."), true
+		return m.styles.dim.Render(m.readmeName + " is too large to display (" + text.TooLarge + ")."), true
 	case m.readmeErr != nil:
 		return m.styles.dim.Render("Failed to load README:\n" + m.readmeErr.Error()), true
 	case !m.readmeFound:

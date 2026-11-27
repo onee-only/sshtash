@@ -19,6 +19,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/pane"
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 )
 
@@ -167,7 +169,7 @@ func (m *Model) findLines(base []string) []string {
 }
 
 // paintLine paints the matches on line l of base, adding the sideways
-// scrolling pad (see sidePad) when l is the widest line.
+// scrolling pad (see pane.SidePad) when l is the widest line.
 func (m *Model) paintLine(base string, l int) string {
 	out := m.paintMatches(base, l)
 	if l == m.file.widest {
@@ -382,7 +384,7 @@ func (m *Model) revealHit() {
 	case h.end <= cw:
 		vp.SetXOffset(0)
 	case h.col < x || h.end > x+cw:
-		vp.SetXOffset(h.col - fileHorizontalStep)
+		vp.SetXOffset(h.col - pane.HorizontalStep)
 	}
 }
 
@@ -422,7 +424,7 @@ func (m *Model) sizeFindInput() {
 	// The gap after the path, the label and the space after it, and the
 	// cursor.
 	label := ansi.StringWidth(m.styles.findLabel.Render("find"))
-	room := m.maxWidth() - minPathWidth - 2 - label - 1 - 1
+	room := m.maxWidth() - text.MinPathWidth - 2 - label - 1 - 1
 	m.findInput.SetWidth(min(max(room, findInputMinWidth), findInputWidth))
 }
 

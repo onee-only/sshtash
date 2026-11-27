@@ -269,7 +269,7 @@ func TestFindScrollsWrapped(t *testing.T) {
 }
 
 // TestFindPanReachesLineEnd checks the widest line can still be scrolled to
-// its end (see sidePad) with matches painted on it.
+// its end (see pane.SidePad) with matches painted on it.
 func TestFindPanReachesLineEnd(t *testing.T) {
 	m := openPath(t, newFileKindsModel(t), "src/long.txt")
 	// With a match elsewhere, and with the current match the line's last.
@@ -441,24 +441,6 @@ func TestPathLineFits(t *testing.T) {
 	}
 	if got := bar(drive.Press(m, "esc")); !strings.HasPrefix(got, "/"+p+"  1 line · 10 B   find  ") {
 		t.Errorf("wide: %q, want everything", got)
-	}
-}
-
-func TestTruncateLeft(t *testing.T) {
-	for _, c := range []struct {
-		s     string
-		width int
-		want  string
-	}{
-		{"/a/b.go", 7, "/a/b.go"},
-		{"/a/b.go", 6, "…/b.go"},
-		{"/한글/b.go", 7, "…/b.go"},
-		{"/a/b.go", 0, ""},
-		{"/a/b.go", 1, "…"},
-	} {
-		if got := truncateLeft(c.s, c.width); got != c.want {
-			t.Errorf("truncateLeft(%q, %d) = %q, want %q", c.s, c.width, got, c.want)
-		}
 	}
 }
 

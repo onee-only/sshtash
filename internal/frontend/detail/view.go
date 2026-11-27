@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
@@ -46,7 +47,7 @@ func (m Model) uninitializedView() string {
 	footer := m.footerView()
 	h := max(m.height-lipgloss.Height(header)-lipgloss.Height(footer)-2, 1)
 	note := m.styles.dim.Render("This repository is not initialized.")
-	return stack(header, "", fitHeight(note, h), "", footer)
+	return stack(header, "", text.Fit(note, h), "", footer)
 }
 
 // topView stacks the header, control row and tab bar.
@@ -144,10 +145,10 @@ func (m Model) tabBar() string {
 // height lines.
 func (m Model) contentView(height int) string {
 	if note, ok := m.screenStatus(); ok {
-		return fitHeight(note, height)
+		return text.Fit(note, height)
 	}
 	if m.picker.IsOpen() {
-		return fitHeight(m.picker.View(), height)
+		return text.Fit(m.picker.View(), height)
 	}
 	if m.diff.commit != "" {
 		return m.diffView(height)
@@ -162,15 +163,15 @@ func (m Model) contentView(height int) string {
 		return m.historyView(height)
 	default:
 		if m.readmeRev != m.rev {
-			return fitHeight(m.styles.dim.Render("Loading…"), height)
+			return text.Fit(m.styles.dim.Render("Loading…"), height)
 		}
 		if note, ok := m.readmeNote(); ok {
-			return fitHeight(note, height)
+			return text.Fit(note, height)
 		}
 		if m.readmeKey.id != m.rev {
-			return fitHeight(m.styles.dim.Render("Rendering…"), height)
+			return text.Fit(m.styles.dim.Render("Rendering…"), height)
 		}
-		return fitHeight(m.readmeView(), height)
+		return text.Fit(m.readmeView(), height)
 	}
 }
 
@@ -201,10 +202,10 @@ func (m Model) screenStatus() (string, bool) {
 // listing, windowed to keep the cursor in view.
 func (m Model) codeView(height int) string {
 	if m.codeKey != codeKey(m.rev, m.codePath) {
-		return fitHeight(m.styles.dim.Render("Loading…"), height)
+		return text.Fit(m.styles.dim.Render("Loading…"), height)
 	}
 	if m.codeErr != nil {
-		return fitHeight(m.styles.dim.Render("Failed to load tree:\n"+m.codeErr.Error()), height)
+		return text.Fit(m.styles.dim.Render("Failed to load tree:\n"+m.codeErr.Error()), height)
 	}
 
 	crumb := m.styles.dim.Render("/" + m.codePath)
@@ -214,7 +215,7 @@ func (m Model) codeView(height int) string {
 	listH := m.codeListHeight()
 
 	if len(m.codeEntries) == 0 {
-		return stack(crumb, fitHeight(m.styles.dim.Render("(empty)"), listH))
+		return stack(crumb, text.Fit(m.styles.dim.Render("(empty)"), listH))
 	}
 	// Only the rows in view are rendered.
 	start := max(min(m.codeScroll, len(m.codeEntries)), 0)
@@ -223,7 +224,7 @@ func (m Model) codeView(height int) string {
 	for i := start; i < end; i++ {
 		rows = append(rows, m.entryRow(m.codeEntries[i], i == m.codeCursor))
 	}
-	return stack(crumb, strings.Join(window(rows, 0, listH), "\n"))
+	return stack(crumb, strings.Join(text.Window(rows, 0, listH), "\n"))
 }
 
 // missingNote says which path the revision lacks, relative to the directory
@@ -268,11 +269,11 @@ func (m Model) entryRow(e git.TreeEntry, active bool) string {
 func (m Model) historyView(height int) string {
 	switch {
 	case m.histRev != m.rev:
-		return fitHeight(m.styles.dim.Render("Loading…"), height)
+		return text.Fit(m.styles.dim.Render("Loading…"), height)
 	case m.histErr != nil:
-		return fitHeight(m.styles.dim.Render("Failed to load history:\n"+m.histErr.Error()), height)
+		return text.Fit(m.styles.dim.Render("Failed to load history:\n"+m.histErr.Error()), height)
 	case len(m.commits) == 0:
-		return fitHeight(m.styles.dim.Render("(no commits)"), height)
+		return text.Fit(m.styles.dim.Render("(no commits)"), height)
 	}
 
 	body := strings.Join(m.historyWindow(m.histScroll, m.historyListHeight()), "\n")
@@ -350,7 +351,7 @@ func (m Model) historyWindow(offset, height int) []string {
 			}
 		}
 	}
-	return window(out, 0, height)
+	return text.Window(out, 0, height)
 }
 
 // commitRow renders one History row: a cursor marker, short hash and subject,
@@ -462,34 +463,7 @@ func (m Model) maxWidth() int {
 	return max(m.width, 1)
 }
 
-// window returns exactly height lines from lines starting at offset, padding
-// with blank lines when fewer remain.
-func window(lines []string, offset, height int) []string {
-	height = max(height, 1)
-	offset = max(min(offset, len(lines)), 0)
-	end := min(offset+height, len(lines))
-	out := make([]string, 0, height)
-	out = append(out, lines[offset:end]...)
-	for len(out) < height {
-		out = append(out, "")
-	}
-	return out
-}
-
 // stack puts blocks of lines one under another, left-aligned.
 func stack(blocks ...string) string {
 	return strings.Join(blocks, "\n")
-}
-
-// fitHeight pads or truncates s to exactly height lines.
-func fitHeight(s string, height int) string {
-	height = max(height, 1)
-	lines := strings.Split(s, "\n")
-	if len(lines) > height {
-		lines = lines[:height]
-	}
-	for len(lines) < height {
-		lines = append(lines, "")
-	}
-	return strings.Join(lines, "\n")
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/go-git/go-billy/v6"
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
@@ -77,7 +78,7 @@ func BenchmarkReadContent(b *testing.B) {
 // one that matches on every line (stopping at findLimit).
 func BenchmarkFindHits(b *testing.B) {
 	const line = "    if x := compute(a, b); x > limit {    // tabs expanded\n"
-	lines := textLines(strings.Repeat(line, (900<<10)/len(line)))
+	lines := text.Lines(strings.Repeat(line, (900<<10)/len(line)))
 	for _, c := range []struct{ name, q string }{
 		{"none/ascii-fold", "nowhere"},
 		{"none/case", "Nowhere"},

@@ -15,6 +15,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/pane"
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
 	"github.com/onee-only/sshtash/internal/git"
 )
@@ -261,7 +263,7 @@ func (m Model) handleDiffKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 	if d.open {
 		vp := &m.diffVP
-		if scrollKey(vp, msg.String()) {
+		if pane.ScrollKey(vp, msg.String()) {
 			return m, nil
 		}
 		switch msg.String() {
@@ -354,9 +356,9 @@ func (m *Model) layoutDiff(reset bool) {
 	vp.LeftGutterFunc = m.diffGutter()
 	vp.SoftWrap = d.wrap
 	if !d.wrap {
-		vp.SetHorizontalStep(fileHorizontalStep)
-		if pad := sidePad(vp, false); pad != "" {
-			lines[widestLine(lines)] += pad
+		vp.SetHorizontalStep(pane.HorizontalStep)
+		if pad := pane.SidePad(vp, false); pad != "" {
+			lines[text.Widest(lines)] += pad
 		}
 	}
 	vp.SetContentLines(lines)
@@ -372,7 +374,7 @@ func (m Model) diffNote(c git.Change, f fileResult) string {
 	case f.err != nil:
 		return "Failed to diff:\n" + f.err.Error()
 	case f.diff.TooLarge:
-		return "File too large to display (" + tooLargeNote + ")."
+		return "File too large to display (" + text.TooLarge + ")."
 	case f.diff.Binary:
 		return "Binary file not shown."
 	case len(f.diff.Hunks) > 0:
@@ -398,19 +400,19 @@ func (m *Model) diffLines(fd git.FileDiff) []string {
 		oldNo, newNo = append(oldNo, 0), append(newNo, 0)
 		o, n := h.OldStart, h.NewStart
 		for _, l := range h.Lines {
-			text := expandTabs(strings.TrimSuffix(l.Text, "\r"))
+			line := text.ExpandTabs(strings.TrimSuffix(l.Text, "\r"))
 			switch l.Op {
 			case git.DiffAdd:
 				n++
-				lines = append(lines, add+"+"+text+sgrReset)
+				lines = append(lines, add+"+"+line+sgrReset)
 				oldNo, newNo = append(oldNo, 0), append(newNo, n)
 			case git.DiffDelete:
 				o++
-				lines = append(lines, del+"-"+text+sgrReset)
+				lines = append(lines, del+"-"+line+sgrReset)
 				oldNo, newNo = append(oldNo, o), append(newNo, 0)
 			default:
 				o, n = o+1, n+1
-				lines = append(lines, " "+text)
+				lines = append(lines, " "+line)
 				oldNo, newNo = append(oldNo, o), append(newNo, n)
 			}
 		}
@@ -543,7 +545,7 @@ func (m Model) diffFileLine(tail string) string {
 	info := "  " + m.statusLetter(c.Status) + "  " + m.diffStat(d.files[d.cursor]) +
 		m.styles.dim.Render(fmt.Sprintf("  %d/%d", d.cursor+1, len(d.changes)))
 	room := m.maxWidth() - ansi.StringWidth(info) - ansi.StringWidth(tail)
-	return m.styles.filePath.Render(truncateLeft(changeLabel(c), max(room, minPathWidth))) + info + tail
+	return m.styles.filePath.Render(text.TruncateLeft(changeLabel(c), max(room, text.MinPathWidth))) + info + tail
 }
 
 // changeLabel names a change: its path, or both paths for a rename.
@@ -594,13 +596,13 @@ func (m Model) diffView(height int) string {
 	d := m.diff
 	switch {
 	case !d.listed:
-		return fitHeight(m.styles.dim.Render("Loading…"), height)
+		return text.Fit(m.styles.dim.Render("Loading…"), height)
 	case d.err != nil:
-		return fitHeight(m.styles.dim.Render("Failed to list changes:\n"+d.err.Error()), height)
+		return text.Fit(m.styles.dim.Render("Failed to list changes:\n"+d.err.Error()), height)
 	case len(d.changes) == 0:
-		return fitHeight(m.styles.dim.Render("(no changes)"), height)
+		return text.Fit(m.styles.dim.Render("(no changes)"), height)
 	case d.open:
-		return fitHeight(m.diffVP.View(), height)
+		return text.Fit(m.diffVP.View(), height)
 	}
 	start := max(min(d.scroll, len(d.changes)), 0)
 	end := min(start+height, len(d.changes))
@@ -608,7 +610,7 @@ func (m Model) diffView(height int) string {
 	for i := start; i < end; i++ {
 		rows = append(rows, m.changeRow(i))
 	}
-	return strings.Join(window(rows, 0, height), "\n")
+	return strings.Join(text.Window(rows, 0, height), "\n")
 }
 
 // changeRow renders one row of the list: a cursor marker, the status, the
@@ -622,7 +624,7 @@ func (m Model) changeRow(i int) string {
 	c := m.diff.changes[i]
 	stat := m.diffStat(m.diff.files[i])
 	room := m.maxWidth() - 2 - 3 - 2 - ansi.StringWidth(stat)
-	label := truncateLeft(changeLabel(c), max(room, minPathWidth))
+	label := text.TruncateLeft(changeLabel(c), max(room, text.MinPathWidth))
 	left := marker + m.statusLetter(c.Status) + "  " + m.styles.entryFile.Render(label)
 	gap := max(m.maxWidth()-ansi.StringWidth(left)-ansi.StringWidth(stat), 2)
 	return left + strings.Repeat(" ", gap) + stat
@@ -661,34 +663,4 @@ func (m Model) diffHints() []keyhint.Binding {
 		hints = append(hints, keyhint.Bind(".", desc).Dropped(2))
 	}
 	return append(hints, keyhint.Bind("esc/q", "commit"))
-}
-
-// scrollKey scrolls vp for the scrolling keys the file and diff views share,
-// reporting whether key was one of them.
-func scrollKey(vp *viewport.Model, key string) bool {
-	switch key {
-	case "up", "k":
-		vp.ScrollUp(1)
-	case "down", "j":
-		vp.ScrollDown(1)
-	case "pgup":
-		vp.PageUp()
-	case "pgdown":
-		vp.PageDown()
-	case "ctrl+u":
-		vp.HalfPageUp()
-	case "ctrl+d":
-		vp.HalfPageDown()
-	case "g", "home":
-		vp.GotoTop()
-	case "G", "end":
-		vp.GotoBottom()
-	case "left", "h":
-		vp.ScrollLeft(fileHorizontalStep)
-	case "right", "l":
-		vp.ScrollRight(fileHorizontalStep)
-	default:
-		return false
-	}
-	return true
 }

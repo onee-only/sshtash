@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/go-git/go-billy/v6"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/tests/utils/drive"
@@ -267,7 +268,7 @@ func TestRowsInViewMatchFullList(t *testing.T) {
 				}
 			}
 			h := m.historyListHeight()
-			if got, want := m.historyWindow(m.histScroll, h), window(full, m.histScroll, h); strings.Join(got, "\n") != strings.Join(want, "\n") {
+			if got, want := m.historyWindow(m.histScroll, h), text.Window(full, m.histScroll, h); strings.Join(got, "\n") != strings.Join(want, "\n") {
 				t.Fatalf("cursor %d scroll %d:\ngot\n%s\nwant\n%s", m.histCursor, m.histScroll, strings.Join(got, "\n"), strings.Join(want, "\n"))
 			}
 			key := "j"
@@ -298,27 +299,6 @@ func TestRowsInViewMatchFullList(t *testing.T) {
 			}
 		}
 	})
-}
-
-// TestExpandTabs checks tabs stop every tabWidth display cells, counting
-// wide characters as two.
-func TestExpandTabs(t *testing.T) {
-	cases := map[string]string{
-		"no tabs":  "no tabs",
-		"\tx":      "    x",
-		"ab\tx":    "ab  x",
-		"abcd\tx":  "abcd    x",
-		"a\tb\tc":  "a   b   c",
-		"한\tx":     "한  x", // two cells wide
-		"\t\t":     "        ",
-		"x\t":      "x   ",
-		"日本\t語\tx": "日本    語  x",
-	}
-	for in, want := range cases {
-		if got := expandTabs(in); got != want {
-			t.Errorf("expandTabs(%q) = %q, want %q", in, got, want)
-		}
-	}
 }
 
 // TestRendersConcurrently runs Markdown renders and highlights side by side,

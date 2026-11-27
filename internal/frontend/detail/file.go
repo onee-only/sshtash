@@ -18,6 +18,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/pane"
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/highlight"
 	"github.com/onee-only/sshtash/internal/git"
@@ -31,13 +33,6 @@ import (
 // A file is read and classified off the UI goroutine. Text is shown plain at
 // once, then syntax-highlighted in the background; rendered Markdown is built
 // in the background too. Control characters are not replaced.
-
-const (
-	// tabWidth is the tab stop width text is expanded to.
-	tabWidth = 4
-	// fileHorizontalStep is how many columns one sideways scroll moves.
-	fileHorizontalStep = 6
-)
 
 // fileState is the open file. path is "" when no file is open.
 type fileState struct {
@@ -58,7 +53,7 @@ type fileState struct {
 	// author, so a resize across blameWideMin lays it out again.
 	narrow bool
 	// pad is appended to the widest line while lines do not wrap, so the
-	// viewport lets it scroll to the line's end (see sidePad).
+	// viewport lets it scroll to the line's end (see pane.SidePad).
 	pad string
 
 	// Find (see find.go): whether a query is being typed, the query found
@@ -204,12 +199,12 @@ func readContent(key, p string, f browse.File, err error) fileContent {
 	if err != nil || f.Kind != browse.Text {
 		return c
 	}
-	text := string(f.Data)
-	c.lines = textLines(text)
-	c.widest = widestLine(c.lines)
-	c.lexer = highlight.Detect(p, text)
+	content := string(f.Data)
+	c.lines = text.Lines(content)
+	c.widest = text.Widest(c.lines)
+	c.lexer = highlight.Detect(p, content)
 	if isMarkdown(p) {
-		c.raw = text
+		c.raw = content
 	}
 	return c
 }
@@ -318,39 +313,6 @@ func childOn(dir, p string) string {
 	return dir + "/" + first
 }
 
-// textLines splits text into lines for display: a final newline does not
-// start another line, CRLF endings lose their CR, and tabs are expanded.
-func textLines(s string) []string {
-	s = strings.TrimSuffix(s, "\n")
-	lines := strings.Split(s, "\n")
-	for i, l := range lines {
-		lines[i] = expandTabs(strings.TrimSuffix(l, "\r"))
-	}
-	return lines
-}
-
-// expandTabs replaces each tab with spaces up to the next tab stop, measuring
-// the text between tabs in display cells.
-func expandTabs(s string) string {
-	if !strings.Contains(s, "\t") {
-		return s
-	}
-	var b strings.Builder
-	col := 0
-	for {
-		seg, rest, tab := strings.Cut(s, "\t")
-		b.WriteString(seg)
-		col += ansi.StringWidth(seg)
-		if !tab {
-			return b.String()
-		}
-		n := tabWidth - col%tabWidth
-		b.WriteString(strings.Repeat(" ", n))
-		col += n
-		s = rest
-	}
-}
-
 // isMarkdown reports whether a file at p is Markdown, by its extension.
 func isMarkdown(p string) bool {
 	switch strings.ToLower(path.Ext(p)) {
@@ -405,13 +367,13 @@ func (m *Model) layoutFile(reset bool) {
 		vp.LeftGutterFunc = m.textGutter()
 		vp.SoftWrap = f.wrap
 		if !f.wrap {
-			vp.SetHorizontalStep(fileHorizontalStep)
+			vp.SetHorizontalStep(pane.HorizontalStep)
 		}
 		lines := f.lines
 		if f.colored != nil {
 			lines = f.colored
 		}
-		f.findShown, f.pad = nil, sidePad(vp, f.wrap)
+		f.findShown, f.pad = nil, pane.SidePad(vp, f.wrap)
 		switch {
 		case m.findActive():
 			m.syncFind()
@@ -425,28 +387,6 @@ func (m *Model) layoutFile(reset bool) {
 		vp.SetContent(m.styles.dim.Render(fileNote(f)))
 	}
 	vp.SetYOffset(y)
-}
-
-// sidePad is what to append to the widest line so the viewport can scroll to
-// its end: the viewport stops sideways scrolling once the widest line's end
-// reaches the viewport's right edge less the gutter's width, which hides the
-// last cells of the line. Wrapped lines need none.
-func sidePad(vp *viewport.Model, wrap bool) string {
-	if wrap || vp.LeftGutterFunc == nil {
-		return ""
-	}
-	return strings.Repeat(" ", ansi.StringWidth(vp.LeftGutterFunc(viewport.GutterContext{})))
-}
-
-// widestLine is the index of the widest of lines, the first of equals.
-func widestLine(lines []string) int {
-	widest, most := 0, -1
-	for i, l := range lines {
-		if w := ansi.StringWidth(l); w > most {
-			widest, most = i, w
-		}
-	}
-	return widest
 }
 
 // lineNumbers is the gutter for a text file of total lines: right-aligned
@@ -478,7 +418,7 @@ func (m Model) textGutter() viewport.GutterFunc {
 // fileErrText explains why a file could not be loaded.
 func fileErrText(err error) string {
 	if errors.Is(err, git.ErrTooLarge) {
-		return "File too large to display (" + tooLargeNote + ")."
+		return "File too large to display (" + text.TooLarge + ")."
 	}
 	return "Failed to load file:\n" + err.Error()
 }
@@ -505,7 +445,7 @@ func (m Model) handleFileKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return m, cmd
 		}
 	}
-	if scrollKey(&m.fileVP, msg.String()) {
+	if pane.ScrollKey(&m.fileVP, msg.String()) {
 		return m, nil
 	}
 	switch msg.String() {
@@ -594,31 +534,11 @@ func (m Model) pathLine() string {
 		}
 		segs = slices.Delete(segs, drop, drop+1)
 	}
-	out := m.styles.filePath.Render(truncateLeft(p, max(m.maxWidth()-width(), minPathWidth)))
+	out := m.styles.filePath.Render(text.TruncateLeft(p, max(m.maxWidth()-width(), text.MinPathWidth)))
 	for _, s := range segs {
 		out += "  " + s.text
 	}
 	return out
-}
-
-// minPathWidth is the least of the path the path line keeps.
-const minPathWidth = 8
-
-// truncateLeft shortens s to at most width cells by cutting its start,
-// marked "…". A wide character cut in half goes whole.
-func truncateLeft(s string, width int) string {
-	w := ansi.StringWidth(s)
-	switch {
-	case w <= width:
-		return s
-	case width < 1:
-		return ""
-	}
-	for n := w - width + 1; ; n++ {
-		if rest := ansi.TruncateLeft(s, n, ""); ansi.StringWidth(rest) < width {
-			return "…" + rest
-		}
-	}
 }
 
 // fileInfo summarises the loaded file for the path line: its line count and
@@ -656,9 +576,9 @@ func formatSize(n int) string {
 // fileView renders the file content area.
 func (m Model) fileView(height int) string {
 	if !m.fileLoaded() {
-		return fitHeight(m.styles.dim.Render("Loading…"), height)
+		return text.Fit(m.styles.dim.Render("Loading…"), height)
 	}
-	return fitHeight(m.fileVP.View(), height)
+	return text.Fit(m.fileVP.View(), height)
 }
 
 // fileHints are the key hints for the file view.
@@ -668,19 +588,19 @@ func (m Model) fileHints() []keyhint.Binding {
 		hints = []keyhint.Binding{keyhint.Bind("↑/↓", "line"), keyhint.Bind("enter", "open commit").Dropped(1), keyhint.Bind("d", "its diff").Dropped(1)}
 	}
 	loaded := m.fileLoaded()
-	text := loaded && m.file.kind == browse.Text
+	isText := loaded && m.file.kind == browse.Text
 	if loaded && m.file.scrollsSideways() {
 		hints = append(hints, keyhint.Bind("←/→", "pan").Dropped(3))
 	}
 	hints = append(hints, keyhint.Bind("g/G", "top/bottom").Dropped(6))
-	if text && !m.file.rendered {
+	if isText && !m.file.rendered {
 		desc := "wrap"
 		if m.file.wrap {
 			desc = "no wrap"
 		}
 		hints = append(hints, keyhint.Bind("w", desc).Dropped(2))
 	}
-	if text {
+	if isText {
 		desc := "blame"
 		if m.blameShown() {
 			desc = "no blame"

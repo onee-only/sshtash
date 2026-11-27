@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/go-git/go-billy/v6"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/pane"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/tests/utils/drive"
@@ -155,14 +156,14 @@ func TestFileViewPansAndWraps(t *testing.T) {
 	before := lineWith(m, "0123456789")
 
 	m = drive.Press(m, "l", "l")
-	if m.fileVP.XOffset() != 2*fileHorizontalStep {
-		t.Errorf("after l l: XOffset %d, want %d", m.fileVP.XOffset(), 2*fileHorizontalStep)
+	if m.fileVP.XOffset() != 2*pane.HorizontalStep {
+		t.Errorf("after l l: XOffset %d, want %d", m.fileVP.XOffset(), 2*pane.HorizontalStep)
 	}
 	if after := lineWith(m, "6789"); after == before || !strings.HasPrefix(after, "2 │ 2345") {
 		t.Errorf("after l l the long line reads %q, want it to start 12 columns in", after)
 	}
-	if m = drive.Press(m, "h"); m.fileVP.XOffset() != fileHorizontalStep {
-		t.Errorf("after h: XOffset %d, want %d", m.fileVP.XOffset(), fileHorizontalStep)
+	if m = drive.Press(m, "h"); m.fileVP.XOffset() != pane.HorizontalStep {
+		t.Errorf("after h: XOffset %d, want %d", m.fileVP.XOffset(), pane.HorizontalStep)
 	}
 
 	m = drive.Press(m, "w")
@@ -500,7 +501,7 @@ func TestHelpKeyTypedInHashBox(t *testing.T) {
 }
 
 // TestFileViewPanReachesLineEnd checks the widest line of long.txt can be
-// scrolled to its end despite the gutter (see sidePad).
+// scrolled to its end despite the gutter (see pane.SidePad).
 func TestFileViewPanReachesLineEnd(t *testing.T) {
 	if m := panRight(openPath(t, newFileKindsModel(t), "src/long.txt")); !panAtEnd(m) {
 		t.Errorf("panned to the end: %q, want the line's last digits", lineWith(m, "2 │"))

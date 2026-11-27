@@ -4,7 +4,6 @@
 package detail
 
 import (
-	"strconv"
 	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
@@ -12,9 +11,6 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/git"
 )
-
-// tooLargeNote says how large is too large to display (browse.MaxBlobSize).
-var tooLargeNote = "over " + strconv.Itoa(browse.MaxBlobSize>>20) + " MiB"
 
 // Request tracking. Every load is tagged with an id from one process-wide
 // sequence, and the Model remembers the id of the latest request of each
