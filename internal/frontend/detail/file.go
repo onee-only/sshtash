@@ -698,7 +698,7 @@ func (m Model) fileView(height int) string {
 func (m Model) fileHints() []keyhint.Binding {
 	hints := []keyhint.Binding{keyhint.Bind("↑/↓", "scroll")}
 	if m.blameShown() {
-		hints = []keyhint.Binding{keyhint.Bind("↑/↓", "line"), keyhint.Bind("enter", "open commit").Dropped(1)}
+		hints = []keyhint.Binding{keyhint.Bind("↑/↓", "line"), keyhint.Bind("enter", "open commit").Dropped(1), keyhint.Bind("d", "its diff").Dropped(1)}
 	}
 	loaded := m.fileLoaded()
 	text := loaded && m.file.kind == fileText

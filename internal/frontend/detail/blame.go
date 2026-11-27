@@ -30,7 +30,7 @@ import (
 // rather than scroll, and the cursor's line always shows its commit,
 // highlighted. enter (or space) moves to that commit, keeping the file, the
 // cursor and blame on; esc then comes back as on any move to another
-// revision.
+// revision. d shows that commit's diff, opened on the file.
 
 const (
 	// blameAuthorWidth is how many columns the author's name gets.
@@ -148,6 +148,12 @@ func (m Model) handleBlameKey(msg tea.KeyPressMsg) (_ Model, _ tea.Cmd, ok bool)
 	case "enter", "space":
 		m, cmd := m.openBlamed()
 		return m, cmd, true
+	case "d":
+		if h, ok := m.blameHunk(m.file.line); ok {
+			m, cmd := m.openDiff(h.Commit, m.file.path)
+			return m, cmd, true
+		}
+		return m, nil, true
 	case ":", "r":
 		// Find and rendering would hide the column; it goes first.
 		if msg.String() == ":" || m.file.markdown() {

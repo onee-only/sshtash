@@ -104,6 +104,24 @@ func TestDiffFile(t *testing.T) {
 	}
 }
 
+// TestDiffFromBlame checks d on a blamed line opens that commit's diff on the
+// file.
+func TestDiffFromBlame(t *testing.T) {
+	m := press(openPath(t, newChangeKindsModel(t), "poem.txt"), "a")
+	m = press(m, strings.Split(strings.Repeat("j", 9), "")...)
+	m = press(m, "d")
+	if m.diff.commit != m.rev || !m.diff.open || m.diff.changes[m.diff.cursor].Path() != "poem.txt" {
+		t.Fatalf("diff %s open %v; want poem.txt in the newest commit's diff", git.ShortHash(m.diff.commit), m.diff.open)
+	}
+	if !strings.Contains(plainView(m), "+line 10 edited") {
+		t.Errorf("diff not shown:\n%s", plainView(m))
+	}
+	// Back through the diff to the blamed file, as it was.
+	if m = press(m, "esc", "esc"); m.diff.commit != "" || !m.blameShown() || m.file.line != 9 {
+		t.Errorf("after esc esc: diff %q, blame %v, cursor %d", m.diff.commit, m.blameShown(), m.file.line)
+	}
+}
+
 // TestDiffFocusUnchanged checks d on a file the commit did not change lists
 // the commit's files with a note.
 func TestDiffFocusUnchanged(t *testing.T) {
