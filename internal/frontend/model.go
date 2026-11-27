@@ -24,6 +24,11 @@ import (
 // Options configures a new Model. Transport layers (local terminal / SSH PTY)
 // fill these in with whatever information they have available.
 type Options struct {
+	// Context is the session's. Everything the screens do in the
+	// background runs in it, so it all stops when the session ends. It
+	// must not be nil.
+	Context context.Context
+
 	Term   string
 	Width  int
 	Height int
@@ -71,6 +76,7 @@ const (
 // between them: TTY diagnostics first, then the repository index, and a
 // repository's detail screen opened from it.
 type Model struct {
+	ctx    context.Context // the session's (see Options.Context)
 	width  int
 	height int
 
@@ -93,17 +99,18 @@ type Model struct {
 
 // New builds the root model from the given options.
 func New(opts Options) Model {
-	svc := opts.Repos
+	ctx, svc := opts.Context, opts.Repos
 
 	// The loader bridges the blocking, context-aware service call into the
 	// index screen's simple Loader signature. It runs off the UI goroutine
-	// inside a tea.Cmd. Nothing cancels its context: a listing still running
-	// when the session ends finishes on its own and its reply is dropped.
+	// inside a tea.Cmd, in the session's context: a listing still running
+	// when the session ends gives up.
 	loader := func(opts metadata.ListOptions) ([]metadata.Repo, error) {
-		return svc.List(context.Background(), opts)
+		return svc.List(ctx, opts)
 	}
 
 	return Model{
+		ctx:        ctx,
 		width:      opts.Width,
 		height:     opts.Height,
 		screen:     screenHello,
@@ -180,7 +187,7 @@ func (m Model) openDetail(repo metadata.Repo) (tea.Model, tea.Cmd) {
 	if m.remoteAddr != nil {
 		addr = m.remoteAddr(repo)
 	}
-	m.detail = detail.New(repo, m.open, addr, m.dark)
+	m.detail = detail.New(m.ctx, repo, m.open, addr, m.dark)
 	m.detail.SetSize(m.width, m.height)
 	m.screen = screenDetail
 	return m, m.detail.Init()

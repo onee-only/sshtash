@@ -189,12 +189,12 @@ func (m Model) fileLoaded() bool {
 // is loaded the same way when it is being restored at another revision.
 func (m *Model) loadFileCmd() tea.Cmd {
 	id := track(&m.req.rev.file)
-	g, rev, p := m.git, m.rev, m.file.path
+	ctx, g, rev, p := m.ctx, m.git, m.rev, m.file.path
 	from, known := m.file.from, m.file.fromKey == codeKey(rev, p)
 	return func() tea.Msg {
 		msg := fileLoadedMsg{id: id, path: p}
 		if !known {
-			entries, err := g.Tree(context.Background(), rev, parentDir(p))
+			entries, err := g.Tree(ctx, rev, parentDir(p))
 			if err != nil && !errors.Is(err, git.ErrPathNotFound) {
 				msg.content = fileContent{key: codeKey(rev, p), err: err}
 				return msg
@@ -204,7 +204,7 @@ func (m *Model) loadFileCmd() tea.Cmd {
 				msg.missing = true
 				msg.dir = parentDir(p)
 				if err != nil { // the directory is gone too
-					msg.dir, _, _ = nearestTree(context.Background(), g, rev, msg.dir)
+					msg.dir, _, _ = nearestTree(ctx, g, rev, msg.dir)
 				}
 				return msg
 			}
@@ -213,7 +213,7 @@ func (m *Model) loadFileCmd() tea.Cmd {
 		var data []byte
 		var err error
 		if from.Kind != git.EntrySubmodule {
-			data, err = g.Blob(context.Background(), from.Hash, maxBlobSize)
+			data, err = g.Blob(ctx, from.Hash, maxBlobSize)
 		}
 		msg.content = readContent(codeKey(rev, p), p, from, data, err)
 		return msg
@@ -286,7 +286,7 @@ func (m *Model) highlightCmd() tea.Cmd {
 	}
 	id := track(&m.req.rev.highlight)
 	lexer, lines := m.file.lexer, m.file.lines
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(m.ctx)
 	m.highlightStop, m.highlighting = cancel, want
 	return func() tea.Msg {
 		painted, err := highlight.Highlight(ctx, lexer, lines, want.dark)

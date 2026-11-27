@@ -26,8 +26,9 @@ func openStub(t *testing.T) Model {
 		t.Fatalf("stub: %v", err)
 	}
 	m := New(Options{
-		Repos: metadata.NewService(store),
-		Open:  func(r metadata.Repo) (detail.Git, error) { return git.Open(fs, r.Path) },
+		Context: t.Context(),
+		Repos:   metadata.NewService(store),
+		Open:    func(r metadata.Repo) (detail.Git, error) { return git.Open(fs, r.Path) },
 	})
 	tm := drive.Run(m, m.Init())
 	tm = drive.Send(tm, tea.WindowSizeMsg{Width: 100, Height: 30})

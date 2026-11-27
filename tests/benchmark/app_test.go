@@ -45,8 +45,9 @@ func openRepo(b *testing.B, build func(billy.Filesystem, string) *git_util.Build
 	}
 	repo := metadata.Repo{Name: "bench", Path: "repo", Description: "a repository to measure the app with"}
 	m := frontend.New(frontend.Options{
-		Repos: metadata.NewService(oneRepo{repo}),
-		Open:  func(r metadata.Repo) (detail.Git, error) { return git.Open(fs, r.Path) },
+		Context: b.Context(),
+		Repos:   metadata.NewService(oneRepo{repo}),
+		Open:    func(r metadata.Repo) (detail.Git, error) { return git.Open(fs, r.Path) },
 	})
 	tm := drive.Run(m, m.Init())
 	tm = drive.Send(tm, tea.WindowSizeMsg{Width: benchWidth, Height: benchHeight})

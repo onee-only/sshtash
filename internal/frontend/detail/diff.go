@@ -159,7 +159,7 @@ func (m *Model) stopDiff() {
 // diffCtx is a context for the diff's next background job, cancelled by
 // stopDiff.
 func (m *Model) diffCtx() context.Context {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(m.ctx)
 	m.diffStop = cancel
 	return ctx
 }

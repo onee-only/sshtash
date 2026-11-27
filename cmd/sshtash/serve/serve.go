@@ -64,7 +64,7 @@ func run(ctx context.Context, host, port, hostKeyPath string) error {
 	}
 
 	addr := net.JoinHostPort(host, port)
-	s, err := server.New(server.Options{ //nolint:contextcheck // per-session loads use a background context by design
+	s, err := server.New(server.Options{ //nolint:contextcheck // each session runs in its own SSH session context
 		Addr:        addr,
 		HostKeyPath: hostKeyPath,
 		CloneAddr:   addr,

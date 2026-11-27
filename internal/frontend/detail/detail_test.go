@@ -34,17 +34,23 @@ func builder(f func(billy.Filesystem, string) *git_util.Builder) fixture {
 // synchronously. configure, if given, runs before Init.
 func newModel(t *testing.T, build fixture, repo metadata.Repo, configure ...func(*Model)) Model {
 	t.Helper()
+	return newModelIn(t, t.Context(), build, repo, configure...)
+}
+
+// newModelIn is newModel in the session context ctx.
+func newModelIn(t *testing.T, ctx context.Context, build fixture, repo metadata.Repo, configure ...func(*Model)) Model {
+	t.Helper()
 	fs := memfs.New()
 	if err := build(fs); err != nil {
 		t.Fatalf("fixture: %v", err)
 	}
 	open := func(metadata.Repo) (Git, error) { return git.Open(fs, "repo") }
-	m := New(repo, open, "ssh://example/"+repo.Path, true)
+	m := New(ctx, repo, open, "ssh://example/"+repo.Path, true)
 	m.SetSize(100, 30)
 	for _, c := range configure {
 		c(&m)
 	}
-	return run(m, m.Init())
+	return run(m, m.Init()) //nolint:contextcheck // the screen keeps ctx, as a tea.Model has to
 }
 
 func newFileTreeModel(t *testing.T) Model {
@@ -193,7 +199,7 @@ func TestTipCommitLoaded(t *testing.T) {
 
 func TestOpenFailureIsReported(t *testing.T) {
 	open := func(metadata.Repo) (Git, error) { return nil, errors.New("disk on fire") }
-	m := New(metadata.Repo{Name: "broken", Path: "repo"}, open, "", true)
+	m := New(context.Background(), metadata.Repo{Name: "broken", Path: "repo"}, open, "", true)
 	m.SetSize(100, 30)
 	m = run(m, m.Init())
 	plain := plainView(m)
@@ -241,7 +247,7 @@ func TestHeadFailureIsReported(t *testing.T) {
 		r, err := git.Open(fs, "repo")
 		return brokenHead{r}, err
 	}
-	m := New(metadata.Repo{Name: "linear", Path: "repo"}, open, "", true)
+	m := New(context.Background(), metadata.Repo{Name: "linear", Path: "repo"}, open, "", true)
 	m.SetSize(100, 30)
 	m = run(m, m.Init())
 

@@ -121,9 +121,9 @@ func (m *Model) openCmd() tea.Cmd {
 // loadHeadCmd resolves HEAD to the default revision.
 func (m *Model) loadHeadCmd() tea.Cmd {
 	id := track(&m.req.head)
-	g := m.git
+	ctx, g := m.ctx, m.git
 	return func() tea.Msg {
-		ref, err := g.HeadRef(context.Background())
+		ref, err := g.HeadRef(ctx)
 		return headLoadedMsg{id: id, ref: ref, err: err}
 	}
 }
@@ -131,13 +131,13 @@ func (m *Model) loadHeadCmd() tea.Cmd {
 // loadRefsCmd loads the branch and tag lists for the picker.
 func (m *Model) loadRefsCmd() tea.Cmd {
 	id := track(&m.req.refs)
-	g := m.git
+	ctx, g := m.ctx, m.git
 	return func() tea.Msg {
-		branches, err := g.Branches(context.Background())
+		branches, err := g.Branches(ctx)
 		if err != nil {
 			return refsLoadedMsg{id: id, err: err}
 		}
-		tags, err := g.Tags(context.Background())
+		tags, err := g.Tags(ctx)
 		if err != nil {
 			return refsLoadedMsg{id: id, branches: branches, err: err}
 		}
@@ -149,9 +149,9 @@ func (m *Model) loadRefsCmd() tea.Cmd {
 // points at right now. That commit's hash then pins every other load.
 func (m *Model) resolveCmd(full string) tea.Cmd {
 	id := track(&m.req.commit)
-	g := m.git
+	ctx, g := m.ctx, m.git
 	return func() tea.Msg {
-		c, err := g.Commit(context.Background(), full)
+		c, err := g.Commit(ctx, full)
 		return commitLoadedMsg{id: id, commit: c, err: err}
 	}
 }
@@ -159,9 +159,9 @@ func (m *Model) resolveCmd(full string) tea.Cmd {
 // resolveHashCmd expands a commit hash prefix typed in the picker.
 func (m *Model) resolveHashCmd(prefix string) tea.Cmd {
 	id := track(&m.req.hash)
-	g := m.git
+	ctx, g := m.ctx, m.git
 	return func() tea.Msg {
-		c, err := g.ResolveCommit(context.Background(), prefix)
+		c, err := g.ResolveCommit(ctx, prefix)
 		return hashResolvedMsg{id: id, commit: c, err: err}
 	}
 }
@@ -169,9 +169,9 @@ func (m *Model) resolveHashCmd(prefix string) tea.Cmd {
 // loadReadmeCmd finds and loads the revision's README markdown, if any.
 func (m *Model) loadReadmeCmd() tea.Cmd {
 	id := track(&m.req.rev.readme)
-	g, rev := m.git, m.rev
+	ctx, g, rev := m.ctx, m.git, m.rev
 	return func() tea.Msg {
-		entries, err := g.Tree(context.Background(), rev, "")
+		entries, err := g.Tree(ctx, rev, "")
 		if err != nil {
 			return readmeLoadedMsg{id: id, rev: rev, err: err}
 		}
@@ -180,7 +180,7 @@ func (m *Model) loadReadmeCmd() tea.Cmd {
 			return readmeLoadedMsg{id: id, rev: rev, found: false}
 		}
 		name := readme.Name
-		content, err := g.Blob(context.Background(), readme.Hash, maxBlobSize)
+		content, err := g.Blob(ctx, readme.Hash, maxBlobSize)
 		if err != nil {
 			return readmeLoadedMsg{id: id, rev: rev, found: true, name: name, err: err}
 		}
@@ -192,10 +192,10 @@ func (m *Model) loadReadmeCmd() tea.Cmd {
 // revision does not have is replaced by its nearest ancestor that it does.
 func (m *Model) loadTreeCmd(dir string) tea.Cmd {
 	id := track(&m.req.rev.tree)
-	g, rev := m.git, m.rev
+	ctx, g, rev := m.ctx, m.git, m.rev
 	return func() tea.Msg {
 		msg := treeLoadedMsg{id: id, rev: rev}
-		msg.dir, msg.entries, msg.err = nearestTree(context.Background(), g, rev, dir)
+		msg.dir, msg.entries, msg.err = nearestTree(ctx, g, rev, dir)
 		if msg.dir != dir {
 			msg.missing = dir
 		}
@@ -224,9 +224,9 @@ func (m *Model) loadLogCmd(page int) tea.Cmd {
 	if m.pager == nil || m.pager.rev != m.rev {
 		m.pager = newHistoryPager(m.git, m.rev)
 	}
-	pager, rev, size := m.pager, m.rev, m.pageSize
+	ctx, pager, rev, size := m.ctx, m.pager, m.rev, m.pageSize
 	return func() tea.Msg {
-		commits, hasNext, err := pager.page(context.Background(), page, size)
+		commits, hasNext, err := pager.page(ctx, page, size)
 		return logLoadedMsg{id: id, rev: rev, page: page, commits: commits, hasNext: hasNext, err: err}
 	}
 }

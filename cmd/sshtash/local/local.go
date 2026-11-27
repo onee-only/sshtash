@@ -36,7 +36,7 @@ func NewCmd() *cobra.Command {
 				return git.Open(fs, repo.Path)
 			}
 
-			m := frontend.New(frontend.Options{Repos: svc, Open: open})
+			m := frontend.New(frontend.Options{Context: cmd.Context(), Repos: svc, Open: open})
 			p := tea.NewProgram(
 				m,
 				tea.WithContext(cmd.Context()),

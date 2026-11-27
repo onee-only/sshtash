@@ -93,6 +93,11 @@ func (t tab) label() string {
 
 // Model is the repository detail screen.
 type Model struct {
+	// ctx is the screen's: every load and background job runs in it, so
+	// they all stop when the session ends or the user leaves (stop).
+	ctx  context.Context
+	stop context.CancelFunc
+
 	repo       metadata.Repo
 	open       Opener
 	git        Git // nil until the repository has been opened
@@ -197,13 +202,16 @@ type Model struct {
 	headerFor int    // the width header was rendered at (0 = not yet)
 }
 
-// New builds the detail screen for repo. The repository is opened through open
-// when the screen initialises, off the UI goroutine. remoteAddr is the clone
-// address the "c" binding copies, or "" when the transport has none. dark is
-// the terminal background as known so far; a later tea.BackgroundColorMsg
-// updates it.
-func New(repo metadata.Repo, open Opener, remoteAddr string, dark bool) Model {
+// New builds the detail screen for repo, in the session's ctx. The repository
+// is opened through open when the screen initialises, off the UI goroutine.
+// remoteAddr is the clone address the "c" binding copies, or "" when the
+// transport has none. dark is the terminal background as known so far; a
+// later tea.BackgroundColorMsg updates it.
+func New(ctx context.Context, repo metadata.Repo, open Opener, remoteAddr string, dark bool) Model {
+	ctx, stop := context.WithCancel(ctx)
 	return Model{
+		ctx:        ctx,
+		stop:       stop,
 		repo:       repo,
 		open:       open,
 		remoteAddr: remoteAddr,
@@ -503,11 +511,14 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 }
 
 // leave asks the parent to return to the repository list, stopping the
-// screen's background work.
+// screen's background work: whatever is still loading gives up.
 func (m Model) leave() (Model, tea.Cmd) {
 	m.stopHighlight()
 	m.stopBlame()
 	m.stopDiff()
+	if m.stop != nil {
+		m.stop()
+	}
 	m.closed = true
 	return m, func() tea.Msg { return BackMsg{} }
 }

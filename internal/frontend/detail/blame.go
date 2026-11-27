@@ -72,7 +72,7 @@ func (m *Model) blameCmd() tea.Cmd {
 	}
 	id := track(&m.req.rev.blame)
 	g, rev, p := m.git, m.rev, m.file.path
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(m.ctx)
 	m.blameStop, m.blaming = cancel, want
 	return func() tea.Msg {
 		hunks, err := g.Blame(ctx, rev, p)

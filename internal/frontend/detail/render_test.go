@@ -5,6 +5,7 @@ package detail
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image/color"
 	"strings"
@@ -170,6 +171,27 @@ func TestLeaveStopsBackgroundWork(t *testing.T) {
 	}
 	if _, cmd = m.Update(tea.WindowSizeMsg{Width: 90, Height: 30}); cmd != nil {
 		t.Error("the left screen started background work")
+	}
+}
+
+// TestLoadsStopWithTheScreen checks a load that has not run yet gives up once
+// the user has left the screen, or once the session has ended.
+func TestLoadsStopWithTheScreen(t *testing.T) {
+	for name, end := range map[string]func(*Model, context.CancelFunc){
+		"left":          func(m *Model, _ context.CancelFunc) { *m, _ = m.leave() },
+		"session ended": func(_ *Model, endSession context.CancelFunc) { endSession() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			session, endSession := context.WithCancel(t.Context())
+			defer endSession()
+			m := newModelIn(t, session, builder(git_util.FileTree), metadata.Repo{Name: "file-tree", Path: "repo"})
+			load := m.loadTreeCmd("")
+
+			end(&m, endSession)
+			if msg := load().(treeLoadedMsg); !errors.Is(msg.err, context.Canceled) {
+				t.Errorf("the listing returned %d entries, %v; want context.Canceled", len(msg.entries), msg.err)
+			}
+		})
 	}
 }
 

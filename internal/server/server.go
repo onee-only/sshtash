@@ -122,6 +122,10 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 	return func(sess ssh.Session) (tea.Model, []tea.ProgramOption) {
 		pty, _, _ := sess.Pty()
 		m := frontend.New(frontend.Options{
+			// The session's context ends when the client hangs up, the
+			// TUI's (s.tui) when the server shuts down; the session's ends
+			// then too, once the program has.
+			Context:    sess.Context(),
 			Term:       pty.Term,
 			Width:      pty.Window.Width,
 			Height:     pty.Window.Height,
