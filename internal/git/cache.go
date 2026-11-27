@@ -15,19 +15,31 @@ import (
 // otherwise take every CPU.
 var workSlots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))
 
+// packSlots bounds how many fetches are served at once (see UploadPack). They
+// have slots of their own: a fetch holds one for as long as the client takes
+// to receive its pack, which must not hold back the blames and diffs the
+// screens wait on.
+var packSlots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))
+
 // acquireWork waits for a work slot, giving up when ctx is done. The caller
 // calls release when it is finished.
 func acquireWork(ctx context.Context) (release func(), err error) {
+	return acquire(ctx, workSlots)
+}
+
+// acquire waits for one of slots, giving up when ctx is done. The caller
+// calls release when it is finished.
+func acquire(ctx context.Context, slots chan struct{}) (release func(), err error) {
 	select {
-	case workSlots <- struct{}{}:
+	case slots <- struct{}{}:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 	if err := ctx.Err(); err != nil {
-		<-workSlots
+		<-slots
 		return nil, err
 	}
-	return func() { <-workSlots }, nil
+	return func() { <-slots }, nil
 }
 
 // lru is a small least-recently-used cache of finished results, for work

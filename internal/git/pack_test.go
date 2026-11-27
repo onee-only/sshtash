@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+package git
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/go-git/go-billy/v6"
+	"github.com/go-git/go-billy/v6/memfs"
+	"github.com/go-git/go-git/v6/plumbing/format/pktline"
+
+	git_util "github.com/onee-only/sshtash/tests/utils/git"
+)
+
+// packClient is the client end of an UploadPack exchange run in the
+// background: requests go to in, replies come from out, and done yields what
+// UploadPack returned.
+type packClient struct {
+	in   *io.PipeWriter
+	out  *bufio.Reader
+	done chan error
+}
+
+func startUploadPack(tb testing.TB, r *Repository, gitProtocol string) *packClient {
+	tb.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	c := &packClient{in: inW, out: bufio.NewReader(outR), done: make(chan error, 1)}
+	go func() {
+		err := r.UploadPack(context.Background(), inR, outW, gitProtocol)
+		_ = outW.CloseWithError(err)
+		c.done <- err
+	}()
+	tb.Cleanup(func() { _ = inW.Close(); _ = outR.Close() })
+	return c
+}
+
+// lines reads pkt-lines up to the next flush or delimiter.
+func (c *packClient) lines(tb testing.TB) []string {
+	tb.Helper()
+	var got []string
+	for {
+		l, p, err := pktline.ReadLine(c.out)
+		if err != nil {
+			tb.Fatalf("reading pkt-line: %v", err)
+		}
+		if l == pktline.Flush || l == pktline.Delim {
+			return got
+		}
+		got = append(got, strings.TrimSuffix(string(p), "\n"))
+	}
+}
+
+func (c *packClient) send(tb testing.TB, lines ...string) {
+	tb.Helper()
+	for _, s := range lines {
+		var err error
+		switch s {
+		case "":
+			err = pktline.WriteFlush(c.in)
+		case "delim":
+			err = pktline.WriteDelim(c.in)
+		default:
+			_, err = pktline.Writeln(c.in, s)
+		}
+		if err != nil {
+			tb.Fatalf("writing %q: %v", s, err)
+		}
+	}
+}
+
+// advertised maps each ref name in a version 0 advertisement to its hash.
+func advertised(lines []string) map[string]string {
+	refs := map[string]string{}
+	for _, l := range lines {
+		l, _, _ = strings.Cut(l, "\x00") // the first line carries capabilities
+		hash, name, _ := strings.Cut(l, " ")
+		refs[name] = hash
+	}
+	return refs
+}
+
+func build(tb testing.TB, fixture func(billy.Filesystem, string) *git_util.Builder) (*Repository, *git_util.Builder) {
+	tb.Helper()
+	fs := memfs.New()
+	b := fixture(fs, "repo")
+	if err := b.Err(); err != nil {
+		tb.Fatalf("fixture: %v", err)
+	}
+	r, err := Open(fs, "repo")
+	if err != nil {
+		tb.Fatalf("Open: %v", err)
+	}
+	return r, b
+}
+
+func TestUploadPackAdvertisesRefs(t *testing.T) {
+	r, b := build(t, git_util.Tagged)
+	c := startUploadPack(t, r, "")
+
+	refs := advertised(c.lines(t))
+	head := b.Head().String()
+	for _, name := range []string{"HEAD", "refs/heads/" + b.DefaultBranch(), "refs/tags/v0.2.0^{}"} {
+		if refs[name] != head {
+			t.Errorf("%s = %q, want HEAD %s", name, refs[name], head)
+		}
+	}
+	if _, ok := refs["refs/tags/v0.1.0"]; !ok {
+		t.Errorf("refs/tags/v0.1.0 not advertised: %v", refs)
+	}
+
+	// A client that wants nothing ends the exchange with a flush.
+	c.send(t, "")
+	if err := <-c.done; err != nil {
+		t.Errorf("UploadPack = %v, want nil", err)
+	}
+}
+
+// TestUploadPackSendsPack fetches HEAD as a version 0 client without
+// capabilities would: the reply is a NAK, then the pack as it is.
+func TestUploadPackSendsPack(t *testing.T) {
+	r, b := build(t, git_util.LinearHistory)
+	c := startUploadPack(t, r, "")
+	c.lines(t)
+
+	c.send(t, "want "+b.Head().String(), "", "done")
+	if got := c.line(t); got != "NAK" {
+		t.Fatalf("reply = %q, want NAK", got)
+	}
+	pack, err := io.ReadAll(c.out)
+	if err != nil {
+		t.Fatalf("reading pack: %v", err)
+	}
+	if err := <-c.done; err != nil {
+		t.Fatalf("UploadPack = %v, want nil", err)
+	}
+	if !bytes.HasPrefix(pack, []byte("PACK")) || len(pack) < 12 {
+		t.Fatalf("pack starts %q, want PACK", pack[:min(len(pack), 12)])
+	}
+	// Four commits, each with a tree and at least one blob.
+	if n := binary.BigEndian.Uint32(pack[8:12]); n < 12 {
+		t.Errorf("pack holds %d objects, want at least 12", n)
+	}
+}
+
+// line reads a single pkt-line.
+func (c *packClient) line(tb testing.TB) string {
+	tb.Helper()
+	_, p, err := pktline.ReadLine(c.out)
+	if err != nil {
+		tb.Fatalf("reading pkt-line: %v", err)
+	}
+	return strings.TrimSuffix(string(p), "\n")
+}
+
+func TestUploadPackVersion2(t *testing.T) {
+	r, b := build(t, git_util.Branched)
+	c := startUploadPack(t, r, "version=2")
+
+	caps := c.lines(t)
+	if len(caps) == 0 || caps[0] != "version 2" {
+		t.Fatalf("capabilities = %q, want version 2 first", caps)
+	}
+
+	c.send(t, "command=ls-refs", "delim", "symrefs", "")
+	refs := c.lines(t)
+	wantHead := b.Head().String() + " HEAD symref-target:refs/heads/" + b.DefaultBranch()
+	if len(refs) == 0 || refs[0] != wantHead {
+		t.Errorf("ls-refs = %q, want %q first", refs, wantHead)
+	}
+
+	_ = c.in.Close()
+	if err := <-c.done; err != nil {
+		t.Errorf("UploadPack = %v, want nil", err)
+	}
+}
+
+// TestUploadPackEmpty serves a repository with no commits, which a client
+// clones as an empty repository.
+func TestUploadPackEmpty(t *testing.T) {
+	fs := memfs.New()
+	if err := git_util.InitEmptyRepo(fs, "repo"); err != nil {
+		t.Fatalf("InitEmptyRepo: %v", err)
+	}
+	r, err := Open(fs, "repo")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	c := startUploadPack(t, r, "")
+	c.lines(t)
+	c.send(t, "")
+	if err := <-c.done; err != nil {
+		t.Errorf("UploadPack = %v, want nil", err)
+	}
+}
+
+func TestUploadPackCanceled(t *testing.T) {
+	r, _ := build(t, git_util.LinearHistory)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	var out bytes.Buffer
+	err := r.UploadPack(ctx, strings.NewReader(""), nopWriteCloser{&out}, "")
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("UploadPack = %v, want context.Canceled", err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("wrote %q, want nothing", out.String())
+	}
+}
+
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }
+
+// BenchmarkUploadPack serves a clone of a 120-commit history: the
+// advertisement, then a pack of every object.
+func BenchmarkUploadPack(b *testing.B) {
+	r, built := build(b, git_util.LongHistory)
+	head := built.Head().String()
+	for b.Loop() {
+		c := startUploadPack(b, r, "")
+		c.lines(b)
+		c.send(b, "want "+head, "", "done")
+		c.line(b)
+		if _, err := io.Copy(io.Discard, c.out); err != nil {
+			b.Fatal(err)
+		}
+		if err := <-c.done; err != nil {
+			b.Fatal(err)
+		}
+	}
+}
