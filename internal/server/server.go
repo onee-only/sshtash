@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-// Package server serves sshtash over SSH: a session with a terminal gets the
-// TUI (internal/frontend).
+// Package server serves sshtash over SSH. A session with a terminal gets the
+// TUI (internal/frontend); a git client's git-upload-pack command gets the
+// repository it names, so the clone addresses the TUI shows work. Nothing is
+// written: pushes are refused.
 //
 // Who may connect is not checked yet: every client is let in, anonymously.
 package server
@@ -35,13 +37,14 @@ type Options struct {
 	// addresses offered in the TUI are built from it.
 	CloneAddr string
 
-	// Repos is the catalog, shared by every session.
+	// Repos is the catalog, shared by every session. A repository is
+	// reachable only under its catalog Name.
 	Repos *metadata.Service
 	// Open opens a catalogued repository.
 	Open func(metadata.Repo) (*git.Repository, error)
 }
 
-// Server is an SSH server for the TUI.
+// Server is an SSH server for the TUI and git fetches.
 type Server struct {
 	ssh *ssh.Server
 
@@ -61,11 +64,12 @@ func New(opts Options) (*Server, error) {
 		wish.WithAddress(opts.Addr),
 		wish.WithHostKeyPath(opts.HostKeyPath),
 		wish.WithMiddleware(
-			// Run last to first: logging sees every session, and
-			// activeterm turns away those without a terminal before the
-			// TUI.
+			// Run last to first: logging sees every session, git commands
+			// are served before activeterm turns away sessions without a
+			// terminal, and what is left of them is the TUI.
 			bubbletea.Middleware(s.teaHandler(opts)),
 			activeterm.Middleware(),
+			uploadPack(opts.Repos, opts.Open),
 			logging.Middleware(),
 		),
 	)
@@ -85,8 +89,8 @@ func (s *Server) ListenAndServe() error { return s.ssh.ListenAndServe() }
 func (s *Server) Serve(l net.Listener) error { return s.ssh.Serve(l) }
 
 // Shutdown stops listening and ends every TUI session at once: they hold
-// nothing that would be lost. Connections are left to close until ctx is
-// done; then every one still open is closed, and ctx's error returned.
+// nothing that would be lost. Git fetches are left to finish until ctx is
+// done; then every connection still open is closed, and ctx's error returned.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.endTUI()
 	err := s.ssh.Shutdown(ctx)
@@ -134,14 +138,15 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 	}
 }
 
-// cloneURL returns the clone address of a repository, by its path. It
-// returns nil, offering no address, when addr is empty.
+// cloneURL returns the clone address of a repository, by its catalog name:
+// the name uploadPack resolves. It returns nil, offering no address, when addr
+// is empty.
 func cloneURL(addr string) func(metadata.Repo) string {
 	if addr == "" {
 		return nil
 	}
 	return func(repo metadata.Repo) string {
-		u := url.URL{Scheme: "ssh", Host: addr, Path: "/" + repo.Path + ".git"}
+		u := url.URL{Scheme: "ssh", Host: addr, Path: "/" + repo.Name + ".git"}
 		return u.String()
 	}
 }

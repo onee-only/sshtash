@@ -4,6 +4,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -248,7 +249,7 @@ func TestTUI(t *testing.T) {
 
 	// c copies the clone address to the client's clipboard (OSC 52).
 	term.press(t, "c")
-	addr := "ssh://" + f.addr + "/repos/team/linear.git"
+	addr := "ssh://" + f.addr + "/team/linear.git"
 	osc52 := ansi.SetSystemClipboard(addr)
 	deadline := time.Now().Add(5 * time.Second)
 	for !strings.Contains(term.raw(), osc52) {
@@ -326,5 +327,57 @@ func TestShutdownTimesOut(t *testing.T) {
 	case <-closed:
 	case <-time.After(5 * time.Second):
 		t.Error("the connection was not closed")
+	}
+}
+
+// run runs cmd in a session without a terminal, with stdin as its input.
+func (f *fixture) run(t *testing.T, cmd, stdin string) (stdout, stderr string, status int) {
+	t.Helper()
+	sess, _ := f.session(t)
+	var out, errOut bytes.Buffer
+	sess.Stdin = strings.NewReader(stdin)
+	sess.Stdout, sess.Stderr = &out, &errOut
+	err := sess.Run(cmd)
+	var exit *gossh.ExitError
+	switch {
+	case err == nil:
+	case errors.As(err, &exit):
+		status = exit.ExitStatus()
+	default:
+		t.Fatalf("running %q: %v", cmd, err)
+	}
+	return out.String(), errOut.String(), status
+}
+
+func TestUploadPackNames(t *testing.T) {
+	f := start(t)
+	ref := f.heads["team/linear"] + " HEAD"
+	for _, name := range []string{"/team/linear.git", "team/linear.git", "/team/linear", "/team/./x/../linear.git", "'/team/linear.git'"} {
+		// A flush right away is a client that wants nothing.
+		out, errOut, status := f.run(t, "git-upload-pack "+name, "0000")
+		if status != 0 || !strings.Contains(out, ref) {
+			t.Errorf("%s: status %d, stderr %q, stdout %q; want the advertisement of team/linear", name, status, errOut, out)
+		}
+	}
+}
+
+func TestUploadPackRefused(t *testing.T) {
+	f := start(t)
+	for _, tc := range []struct{ cmd, stderr string }{
+		{"git-upload-pack /nope.git", "sshtash: repository not found"},
+		// A repository is reached by its name, never its path.
+		{"git-upload-pack /repos/team/linear.git", "sshtash: repository not found"},
+		{"git-upload-pack /../repos/team/linear.git", "sshtash: repository not found"},
+		{"git-upload-pack", "sshtash: usage: git-upload-pack <repository>"},
+		{"git-receive-pack /team/linear.git", "sshtash: repositories are read-only"},
+		{"git-upload-archive /team/linear.git", "sshtash: git-upload-archive is not supported"},
+		// Anything else without a terminal never reaches the TUI.
+		{"ls", "Requires an active PTY"},
+	} {
+		out, errOut, status := f.run(t, tc.cmd, "")
+		got := strings.TrimSpace(errOut + out)
+		if status != 1 || got != tc.stderr {
+			t.Errorf("%s: status %d, output %q; want 1, %q", tc.cmd, status, got, tc.stderr)
+		}
 	}
 }
