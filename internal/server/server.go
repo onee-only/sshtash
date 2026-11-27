@@ -42,6 +42,9 @@ type Options struct {
 	Repos *metadata.Service
 	// Open opens a catalogued repository.
 	Open func(metadata.Repo) (*git.Repository, error)
+	// Manage creates, updates and deletes repositories from the TUI, for
+	// every session; nil leaves the catalog browsed only.
+	Manage frontend.Manager
 }
 
 // Server is an SSH server for the TUI and git fetches.
@@ -132,6 +135,7 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 			Repos:      opts.Repos,
 			Open:       open,
 			RemoteAddr: cloneURL(opts.CloneAddr),
+			Manage:     opts.Manage,
 		})
 		return m, []tea.ProgramOption{
 			tea.WithContext(s.tui),

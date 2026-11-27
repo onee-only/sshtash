@@ -17,10 +17,11 @@ import (
 	"charm.land/ssh"
 	"github.com/spf13/cobra"
 
+	"github.com/onee-only/sshtash/cmd/sshtash/storage"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/repos"
 	"github.com/onee-only/sshtash/internal/server"
-	"github.com/onee-only/sshtash/tests/utils/stub"
 )
 
 // NewCmd returns the "serve" subcommand.
@@ -29,32 +30,34 @@ func NewCmd() *cobra.Command {
 		host        string
 		port        string
 		hostKeyPath string
+		data        string
 	)
 
 	cmd := &cobra.Command{
 		Use:  "serve",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return run(cmd.Context(), host, port, hostKeyPath)
+			return run(cmd.Context(), host, port, hostKeyPath, data)
 		},
 	}
 
 	cmd.Flags().StringVar(&host, "host", "localhost", "host to listen on")
 	cmd.Flags().StringVar(&port, "port", "23234", "port to listen on")
 	cmd.Flags().StringVar(&hostKeyPath, "host-key", ".ssh/id_ed25519", "path to the SSH host key")
+	cmd.Flags().StringVar(&data, "data", "", storage.FlagUsage)
 
 	return cmd
 }
 
-func run(ctx context.Context, host, port, hostKeyPath string) error {
-	// Until an on-disk catalog and indexer exist, the app is wired to an
-	// in-memory stub: fixture repositories and a matching metadata catalog,
-	// both held in memory. One metadata service is shared across all sessions.
-	fs, store, err := stub.Build() //nolint:contextcheck // one-time startup build; no request context exists yet
+func run(ctx context.Context, host, port, hostKeyPath, data string) error {
+	// The catalog and the repositories, on disk under data or else the
+	// in-memory stub. One metadata service is shared across all sessions.
+	st, err := storage.Open(data) //nolint:contextcheck // one-time startup; no request context exists yet
 	if err != nil {
 		return err
 	}
-	svc := metadata.NewService(store)
+	defer func() { _ = st.Close() }()
+	fs, svc := st.FS, metadata.NewService(st.Store)
 
 	// Repositories open from the same filesystem the catalog points into;
 	// go-git opens are independent per call, so one opener serves every
@@ -70,6 +73,9 @@ func run(ctx context.Context, host, port, hostKeyPath string) error {
 		CloneAddr:   addr,
 		Repos:       svc,
 		Open:        open,
+		// Every session may change the catalog: there is no access
+		// control yet.
+		Manage: repos.New(svc, fs),
 	})
 	if err != nil {
 		return err

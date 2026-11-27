@@ -26,6 +26,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/repos"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
@@ -77,29 +78,38 @@ func start(t *testing.T) *fixture {
 		t.Fatalf("fixture empty: %v", err)
 	}
 
-	var repos catalog
+	var listed catalog
 	for _, name := range []string{"team/linear", "tagged", "empty"} {
-		repos = append(repos, metadata.Repo{Name: name, Path: "repos/" + name, Description: "the " + name + " fixture"})
+		listed = append(listed, metadata.Repo{Name: name, Path: "repos/" + name, Description: "the " + name + " fixture"})
 	}
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	srv, err := New(Options{
-		HostKeyPath: filepath.Join(t.TempDir(), "host_ed25519"),
-		CloneAddr:   l.Addr().String(),
-		Repos:       metadata.NewService(repos),
+	f := serve(t, Options{
+		Repos: metadata.NewService(listed),
 		Open: func(repo metadata.Repo) (*git.Repository, error) {
 			return git.Open(fs, repo.Path)
 		},
 	})
+	f.heads = heads
+	return f
+}
+
+// serve runs a server with opts, on a fresh host key and a port of its own,
+// which clone addresses name.
+func serve(t *testing.T, opts Options) *fixture {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	opts.HostKeyPath = filepath.Join(t.TempDir(), "host_ed25519")
+	opts.CloneAddr = l.Addr().String()
+	srv, err := New(opts)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	go func() { _ = srv.Serve(l) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	return &fixture{srv: srv, addr: l.Addr().String(), heads: heads}
+	return &fixture{srv: srv, addr: l.Addr().String()}
 }
 
 // session opens an SSH session as an anonymous client, on a connection of
@@ -343,6 +353,37 @@ func TestTUI(t *testing.T) {
 	<-term.done
 	if term.vt.IsAltScreen() {
 		t.Error("the terminal was left in the alternate screen")
+	}
+}
+
+// TestTUICreates checks a session changes the catalog when the server lets
+// it: a repository created on the index is catalogued, stored and opened.
+func TestTUICreates(t *testing.T) {
+	store, err := metadata.OpenBolt(filepath.Join(t.TempDir(), "sshtash.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	svc, fs := metadata.NewService(store), memfs.New()
+	f := serve(t, Options{
+		Repos:  svc,
+		Open:   func(repo metadata.Repo) (*git.Repository, error) { return git.Open(fs, repo.Path) },
+		Manage: repos.New(svc, fs),
+	})
+	_, _, term := f.openTUI(t)
+	term.waitFor(t, shows("TTY diagnostics"), "(querying…)")
+	term.press(t, "\r")
+	term.waitFor(t, shows("Repositories", "n new"))
+	term.press(t, "n")
+	term.waitFor(t, shows("New repository"))
+	term.press(t, "made\r")
+	term.waitFor(t, shows("made", "This repository is not initialized.", "Manage"), "New repository")
+	repo, err := svc.Get(t.Context(), "made")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if _, err := git.Open(fs, repo.Path); err != nil {
+		t.Errorf("Open: %v", err)
 	}
 }
 

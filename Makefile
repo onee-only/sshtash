@@ -10,11 +10,11 @@ GOLANGCI_LINT := $(TOOLS_DIR)/golangci-lint
 build: ## Build the binary into bin/
 	go build -o $(BIN_DIR)/$(BINARY) $(PKG)
 
-local: build ## Build and run the local TUI
-	./$(BIN_DIR)/$(BINARY) local
+local: build ## Build and run the local TUI (DATA=dir keeps the repositories there)
+	./$(BIN_DIR)/$(BINARY) local $(if $(DATA),--data $(DATA))
 
-serve: build ## Build and run the SSH server
-	./$(BIN_DIR)/$(BINARY) serve
+serve: build ## Build and run the SSH server (DATA=dir keeps the repositories there)
+	./$(BIN_DIR)/$(BINARY) serve $(if $(DATA),--data $(DATA))
 
 run: ## Run without producing a binary (pass ARGS=...)
 	go run $(PKG) $(ARGS)
