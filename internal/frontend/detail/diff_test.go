@@ -51,7 +51,8 @@ func rowsOf(m Model) string {
 // tab, named by the ref it is the tip of, and esc returns to the tab.
 func TestDiffFromHistory(t *testing.T) {
 	m := diffFromHistory(t, newChangeKindsModel(t))
-	want := "parent " + git.ShortHash(m.commits[1].Hash) + " → master " + git.ShortHash(m.commits[0].Hash)
+	commits := commitsOf(t, m)
+	want := "parent " + git.ShortHash(commits[1].Hash) + " → master " + git.ShortHash(commits[0].Hash)
 	if bar := strings.TrimRight(lineWith(m, "→"), " "); bar != want {
 		t.Errorf("diff bar = %q, want %q", bar, want)
 	}
@@ -64,7 +65,7 @@ func TestDiffFromHistory(t *testing.T) {
 
 	// An older commit is not the ref's tip: it goes by its hash alone.
 	m = drive.Press(m, "j", "d")
-	if bar := strings.TrimRight(lineWith(m, "→"), " "); bar != "empty tree → "+git.ShortHash(m.commits[1].Hash) {
+	if bar := strings.TrimRight(lineWith(m, "→"), " "); bar != "empty tree → "+git.ShortHash(commits[1].Hash) {
 		t.Errorf("diff bar = %q, want the root commit by its hash", bar)
 	}
 }
@@ -104,6 +105,11 @@ func TestDiffFocusUnchanged(t *testing.T) {
 func TestDiffStaleReplies(t *testing.T) {
 	m := drive.Press(diffFromHistory(t, newChangeKindsModel(t)), "esc")
 	m, cmd := m.Update(drive.Key("d"))
+	asked := drive.Replies(cmd) // History asks the screen for the diff
+	if len(asked) != 1 {
+		t.Fatalf("d yielded %v", asked)
+	}
+	m, cmd = m.Update(asked[0])
 	late := drive.Replies(cmd)
 	if len(late) == 0 {
 		t.Fatal("d started nothing")

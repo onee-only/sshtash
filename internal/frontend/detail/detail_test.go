@@ -287,124 +287,30 @@ func TestEnterAndLeaveDirectory(t *testing.T) {
 func TestHistoryTab(t *testing.T) {
 	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "linear", Path: "repo"})
 	m = switchTo(m, tabHistory)
-	if len(m.commits) != 4 {
-		t.Fatalf("history loaded %d commits, want 4", len(m.commits))
+	for _, c := range commitsOf(t, m) {
+		if !strings.Contains(plainView(m), git.ShortHash(c.Hash)+" "+c.Subject) {
+			t.Errorf("history view missing %q; got:\n%s", c.Subject, plainView(m))
+		}
 	}
-	if !strings.Contains(plainView(m), "add main") {
-		t.Errorf("history view missing a commit; got:\n%s", plainView(m))
-	}
-}
-
-func TestHistoryExpandsActiveCommitBody(t *testing.T) {
-	m := newModel(t, builder(git_util.DetailedMessages), metadata.Repo{Name: "bodies", Path: "repo"})
-	m = switchTo(m, tabHistory)
-
-	// The newest commit has a multi-paragraph body and is under the cursor
-	// by default, so its body expands.
-	plain := plainView(m)
-	if !strings.Contains(plain, "Configuration will grow into flags") {
-		t.Errorf("active commit body not shown; got:\n%s", plain)
-	}
-	if !strings.Contains(plain, "only reserves the shape") {
-		t.Errorf("active commit body truncated; got:\n%s", plain)
-	}
-
-	// Moving onto the next (single-line) commit collapses the body, which now
-	// shows the "…" marker.
-	m = drive.Press(m, "j")
-	plain = plainView(m)
-	if strings.Contains(plain, "Configuration will grow into flags") {
-		t.Errorf("body still shown after moving off the commit; got:\n%s", plain)
-	}
-	if !strings.Contains(plain, "…") {
-		t.Errorf("collapsed multi-line commit missing the … marker; got:\n%s", plain)
-	}
-}
-
-// TestHistoryKeepsExpandedBodyInView moves the cursor onto a commit at the
-// bottom of a short window and checks that its expanded body scrolls into
-// view instead of being cut off below the cursor row.
-func TestHistoryKeepsExpandedBodyInView(t *testing.T) {
-	m := newModel(t, builder(git_util.DetailedMessages), metadata.Repo{Name: "bodies", Path: "repo"})
-	m = switchTo(m, tabHistory)
-	m.SetSize(100, 13) // leaves a 4-line content area
-
-	// Commits: config struct (body), startup line, server entry point
-	// (body), initial commit. Move to the third.
-	m = drive.Press(m, "j", "j")
-	plain := plainView(m)
-	if !strings.Contains(plain, "add the server entry point") {
-		t.Fatalf("active commit row not shown; got:\n%s", plain)
-	}
-	if !strings.Contains(plain, "This is where the process starts") {
-		t.Errorf("active commit body scrolled out of view; got:\n%s", plain)
-	}
-
-	// Moving back up one row does not jump the window: the previous row
-	// is just above, so it scrolls by as little as needed.
-	m = drive.Press(m, "k")
-	if !strings.Contains(plainView(m), "log a startup line") {
-		t.Errorf("cursor row out of view after moving up; got:\n%s", plainView(m))
+	if footer := lineWith(m, "esc/q"); !strings.Contains(footer, "enter view rev") || !strings.Contains(footer, "d diff") {
+		t.Errorf("hints %q lack the tab's", footer)
 	}
 }
 
 func TestHistoryPaginates(t *testing.T) {
 	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "linear", Path: "repo"},
-		func(m *Model) { m.pageSize = 2 })
+		func(m *Model) { m.history = m.history.WithPageSize(2) })
 	m = switchTo(m, tabHistory)
-
-	if len(m.commits) != 2 || m.histPage != 0 || !m.histHasNext {
-		t.Fatalf("page 0: %d commits, page %d, hasNext %v; want 2, 0, true", len(m.commits), m.histPage, m.histHasNext)
+	if !strings.Contains(lineWith(m, "esc/q"), "page") {
+		t.Errorf("hints %q do not offer paging", lineWith(m, "esc/q"))
 	}
-	if !strings.Contains(plainView(m), "expand readme") {
-		t.Errorf("page 0 missing its commits; got:\n%s", plainView(m))
+	// The page keys are the tab's, not the screen's: l and h page, and
+	// the tab stays.
+	if m = drive.Press(m, "l"); m.tab != tabHistory || m.history.Place().Page != 1 || !strings.Contains(plainView(m), "initial commit") {
+		t.Fatalf("after l: tab %d, %+v:\n%s", m.tab, m.history.Place(), plainView(m))
 	}
-
-	m = drive.Press(m, "l")
-	if m.tab != tabHistory || m.histPage != 1 || m.histHasNext {
-		t.Fatalf("after l: tab %d, page %d, hasNext %v; want History, 1, false", m.tab, m.histPage, m.histHasNext)
-	}
-	plain := plainView(m)
-	if !strings.Contains(plain, "initial commit") || strings.Contains(plain, "expand readme") {
-		t.Errorf("page 1 shows the wrong commits; got:\n%s", plain)
-	}
-	if !strings.Contains(plain, "p.2") {
-		t.Errorf("page indicator missing; got:\n%s", plain)
-	}
-
-	if m = drive.Press(m, "right"); m.histPage != 1 {
-		t.Errorf("paged past the end: page %d", m.histPage)
-	}
-	if m = drive.Press(m, "h"); m.tab != tabHistory || m.histPage != 0 {
-		t.Fatalf("after h: tab %d, page %d; want History, 0", m.tab, m.histPage)
-	}
-	if m = drive.Press(m, "right"); m.histPage != 1 {
-		t.Fatalf("after →: page %d, want 1", m.histPage)
-	}
-	if m = drive.Press(m, "left"); m.histPage != 0 {
-		t.Fatalf("after ←: page %d, want 0", m.histPage)
-	}
-	if !strings.Contains(plainView(m), "expand readme") {
-		t.Errorf("returned page 0 missing its commits; got:\n%s", plainView(m))
-	}
-}
-
-// TestStaleRepliesIgnored pages forward and then back before either page has
-// arrived: in whichever order the replies come, the page asked for last is
-// the one shown.
-func TestStaleRepliesIgnored(t *testing.T) {
-	for _, order := range drive.Orders(2) {
-		m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "linear", Path: "repo"},
-			func(m *Model) { m.pageSize = 1 })
-		h := drive.Hold(drive.Press(switchTo(m, tabHistory), "l"), nil)
-		h.Press("l", "h") // to page 2, then back to page 0 before page 2 arrived
-		if h.Len() != 2 {
-			t.Fatalf("%d pages loading, want 2", h.Len())
-		}
-		h.Deliver(order...)
-		if m := h.Settle(); m.histPage != 0 || m.commits[0].Subject != "print greeting" {
-			t.Errorf("replies in order %v: page %d, newest %q; want page 0", order, m.histPage, m.commits[0].Subject)
-		}
+	if m = drive.Press(m, "h"); m.tab != tabHistory || m.history.Place().Page != 0 {
+		t.Fatalf("after h: tab %d, %+v", m.tab, m.history.Place())
 	}
 }
 
@@ -424,8 +330,8 @@ func TestRevisionPinnedUntilReselected(t *testing.T) {
 	}
 
 	m = switchTo(m, tabHistory)
-	if m.rev != pinned || m.commits[0].Subject != "print greeting" {
-		t.Errorf("history followed the moved branch: rev %s, newest %q", m.rev, m.commits[0].Subject)
+	if m.rev != pinned || !strings.Contains(historyCursor(m), "print greeting") {
+		t.Errorf("history followed the moved branch: rev %s, newest %q", m.rev, historyCursor(m))
 	}
 
 	m, cmd := m.selectRef(m.ref)
@@ -433,8 +339,8 @@ func TestRevisionPinnedUntilReselected(t *testing.T) {
 	if m.rev == pinned || m.tipCommit.Subject != "pushed after opening" {
 		t.Errorf("re-selecting the ref did not pick up its new tip: tip %q", m.tipCommit.Subject)
 	}
-	if m.commits[0].Subject != "pushed after opening" {
-		t.Errorf("history not reloaded for the new tip; newest %q", m.commits[0].Subject)
+	if !strings.Contains(historyCursor(m), "pushed after opening") {
+		t.Errorf("history not reloaded for the new tip; newest %q", historyCursor(m))
 	}
 }
 

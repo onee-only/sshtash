@@ -4,15 +4,14 @@
 package detail
 
 import (
-	"slices"
+	"context"
 	"strings"
 	"testing"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/go-git/go-billy/v6"
 
-	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/history"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/tests/utils/drive"
@@ -29,14 +28,47 @@ func leaves(m Model, key string) bool {
 	return ok
 }
 
-// historyCursorOn moves the History cursor onto the commit with subject.
+// commitsOf is the pinned revision's history, newest first.
+func commitsOf(t *testing.T, m Model) []git.Commit {
+	t.Helper()
+	walk, err := m.git.Log(context.Background(), m.rev)
+	if err != nil {
+		t.Fatalf("Log: %v", err)
+	}
+	defer walk.Close()
+	commits, err := walk.Next(context.Background(), 1000)
+	if err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	return commits
+}
+
+// historyCursor is the History row under the cursor, as shown.
+func historyCursor(m Model) string {
+	for _, l := range strings.Split(plainView(m), "\n") {
+		if strings.HasPrefix(l, "> ") {
+			return strings.TrimRight(l, " ")
+		}
+	}
+	return ""
+}
+
+// historyCursorOn moves the History cursor, by keys, onto the commit with
+// subject on the page shown.
 func historyCursorOn(t *testing.T, m Model, subject string) Model {
 	t.Helper()
-	for i, c := range m.commits {
+	var want string
+	for _, c := range commitsOf(t, m) {
 		if c.Subject == subject {
-			m.histCursor = i
+			want = c.Hash
+		}
+	}
+	m = drive.Press(m, strings.Split(strings.Repeat("k", history.PageSize), "")...)
+	for range history.PageSize {
+		if m.history.Place().Commit == want {
 			return m
 		}
+		m = drive.Press(m, "j")
 	}
 	t.Fatalf("no commit %q on the History page", subject)
 	return m
@@ -62,7 +94,7 @@ func TestHistoryOpensCommit(t *testing.T) {
 	for _, key := range []string{"enter", "space"} {
 		m := switchTo(newLinearModel(t), tabHistory)
 		m = historyCursorOn(t, m, "initial commit")
-		want := m.commits[m.histCursor].Hash
+		want := m.history.Place().Commit
 
 		m = drive.Press(m, key)
 		if m.ref.Kind != git.RefCommit || m.rev != want {
@@ -99,7 +131,7 @@ func TestHistoryOpenShownCommit(t *testing.T) {
 // TestBackRestoresRevision opens a commit from a later History page and
 // checks that esc returns to the branch on that page, cursor and all.
 func TestBackRestoresRevision(t *testing.T) {
-	m := switchTo(newLinearModel(t, func(m *Model) { m.pageSize = 2 }), tabHistory)
+	m := switchTo(newLinearModel(t, func(m *Model) { m.history = m.history.WithPageSize(2) }), tabHistory)
 	branch, pinned := m.ref, m.rev
 
 	m = drive.Press(m, "l")
@@ -116,14 +148,32 @@ func TestBackRestoresRevision(t *testing.T) {
 	if m.ref != branch || m.rev != pinned {
 		t.Fatalf("esc returned to %+v at %s, want %+v at %s", m.ref, m.rev, branch, pinned)
 	}
-	if m.tab != tabHistory || m.histPage != 1 || m.commits[m.histCursor].Subject != "initial commit" {
-		t.Errorf("History not restored: tab %d, page %d, cursor on %q", m.tab, m.histPage, m.commits[m.histCursor].Subject)
+	if m.tab != tabHistory || m.history.Place().Page != 1 || !strings.Contains(historyCursor(m), "initial commit") {
+		t.Errorf("History not restored: tab %d, %+v, cursor on %q", m.tab, m.history.Place(), historyCursor(m))
 	}
 	if len(m.back) != 0 || !strings.Contains(plainView(m), "esc/q back") {
 		t.Errorf("back stack not emptied (%d) or footer wrong:\n%s", len(m.back), plainView(m))
 	}
 	if !leaves(m, "esc") {
 		t.Error("esc with nothing to go back to does not leave the screen")
+	}
+}
+
+// TestHistoryPlaceForgottenOnPin checks a History place restored by going
+// back is forgotten once another revision is pinned before the tab is shown:
+// that revision's History starts at the top.
+func TestHistoryPlaceForgottenOnPin(t *testing.T) {
+	m := switchTo(newLinearModel(t, func(m *Model) { m.history = m.history.WithPageSize(2) }), tabHistory)
+	m = switchTo(drive.Press(m, "l"), tabCode) // History left on page 2
+	commits := commitsOf(t, m)
+	m = typeHash(m, commits[1].Hash[:8])
+	m = drive.Press(m, "esc") // back on the branch, in Code, History to resume on page 2
+	if m.tab != tabCode || len(m.back) != 0 {
+		t.Fatalf("after esc: tab %d, back %d", m.tab, len(m.back))
+	}
+	m = switchTo(typeHash(m, commits[1].Hash[:8]), tabHistory)
+	if p := m.history.Place(); p != (history.Place{Commit: commits[1].Hash}) {
+		t.Errorf("History at %+v, want the commit's first page", p)
 	}
 }
 
@@ -177,7 +227,8 @@ func TestBackStack(t *testing.T) {
 // revisions.
 func TestBackLimit(t *testing.T) {
 	m := switchTo(newLinearModel(t), tabHistory)
-	hashes := []string{m.commits[1].Hash, m.commits[2].Hash}
+	commits := commitsOf(t, m)
+	hashes := []string{commits[1].Hash, commits[2].Hash}
 	for i := range backLimit + 5 {
 		m = drive.Run(m.jumpTo(git.CommitRef(hashes[i%2])))
 	}
@@ -245,7 +296,8 @@ func TestBackRestoresCodeDirectory(t *testing.T) {
 // good prefix.
 func TestPickerHashInput(t *testing.T) {
 	m := switchTo(newLinearModel(t), tabHistory)
-	initial := m.commits[len(m.commits)-1].Hash
+	commits := commitsOf(t, m)
+	initial := commits[len(commits)-1].Hash
 	m = switchTo(m, tabReadme)
 
 	m = typeHash(m, "xyz")
@@ -288,7 +340,8 @@ func TestPickerHashInput(t *testing.T) {
 // reply does not move the screen.
 func TestStaleHashReplyIgnored(t *testing.T) {
 	m := switchTo(newLinearModel(t), tabHistory)
-	initial := m.commits[len(m.commits)-1].Hash
+	commits := commitsOf(t, m)
+	initial := commits[len(commits)-1].Hash
 
 	m = drive.Press(m, "b", ":")
 	m = drive.Press(m, strings.Split(initial[:8], "")...)
@@ -350,51 +403,4 @@ func TestHashBoxBesideRefList(t *testing.T) {
 		return
 	}
 	t.Fatalf("no Branches header; got:\n%s", plainView(m))
-}
-
-// TestHistoryDateAtRightEdge checks that a History row ends with the commit
-// date at the right edge of the screen, after the subject.
-func TestHistoryDateAtRightEdge(t *testing.T) {
-	m := switchTo(newLinearModel(t), tabHistory)
-	c := m.commits[2]
-	date := c.Committer.When.Format(text.DateLayout)
-	row := strings.TrimRight(lineWith(m, c.Subject), " ")
-	if !strings.HasSuffix(row, date) || ansi.StringWidth(row) != m.width {
-		t.Errorf("row %q (width %d) does not end with %s at column %d", row, ansi.StringWidth(row), date, m.width)
-	}
-	if strings.Index(row, c.Subject) > strings.Index(row, date) {
-		t.Errorf("date before subject: %q", row)
-	}
-}
-
-// TestHistoryPageIndicator checks the "< p.N >" line below a multi-page
-// History: a blank line between it and a page that fills the screen, and each
-// arrow lit only when there is a page that way.
-func TestHistoryPageIndicator(t *testing.T) {
-	m := newModel(t, builder(git_util.LongHistory), metadata.Repo{Name: "long", Path: "repo"})
-	m = switchTo(m, tabHistory)
-	on, off := m.styles.page.Active, m.styles.page.Disabled
-
-	for _, step := range []struct {
-		page        string
-		left, right lipgloss.Style
-	}{
-		{"< p.1 >", off, on},
-		{"< p.2 >", on, on},
-		{"< p.3 >", on, off},
-	} {
-		lines := strings.Split(plainView(m), "\n")
-		raw := strings.Split(m.View(), "\n")
-		i := slices.IndexFunc(lines, func(l string) bool { return strings.TrimSpace(l) == step.page })
-		if i < 1 {
-			t.Fatalf("no %q line; got:\n%s", step.page, plainView(m))
-		}
-		if strings.TrimSpace(lines[i-1]) != "" {
-			t.Errorf("%s: line above is %q, want blank", step.page, lines[i-1])
-		}
-		if !strings.HasPrefix(raw[i], step.left.Render("<")) || !strings.Contains(raw[i], step.right.Render(">")) {
-			t.Errorf("%s: arrows styled wrong: %q", step.page, raw[i])
-		}
-		m = drive.Press(m, "l")
-	}
 }

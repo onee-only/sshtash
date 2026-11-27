@@ -37,15 +37,13 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/diff"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/file"
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/history"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/picker"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 )
-
-// logPageSize is how many commits the History tab shows per page.
-const logPageSize = 50
 
 // backLimit caps how many previous revisions the back stack remembers; the
 // oldest are dropped first.
@@ -61,14 +59,13 @@ type BackMsg struct{}
 // directory and entry under the cursor, and the History page and commit under
 // the cursor.
 type revState struct {
-	ref        git.Ref
-	rev        string // "" if the ref had not resolved yet
-	tab        tab
-	codePath   string
-	codeEntry  string
-	histPage   int
-	histCommit string
-	file       file.Place // the open file, if any, as it was left
+	ref       git.Ref
+	rev       string // "" if the ref had not resolved yet
+	tab       tab
+	codePath  string
+	codeEntry string
+	history   history.Place
+	file      file.Place // the open file, if any, as it was left
 }
 
 // tab identifies which content tab is active.
@@ -157,19 +154,8 @@ type Model struct {
 	codeSelect  string // entry path to put the cursor on when the listing loads
 	codeMissing string // path the revision lacks, shown as a note until the next key
 
-	// History tab: one page of the commit log at a time, served by the
-	// pinned revision's pager.
-	pager       *browse.Pager
-	commits     []git.Commit
-	histCursor  int
-	histScroll  int
-	histRev     string // rev the page was loaded for ("" = not loaded)
-	histErr     error
-	pageSize    int // commits per page (logPageSize; overridable in tests)
-	histPage    int // current page index (0-based)
-	histHasNext bool
-	histLoad    int    // page the next first load of the tab requests (a restored page)
-	histSelect  string // commit hash to put the cursor on when the page loads
+	// History tab: the pinned revision's commit log, a page at a time.
+	history history.Model
 
 	// File view, opened from the Code tab in its place.
 	file       file.Model
@@ -204,7 +190,7 @@ func New(ctx context.Context, repo metadata.Repo, open Opener, remoteAddr string
 		file:       file.New(ctx, defaultStyles().file).SetDark(dark),
 		diff:       diff.New(ctx, defaultStyles().diff),
 		picker:     picker.New(ctx, defaultStyles().picker),
-		pageSize:   logPageSize,
+		history:    history.New(ctx, defaultStyles().history),
 	}
 }
 
@@ -353,12 +339,13 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.applyReadmeRender(msg)
 		return m, nil
 
-	case logLoadedMsg:
-		if msg.id != m.req.rev.log {
-			return m, nil
-		}
-		m.applyLog(msg)
-		return m, nil
+	case history.OpenMsg:
+		m, cmd := m.jumpTo(git.CommitRef(msg.Commit))
+		m.tab = tabCode
+		return m, cmd
+
+	case history.DiffMsg:
+		return m.openDiff(msg.Commit, "")
 
 	case picker.PickedMsg:
 		base := m.pickerBase
@@ -376,11 +363,12 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	// The rest is the components': pastes into the picker's hash box or
 	// the file's find, and the replies to their jobs.
-	var pick, dif, fil tea.Cmd
+	var pick, dif, fil, hist tea.Cmd
 	m.picker, pick = m.picker.Update(msg)
 	m.diff, dif = m.diff.Update(msg)
 	m.file, fil = m.file.Update(msg)
-	return m, tea.Batch(pick, dif, fil)
+	m.history, hist = m.history.Update(msg)
+	return m, tea.Batch(pick, dif, fil, hist)
 }
 
 // fallbackRef selects the first branch (or, without branches, the first tag)
@@ -529,7 +517,7 @@ func childOn(dir, p string) string {
 func (m Model) leave() (Model, tea.Cmd) {
 	m.file = m.file.Close()
 	m.diff = m.diff.Close()
-	m.closePager()
+	m.history = m.history.Close()
 	if m.stop != nil {
 		m.stop()
 	}
@@ -598,10 +586,7 @@ func (m Model) snapshot() revState {
 			s.codeEntry = e.Path
 		}
 	}
-	if m.histRev == m.rev && m.histCursor < len(m.commits) {
-		s.histPage = m.histPage
-		s.histCommit = m.commits[m.histCursor].Hash
-	}
+	s.history = m.history.Place()
 	s.file = m.file.Place()
 	return s
 }
@@ -620,7 +605,7 @@ func (m Model) goBack() (Model, tea.Cmd) {
 	m, cmd := m.pin(s.ref, pin)
 	m.tab = s.tab
 	m.codePath, m.codeSelect = s.codePath, s.codeEntry
-	m.histLoad, m.histSelect = s.histPage, s.histCommit
+	m.history = m.history.Resume(s.history)
 	m.file = m.file.Resume(s.file)
 	return m, cmd
 }
@@ -644,7 +629,7 @@ func (m Model) pin(ref git.Ref, rev string) (Model, tea.Cmd) {
 		}
 	}
 	m.file = m.file.Unload()
-	m.histLoad, m.histSelect = 0, ""
+	m.history = m.history.Reset()
 	m.ref = ref
 	m.rev = ""
 	m.tipCommit, m.tipErr = nil, nil
@@ -721,7 +706,9 @@ func (m Model) handleContentKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case tabCode:
 		return m.handleCodeKey(msg)
 	case tabHistory:
-		return m.handleHistoryKey(msg)
+		var cmd tea.Cmd
+		m.history, cmd = m.history.Update(msg)
+		return m, cmd
 	}
 	return m, nil
 }
@@ -760,51 +747,6 @@ func (m Model) handleCodeKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleHistoryKey moves the cursor in the commit list, pages the history
-// forward (right / l) and backward (left / h), and opens the commit under the
-// cursor in the Code tab (enter / space).
-func (m Model) handleHistoryKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
-	switch msg.String() {
-	case "d":
-		if m.histRev == m.rev && m.histCursor < len(m.commits) {
-			return m.openDiff(m.commits[m.histCursor].Hash, "")
-		}
-	case "enter", "space":
-		if m.histRev != m.rev || m.histCursor >= len(m.commits) {
-			return m, nil
-		}
-		hash := m.commits[m.histCursor].Hash
-		if hash == m.rev {
-			return m, nil // already showing this commit
-		}
-		m, cmd := m.jumpTo(git.CommitRef(hash))
-		m.tab = tabCode
-		return m, cmd
-	case "up", "k":
-		if m.histCursor > 0 {
-			m.histCursor--
-		}
-	case "down", "j":
-		if m.histCursor < len(m.commits)-1 {
-			m.histCursor++
-		}
-	case "right", "l":
-		if m.histHasNext {
-			return m, m.loadLogCmd(m.histPage + 1)
-		}
-	case "left", "h":
-		if m.histPage > 0 {
-			return m, m.loadLogCmd(m.histPage - 1)
-		}
-	}
-	return m, nil
-}
-
-// multiPage reports whether the history spans more than one page.
-func (m Model) multiPage() bool {
-	return m.histPage > 0 || m.histHasNext
-}
-
 // ensureTabLoaded returns a load command for the active tab if its data is not
 // already loaded for the pinned revision, or nil if it is (or nothing is
 // pinned yet).
@@ -827,9 +769,9 @@ func (m *Model) ensureTabLoaded() tea.Cmd {
 			return m.loadTreeCmd(m.codePath)
 		}
 	case tabHistory:
-		if m.histRev != m.rev {
-			return m.loadLogCmd(m.histLoad)
-		}
+		var cmd tea.Cmd
+		m.history, cmd = m.history.Load(m.git, m.rev)
+		return cmd
 	}
 	return nil
 }
@@ -853,23 +795,6 @@ func (m *Model) applyTree(msg treeLoadedMsg) {
 // entryIndex is the index of the entry at path p, or -1.
 func entryIndex(entries []git.TreeEntry, p string) int {
 	return slices.IndexFunc(entries, func(e git.TreeEntry) bool { return e.Path == p })
-}
-
-// applyLog stores a freshly loaded History page, placing the cursor on the
-// commit requested by histSelect (when returning to a revision) or at the top.
-func (m *Model) applyLog(msg logLoadedMsg) {
-	m.commits, m.histErr = msg.commits, msg.err
-	m.histCursor, m.histScroll = 0, 0
-	m.histRev = msg.rev
-	m.histPage = msg.page
-	m.histHasNext = msg.hasNext
-	for i, c := range m.commits {
-		if c.Hash == m.histSelect {
-			m.histCursor = i
-			break
-		}
-	}
-	m.histLoad, m.histSelect = 0, ""
 }
 
 // currentEntry returns the Code entry under the cursor.
@@ -897,20 +822,17 @@ func (m *Model) layout() {
 	m.readme.SetHeight(m.contentH)
 	m.file = m.file.SetSize(m.maxWidth(), m.contentH)
 	m.diff = m.diff.SetSize(m.maxWidth(), m.contentH)
+	m.history = m.history.SetSize(m.maxWidth(), m.contentH)
 }
 
-// followCursors adjusts each list's scroll offset so its cursor (and, in
-// History, the expanded body under it) is in view. The offsets are kept as
+// followCursors adjusts the Code list's scroll offset so its cursor is in
+// view (History follows its own). The offsets are kept as
 // state so the list only scrolls when the cursor would leave the window,
 // rather than being recomputed from the cursor on every frame. Only line
 // counts are needed, so no row is rendered.
 func (m *Model) followCursors() {
 	if m.codeListed() {
 		m.codeScroll = widget.Follow(m.codeScroll, m.codeCursor, m.codeCursor, len(m.codeEntries), m.codeListHeight())
-	}
-	if m.historyListed() {
-		start, end, total := m.historySpan()
-		m.histScroll = widget.Follow(m.histScroll, start, end, total, m.historyListHeight())
 	}
 	m.picker = m.picker.SetHeight(m.contentH)
 }

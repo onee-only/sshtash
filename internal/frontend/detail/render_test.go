@@ -16,7 +16,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/go-git/go-billy/v6"
 
-	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/tests/utils/drive"
@@ -176,34 +175,10 @@ func TestViewFillsScreen(t *testing.T) {
 	}
 }
 
-// TestRowsInViewMatchFullList moves each list's cursor from end to end and
+// TestRowsInViewMatchFullList moves the Code cursor from end to end and
 // checks the rows rendered in view are the full list, rendered whole, cut at
-// the scroll offset.
+// the scroll offset (History checks its own).
 func TestRowsInViewMatchFullList(t *testing.T) {
-	t.Run("History", func(t *testing.T) {
-		m := newModel(t, builder(git_util.DetailedMessages), metadata.Repo{Name: "d", Path: "repo"})
-		m = switchTo(m, tabHistory)
-		m.SetSize(100, 14) // a short window, so the list scrolls
-		for range 2 * len(m.commits) {
-			var full []string
-			for i, c := range m.commits {
-				full = append(full, m.commitRow(c, i == m.histCursor))
-				if i == m.histCursor {
-					full = append(full, m.activeBody()...)
-				}
-			}
-			h := m.historyListHeight()
-			if got, want := m.historyWindow(m.histScroll, h), text.Window(full, m.histScroll, h); strings.Join(got, "\n") != strings.Join(want, "\n") {
-				t.Fatalf("cursor %d scroll %d:\ngot\n%s\nwant\n%s", m.histCursor, m.histScroll, strings.Join(got, "\n"), strings.Join(want, "\n"))
-			}
-			key := "j"
-			if m.histCursor == len(m.commits)-1 {
-				key = "k"
-			}
-			m = drive.Press(m, key)
-		}
-	})
-
 	t.Run("Code", func(t *testing.T) {
 		m := newModel(t, func(fs billy.Filesystem) error {
 			b := git_util.NewBareRepo(fs, "repo")

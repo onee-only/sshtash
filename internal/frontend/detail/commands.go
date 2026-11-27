@@ -37,7 +37,7 @@ type requests struct {
 // revRequests are the loads for the pinned revision, forgotten together when
 // another revision is pinned.
 type revRequests struct {
-	readme, tree, log uint64
+	readme, tree uint64
 }
 
 // Loaded-data messages. Each carries its request id, plus the revision (and
@@ -79,14 +79,6 @@ type (
 		entries []git.TreeEntry
 		err     error
 		missing string // the directory asked for, when it was not found and dir is its nearest ancestor
-	}
-	logLoadedMsg struct {
-		id      uint64
-		rev     string
-		page    int // 0-based page index this reply is for
-		commits []git.Commit
-		hasNext bool // whether commits exist beyond this page
-		err     error
 	}
 )
 
@@ -160,30 +152,5 @@ func (m *Model) loadTreeCmd(dir string) tea.Cmd {
 			msg.missing = dir
 		}
 		return msg
-	}
-}
-
-// loadLogCmd loads one page of the pinned revision's history through the
-// revision's pager, which keeps one walk open across pages (see
-// browse.Pager). A new pinned revision gets a new pager, and the old one is
-// closed.
-func (m *Model) loadLogCmd(page int) tea.Cmd {
-	id := track(&m.req.rev.log)
-	if m.pager == nil || m.pager.Rev() != m.rev {
-		m.closePager()
-		m.pager = browse.NewPager(m.git, m.rev)
-	}
-	ctx, pager, rev, size := m.ctx, m.pager, m.rev, m.pageSize
-	return func() tea.Msg {
-		commits, hasNext, err := pager.Page(ctx, page, size)
-		return logLoadedMsg{id: id, rev: rev, page: page, commits: commits, hasNext: hasNext, err: err}
-	}
-}
-
-// closePager closes the History tab's pager, if there is one.
-func (m *Model) closePager() {
-	if m.pager != nil {
-		m.pager.Close()
-		m.pager = nil
 	}
 }

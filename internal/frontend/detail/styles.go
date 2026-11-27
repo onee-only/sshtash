@@ -8,6 +8,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/diff"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/file"
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/history"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/picker"
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
@@ -44,7 +45,7 @@ type styles struct {
 	diffHunk   lipgloss.Style // a hunk's "@@" header
 	diff       diff.Styles
 
-	page widget.PageStyles // the History page indicator
+	history history.Styles
 
 	keys keyhint.Styles // the key hints line
 	dim  lipgloss.Style // muted helper text (empty states, errors)
@@ -108,12 +109,6 @@ func defaultStyles() styles {
 		diffHunk: lipgloss.NewStyle().
 			Foreground(accent),
 
-		page: widget.PageStyles{
-			Active:   lipgloss.NewStyle().Foreground(palette.Bright),
-			Disabled: lipgloss.NewStyle().Foreground(subtle),
-			Number:   lipgloss.NewStyle().Foreground(subtle),
-		},
-
 		keys: keyhint.DefaultStyles(),
 		dim: lipgloss.NewStyle().
 			Foreground(subtle),
@@ -139,6 +134,15 @@ func defaultStyles() styles {
 			Padding(0, 1),
 		FindQuery: lipgloss.NewStyle().
 			Foreground(palette.Bright),
+	}
+	s.history = history.Styles{
+		Note: s.dim, Cursor: s.cursor, Hash: s.hash, Subject: s.subject, Date: s.entryDate,
+		Body: s.commitBody, More: s.commitMore,
+		Page: widget.PageStyles{
+			Active:   lipgloss.NewStyle().Foreground(palette.Bright),
+			Disabled: lipgloss.NewStyle().Foreground(subtle),
+			Number:   lipgloss.NewStyle().Foreground(subtle),
+		},
 	}
 	s.picker = picker.Styles{
 		Box: lipgloss.NewStyle().

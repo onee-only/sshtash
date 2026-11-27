@@ -157,7 +157,7 @@ func (m Model) contentView(height int) string {
 	case tabCode:
 		return m.codeView(height)
 	case tabHistory:
-		return m.historyView(height)
+		return text.Fit(m.history.View(), height)
 	default:
 		if m.readmeRev != m.rev {
 			return text.Fit(m.styles.dim.Render("Loading…"), height)
@@ -261,146 +261,6 @@ func (m Model) entryRow(e git.TreeEntry, active bool) string {
 	return marker + style.Render(widget.Truncate(label, m.maxWidth()-2))
 }
 
-// historyView renders the commit log, windowed to keep the active commit and
-// its expanded body in view.
-func (m Model) historyView(height int) string {
-	switch {
-	case m.histRev != m.rev:
-		return text.Fit(m.styles.dim.Render("Loading…"), height)
-	case m.histErr != nil:
-		return text.Fit(m.styles.dim.Render("Failed to load history:\n"+m.histErr.Error()), height)
-	case len(m.commits) == 0:
-		return text.Fit(m.styles.dim.Render("(no commits)"), height)
-	}
-
-	body := strings.Join(m.historyWindow(m.histScroll, m.historyListHeight()), "\n")
-	if !m.multiPage() {
-		return body
-	}
-	// A multi-page history reserves a blank line and the page indicator
-	// below the list.
-	return stack(body, "", m.pageIndicator())
-}
-
-// pageIndicator is the History page indicator.
-func (m Model) pageIndicator() string {
-	return m.styles.page.Indicator(m.histPage, m.histPage > 0, m.histHasNext)
-}
-
-// historyListHeight is how many commit lines fit above the page indicator.
-func (m Model) historyListHeight() int {
-	if m.multiPage() {
-		return max(m.contentH-2, 1)
-	}
-	return max(m.contentH, 1)
-}
-
-// The History list is one row per commit, with the active commit's body
-// expanded below its row, fenced by a blank line above and below.
-
-// historyListed reports whether a non-empty page is loaded for the pinned
-// revision.
-func (m Model) historyListed() bool {
-	return m.histRev == m.rev && m.histErr == nil && len(m.commits) > 0
-}
-
-// activeBody is the expanded body of the active commit: its lines fenced by
-// blank ones, or nil when it has no body.
-func (m Model) activeBody() []string {
-	if m.histCursor >= len(m.commits) {
-		return nil
-	}
-	body := m.commitBody(m.commits[m.histCursor])
-	if len(body) == 0 {
-		return nil
-	}
-	return append(append([]string{""}, body...), "")
-}
-
-// historySpan is where the active commit's row and body lie in the list
-// (start..end, for follow to keep in view), and how many lines the list has.
-func (m Model) historySpan() (start, end, total int) {
-	n := len(m.activeBody())
-	return m.histCursor, m.histCursor + n, len(m.commits) + n
-}
-
-// historyWindow renders height lines of the list from offset, padded with
-// blank lines. Only the commit rows in view are rendered.
-func (m Model) historyWindow(offset, height int) []string {
-	out := make([]string, 0, height)
-	body := m.activeBody()
-	line := 0 // the list line the next row is on
-	for i, c := range m.commits {
-		if line >= offset+height {
-			break
-		}
-		active := i == m.histCursor
-		if line >= offset {
-			out = append(out, m.commitRow(c, active))
-		}
-		line++
-		if active {
-			for _, l := range body {
-				if line >= offset {
-					out = append(out, l)
-				}
-				line++
-			}
-		}
-	}
-	return text.Window(out, 0, height)
-}
-
-// commitRow renders one History row: a cursor marker, short hash and subject,
-// with the date at the right edge. A collapsed commit that has a message body
-// gets a dim "…" marker right after the subject; the active commit omits it
-// (its body is expanded below instead).
-func (m Model) commitRow(c git.Commit, active bool) string {
-	marker := "  "
-	if active {
-		marker = m.styles.cursor.Render("> ")
-	}
-	hash := git.ShortHash(c.Hash)
-	date := c.Committer.When.Format(text.DateLayout)
-
-	more := !active && hasBody(c)
-	// The subject gets what is left after the hash and the date, keeping
-	// at least two columns before the date.
-	room := m.maxWidth() - (2 + len(hash) + 1) - (2 + len(date))
-	if more {
-		room -= 2 // " …"
-	}
-	left := marker + m.styles.hash.Render(hash) + " " + m.styles.subject.Render(widget.Truncate(c.Subject, room))
-	if more {
-		left += " " + m.styles.commitMore.Render("…")
-	}
-	gap := max(m.maxWidth()-lipgloss.Width(left)-len(date), 2)
-	return left + strings.Repeat(" ", gap) + m.styles.entryDate.Render(date)
-}
-
-// commitBody renders a commit's message body as indented, dimmed lines, or nil
-// when the message is a single line. The lines are wrapped to the content width
-// so long paragraphs do not overflow.
-func (m Model) commitBody(c git.Commit) []string {
-	if !hasBody(c) {
-		return nil
-	}
-	const indent = "      " // aligns under the subject, past "> " + hash
-	width := max(m.maxWidth()-len(indent), 1)
-	wrapped := m.styles.commitBody.Width(width).Render(c.Body)
-	raw := strings.Split(wrapped, "\n")
-	out := make([]string, len(raw))
-	for i, l := range raw {
-		out[i] = indent + l
-	}
-	return out
-}
-
-// hasBody reports whether a commit's message has more than its subject line.
-func hasBody(c git.Commit) bool {
-	return strings.TrimSpace(c.Body) != ""
-}
-
 // footerView is the key hints, tailored to the screen's state, on one line.
 // Hints that do not fit are left out, least useful first, behind "? more";
 // with help expanded ("?") they are all shown, over as many lines as they
@@ -445,10 +305,7 @@ func (m Model) hints() []keyhint.Binding {
 		hints = append(hints, keyhint.Bind("d", "diff").Dropped(1))
 	}
 	if m.tab == tabHistory {
-		hints = append(hints, keyhint.Bind("enter", "view rev").Dropped(1), keyhint.Bind("d", "diff").Dropped(1))
-		if m.multiPage() {
-			hints = append(hints, keyhint.Bind("←/→ h/l", "page").Dropped(2))
-		}
+		hints = append(hints, m.history.Hints()...)
 	}
 	if m.remoteAddr != "" {
 		hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(5))
