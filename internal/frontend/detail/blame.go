@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
 )
@@ -51,7 +52,7 @@ type fileBlamedMsg struct {
 // blameShown reports whether the open file shows the blame column: blame is
 // on and the file is loaded text shown as source.
 func (m Model) blameShown() bool {
-	return m.file.blame && m.fileLoaded() && m.file.err == nil && m.file.kind == fileText && !m.file.rendered
+	return m.file.blame && m.fileLoaded() && m.file.err == nil && m.file.kind == browse.Text && !m.file.rendered
 }
 
 // blameWant is the file whose blame should be shown, or "" for none.
@@ -106,7 +107,7 @@ func (m *Model) toggleBlame() {
 	if !m.fileLoaded() || m.file.err != nil {
 		return
 	}
-	if m.file.kind != fileText {
+	if m.file.kind != browse.Text {
 		m.fileNotice = "No blame for " + kindName(m.file.kind) + "."
 		return
 	}
@@ -240,15 +241,15 @@ func (m Model) openBlamed() (Model, tea.Cmd) {
 }
 
 // kindName names a kind of file that is not text, for notes.
-func kindName(k fileKind) string {
+func kindName(k browse.Kind) string {
 	switch k {
-	case fileEmpty:
+	case browse.Empty:
 		return "an empty file"
-	case fileBinary:
+	case browse.Binary:
 		return "a binary file"
-	case fileSymlink:
+	case browse.Symlink:
 		return "a symbolic link"
-	case fileSubmodule:
+	case browse.Submodule:
 		return "a submodule"
 	}
 	return "this file"

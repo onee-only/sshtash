@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-package detail
+package browse
 
 import (
 	"context"
+	"errors"
 	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/go-git/go-billy/v6/memfs"
 
@@ -39,7 +41,7 @@ func openMerged(t *testing.T) (*countingGit, string) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	head, err := r.Commit(context.Background(), "HEAD")
+	head, err := r.Commit(t.Context(), "HEAD")
 	if err != nil {
 		t.Fatalf("Commit(HEAD): %v", err)
 	}
@@ -49,12 +51,12 @@ func openMerged(t *testing.T) (*countingGit, string) {
 // wantPage is page p of size commits, cut from one full walk of the history.
 func wantPage(t *testing.T, r *git.Repository, rev string, p, size int) ([]git.Commit, bool) {
 	t.Helper()
-	walk, err := r.Log(context.Background(), rev)
+	walk, err := r.Log(t.Context(), rev)
 	if err != nil {
 		t.Fatalf("Log: %v", err)
 	}
 	defer walk.Close()
-	all, err := walk.Next(context.Background(), math.MaxInt)
+	all, err := walk.Next(t.Context(), math.MaxInt)
 	if err != nil {
 		t.Fatalf("Next: %v", err)
 	}
@@ -63,9 +65,9 @@ func wantPage(t *testing.T, r *git.Repository, rev string, p, size int) ([]git.C
 	return all[start:end], len(all) > end
 }
 
-func checkPage(t *testing.T, h *historyPager, ref *git.Repository, p, size int) {
+func checkPage(t *testing.T, h *Pager, ref *git.Repository, p, size int) {
 	t.Helper()
-	got, gotNext, err := h.page(context.Background(), p, size)
+	got, gotNext, err := h.Page(t.Context(), p, size)
 	if err != nil {
 		t.Fatalf("page(%d): %v", p, err)
 	}
@@ -86,12 +88,12 @@ func checkPage(t *testing.T, h *historyPager, ref *git.Repository, p, size int) 
 func TestPagerWalksOnce(t *testing.T) {
 	g, rev := openMerged(t)
 	ref := g.Repository
-	h := newHistoryPager(g, rev)
+	h := NewPager(g, rev)
 
 	for _, p := range []int{0, 1, 2, 1, 0, 2} {
 		checkPage(t, h, ref, p, 1)
 	}
-	if got, _, err := h.page(context.Background(), 9, 1); err != nil || len(got) != 0 {
+	if got, _, err := h.Page(t.Context(), 9, 1); err != nil || len(got) != 0 {
 		t.Errorf("page past the end = %d commits, %v; want none", len(got), err)
 	}
 	if n := g.walks.Load(); n != 1 {
@@ -105,7 +107,7 @@ func TestPagerWalksOnce(t *testing.T) {
 func TestPagerPastCache(t *testing.T) {
 	g, rev := openMerged(t)
 	ref := g.Repository
-	h := newHistoryPager(g, rev)
+	h := NewPager(g, rev)
 	h.limit = 2
 
 	checkPage(t, h, ref, 0, 1) // needs 2 commits: cached
@@ -114,7 +116,7 @@ func TestPagerPastCache(t *testing.T) {
 	if n := g.walks.Load(); n != 1 {
 		t.Errorf("paging forward opened %d walks, want 1", n)
 	}
-	if got, next, err := h.page(context.Background(), 9, 1); err != nil || len(got) != 0 || next {
+	if got, next, err := h.Page(t.Context(), 9, 1); err != nil || len(got) != 0 || next {
 		t.Errorf("page past the end = %d commits, hasNext %v, %v; want none", len(got), next, err)
 	}
 	if len(h.window) > h.limit {
@@ -135,12 +137,12 @@ func TestPagerLongHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, err := r.Commit(context.Background(), "HEAD")
+	head, err := r.Commit(t.Context(), "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
 	g := &countingGit{Repository: r}
-	h := newHistoryPager(g, head.Hash)
+	h := NewPager(g, head.Hash)
 	const size, limit = 7, 30
 	h.limit = limit
 	pages := (git_util.LongHistoryCommits + size - 1) / size
@@ -169,13 +171,13 @@ func TestPagerLongHistory(t *testing.T) {
 // overlapping tea.Cmds would; run with -race.
 func TestPagerConcurrentPages(t *testing.T) {
 	g, rev := openMerged(t)
-	h := newHistoryPager(g, rev)
+	h := NewPager(g, rev)
 
 	var wg sync.WaitGroup
 	errs := make(chan error, 8)
 	for i := range 8 {
 		wg.Go(func() {
-			if _, _, err := h.page(context.Background(), i%4, 1); err != nil {
+			if _, _, err := h.Page(t.Context(), i%4, 1); err != nil {
 				errs <- err
 			}
 		})
@@ -188,5 +190,65 @@ func TestPagerConcurrentPages(t *testing.T) {
 	// The cache built by single-commit pages serves other page sizes too.
 	for p := range 2 {
 		checkPage(t, h, g.Repository, p, 2)
+	}
+}
+
+func TestPagerClose(t *testing.T) {
+	g, rev := openMerged(t)
+	h := NewPager(g, rev)
+	checkPage(t, h, g.Repository, 0, 1)
+
+	h.Close()
+	if h.walk != nil {
+		t.Error("Close left the walk open")
+	}
+	if _, _, err := h.Page(t.Context(), 0, 1); !errors.Is(err, ErrClosed) {
+		t.Errorf("Page after Close = %v, want ErrClosed", err)
+	}
+	h.Close() // again, harmlessly
+}
+
+// stalledLog is a repository whose first walk waits to start until released.
+type stalledLog struct {
+	*git.Repository
+	started, release chan struct{}
+}
+
+func (s *stalledLog) Log(ctx context.Context, rev string) (*git.LogIter, error) {
+	close(s.started)
+	<-s.release
+	return s.Repository.Log(ctx, rev)
+}
+
+// TestPagerCloseWhileReading closes a pager while a page is being read: Close
+// must not wait for it, and the read closes the walk once it is done.
+func TestPagerCloseWhileReading(t *testing.T) {
+	g, rev := openMerged(t)
+	s := &stalledLog{Repository: g.Repository, started: make(chan struct{}), release: make(chan struct{})}
+	h := NewPager(s, rev)
+
+	read := make(chan error, 1)
+	go func() {
+		_, _, err := h.Page(t.Context(), 0, 1)
+		read <- err
+	}()
+	<-s.started
+
+	closed := make(chan struct{})
+	go func() { h.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waited for the page being read")
+	}
+
+	close(s.release)
+	if err := <-read; err != nil {
+		t.Errorf("the page being read failed: %v", err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.walk != nil {
+		t.Error("the walk was left open after the read")
 	}
 }

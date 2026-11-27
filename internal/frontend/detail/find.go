@@ -18,6 +18,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 )
 
@@ -62,7 +63,7 @@ func (m Model) startFind() (Model, tea.Cmd) {
 	if !m.fileLoaded() || m.file.err != nil {
 		return m, nil
 	}
-	if m.file.kind != fileText {
+	if m.file.kind != browse.Text {
 		m.fileNotice = "Nothing to find in " + kindName(m.file.kind) + "."
 		return m, nil
 	}
@@ -99,7 +100,7 @@ func (m *Model) find(q string) {
 		m.clearFind()
 		return
 	}
-	if !m.fileLoaded() || m.file.kind != fileText {
+	if !m.fileLoaded() || m.file.kind != browse.Text {
 		return
 	}
 	m.file.blame = false
@@ -143,7 +144,7 @@ func (m *Model) syncFind() {
 
 // findActive reports whether the open file shows matches.
 func (m Model) findActive() bool {
-	return m.file.findQuery != "" && m.fileLoaded() && m.file.kind == fileText && !m.file.rendered
+	return m.file.findQuery != "" && m.fileLoaded() && m.file.kind == browse.Text && !m.file.rendered
 }
 
 // findLines are the lines the viewport shows with the matches painted: base

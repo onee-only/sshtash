@@ -17,6 +17,7 @@ import (
 	"github.com/alecthomas/chroma/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/highlight"
 	"github.com/onee-only/sshtash/internal/git"
@@ -36,18 +37,6 @@ const (
 	tabWidth = 4
 	// fileHorizontalStep is how many columns one sideways scroll moves.
 	fileHorizontalStep = 6
-)
-
-// fileKind is what a loaded file turned out to be, which decides how it is
-// shown.
-type fileKind int
-
-const (
-	fileText fileKind = iota
-	fileEmpty
-	fileBinary
-	fileSymlink
-	fileSubmodule
 )
 
 // fileState is the open file. path is "" when no file is open.
@@ -86,9 +75,9 @@ type fileState struct {
 type fileContent struct {
 	key    string // codeKey(rev, path) the content was loaded for ("" = not loaded)
 	err    error
-	kind   fileKind
+	kind   browse.Kind
 	size   int          // bytes
-	lines  []string     // text lines, tabs expanded (fileText)
+	lines  []string     // text lines, tabs expanded (browse.Text)
 	widest int          // the index of the widest line
 	raw    string       // the text as stored, kept for Markdown rendering
 	target string       // the symlink target, or the submodule's commit
@@ -158,7 +147,7 @@ func (m Model) openEntry(e git.TreeEntry) (Model, tea.Cmd) {
 // directory with the cursor on the file.
 func (m Model) closeFile() (Model, tea.Cmd) {
 	p := m.file.path
-	return m.leaveFile(parentDir(p), p)
+	return m.leaveFile(browse.ParentDir(p), p)
 }
 
 // leaveFile closes the file view for the Code tab, listing dir with the cursor
@@ -185,66 +174,44 @@ func (m Model) fileLoaded() bool {
 }
 
 // loadFileCmd reads and classifies the open file at the pinned revision. A
-// file not opened from the listing is found by listing its directory, so it
-// is loaded the same way when it is being restored at another revision.
+// file not opened from the listing is looked up in its directory, so it is
+// loaded the same way when it is being restored at another revision.
 func (m *Model) loadFileCmd() tea.Cmd {
 	id := track(&m.req.rev.file)
 	ctx, g, rev, p := m.ctx, m.git, m.rev, m.file.path
-	from, known := m.file.from, m.file.fromKey == codeKey(rev, p)
+	var entry *git.TreeEntry
+	if m.file.fromKey == codeKey(rev, p) {
+		e := m.file.from
+		entry = &e
+	}
 	return func() tea.Msg {
 		msg := fileLoadedMsg{id: id, path: p}
-		if !known {
-			entries, err := g.Tree(ctx, rev, parentDir(p))
-			if err != nil && !errors.Is(err, git.ErrPathNotFound) {
-				msg.content = fileContent{key: codeKey(rev, p), err: err}
-				return msg
-			}
-			i := entryIndex(entries, p)
-			if i < 0 || entries[i].Kind == git.EntryDir {
-				msg.missing = true
-				msg.dir = parentDir(p)
-				if err != nil { // the directory is gone too
-					msg.dir, _, _ = nearestTree(ctx, g, rev, msg.dir)
-				}
-				return msg
-			}
-			from = entries[i]
+		f, err := browse.ReadFile(ctx, g, rev, p, entry)
+		var missing *browse.MissingError
+		if errors.As(err, &missing) {
+			msg.missing, msg.dir = true, missing.Dir
+			return msg
 		}
-		var data []byte
-		var err error
-		if from.Kind != git.EntrySubmodule {
-			data, err = g.Blob(ctx, from.Hash, maxBlobSize)
-		}
-		msg.content = readContent(codeKey(rev, p), p, from, data, err)
+		msg.content = readContent(codeKey(rev, p), p, f, err)
 		return msg
 	}
 }
 
-// readContent classifies a file's data (or the error reading it) into what
-// the view shows.
-func readContent(key, p string, e git.TreeEntry, data []byte, err error) fileContent {
-	f := fileContent{key: key, err: err, size: len(data)}
-	switch {
-	case err != nil:
-	case e.Kind == git.EntrySubmodule:
-		f.kind, f.target = fileSubmodule, e.Hash
-	case e.Kind == git.EntrySymlink:
-		f.kind, f.target = fileSymlink, string(data)
-	case len(data) == 0:
-		f.kind = fileEmpty
-	case git.IsBinary(data):
-		f.kind = fileBinary
-	default:
-		text := string(data)
-		f.kind = fileText
-		f.lines = textLines(text)
-		f.widest = widestLine(f.lines)
-		f.lexer = highlight.Detect(p, text)
-		if isMarkdown(p) {
-			f.raw = text
-		}
+// readContent prepares a file read for the view (or the error reading it):
+// text is split into lines, and its language detected.
+func readContent(key, p string, f browse.File, err error) fileContent {
+	c := fileContent{key: key, err: err, kind: f.Kind, size: f.Size, target: f.Target}
+	if err != nil || f.Kind != browse.Text {
+		return c
 	}
-	return f
+	text := string(f.Data)
+	c.lines = textLines(text)
+	c.widest = widestLine(c.lines)
+	c.lexer = highlight.Detect(p, text)
+	if isMarkdown(p) {
+		c.raw = text
+	}
+	return c
 }
 
 // applyFile stores a loaded file and lays it out in the viewport. A file
@@ -269,7 +236,7 @@ func (m Model) applyFile(msg fileLoadedMsg) (Model, tea.Cmd) {
 // highlightWant is what the open file should be painted for: itself on the
 // current background, or the zero key when it is not to be highlighted.
 func (m Model) highlightWant() renderKey {
-	if !m.fileLoaded() || m.file.kind != fileText || m.file.lexer == nil {
+	if !m.fileLoaded() || m.file.kind != browse.Text || m.file.lexer == nil {
 		return renderKey{}
 	}
 	return renderKey{id: m.file.key, dark: m.dark}
@@ -395,13 +362,13 @@ func isMarkdown(p string) bool {
 
 // markdown reports whether the file can be shown rendered.
 func (f fileState) markdown() bool {
-	return f.kind == fileText && isMarkdown(f.path)
+	return f.kind == browse.Text && isMarkdown(f.path)
 }
 
 // scrollsSideways reports whether the file view scrolls horizontally: text
 // shown as source, not wrapped.
 func (f fileState) scrollsSideways() bool {
-	return f.kind == fileText && !f.rendered && !f.wrap
+	return f.kind == browse.Text && !f.rendered && !f.wrap
 }
 
 // layoutFile sizes the file viewport to the content area and, with reset,
@@ -427,13 +394,13 @@ func (m *Model) layoutFile(reset bool) {
 	switch {
 	case f.err != nil:
 		vp.SetContent(m.styles.dim.Render(fileErrText(f.err)))
-	case f.kind == fileText && f.rendered && f.md == "":
+	case f.kind == browse.Text && f.rendered && f.md == "":
 		vp.SetContent(m.styles.dim.Render("Rendering…"))
-	case f.kind == fileText && f.rendered:
+	case f.kind == browse.Text && f.rendered:
 		// Until a render for the current width arrives, the last one is
 		// shown.
 		vp.SetContent(f.md)
-	case f.kind == fileText:
+	case f.kind == browse.Text:
 		f.narrow = m.blameNarrow()
 		vp.LeftGutterFunc = m.textGutter()
 		vp.SoftWrap = f.wrap
@@ -519,13 +486,13 @@ func fileErrText(err error) string {
 // fileNote is what the view shows for a file that is not text.
 func fileNote(f *fileState) string {
 	switch f.kind {
-	case fileEmpty:
+	case browse.Empty:
 		return "(empty file)"
-	case fileBinary:
+	case browse.Binary:
 		return "Binary file not shown."
-	case fileSymlink:
+	case browse.Symlink:
 		return "Symbolic link to " + f.target
-	case fileSubmodule:
+	case browse.Submodule:
 		return "Submodule at commit " + f.target
 	}
 	return ""
@@ -543,7 +510,7 @@ func (m Model) handleFileKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 	switch msg.String() {
 	case "w":
-		if m.fileLoaded() && m.file.kind == fileText && !m.file.rendered {
+		if m.fileLoaded() && m.file.kind == browse.Text && !m.file.rendered {
 			m.file.wrap = !m.file.wrap
 			m.layoutFile(true)
 		}
@@ -661,14 +628,14 @@ func (m Model) fileInfo() string {
 		return ""
 	}
 	switch m.file.kind {
-	case fileText:
+	case browse.Text:
 		n := len(m.file.lines)
 		unit := "lines"
 		if n == 1 {
 			unit = "line"
 		}
 		return fmt.Sprintf("%d %s · %s", n, unit, formatSize(m.file.size))
-	case fileBinary, fileEmpty:
+	case browse.Binary, browse.Empty:
 		return formatSize(m.file.size)
 	}
 	return ""
@@ -701,7 +668,7 @@ func (m Model) fileHints() []keyhint.Binding {
 		hints = []keyhint.Binding{keyhint.Bind("↑/↓", "line"), keyhint.Bind("enter", "open commit").Dropped(1), keyhint.Bind("d", "its diff").Dropped(1)}
 	}
 	loaded := m.fileLoaded()
-	text := loaded && m.file.kind == fileText
+	text := loaded && m.file.kind == browse.Text
 	if loaded && m.file.scrollsSideways() {
 		hints = append(hints, keyhint.Bind("←/→", "pan").Dropped(3))
 	}

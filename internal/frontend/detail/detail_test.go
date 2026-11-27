@@ -16,6 +16,7 @@ import (
 	"github.com/go-git/go-billy/v6/memfs"
 	"github.com/go-git/go-git/v6/plumbing"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
@@ -604,12 +605,12 @@ func TestFallbackToTag(t *testing.T) {
 	}
 }
 
-// TestReadmeTooLarge checks that a README over maxBlobSize is reported by
+// TestReadmeTooLarge checks that a README over browse.MaxBlobSize is reported by
 // name instead of being rendered.
 func TestReadmeTooLarge(t *testing.T) {
 	m := newModel(t, func(fs billy.Filesystem) error {
 		return git_util.NewBareRepo(fs, "repo").
-			Write("README.md", strings.Repeat("a", maxBlobSize+1)).
+			Write("README.md", strings.Repeat("a", browse.MaxBlobSize+1)).
 			Commit("huge readme").Err()
 	}, metadata.Repo{Name: "huge", Path: "repo"})
 

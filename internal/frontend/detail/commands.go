@@ -4,23 +4,17 @@
 package detail
 
 import (
-	"context"
-	"errors"
 	"strconv"
-	"strings"
 	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/git"
 )
 
-// maxBlobSize caps how large a README or a file is loaded; anything bigger is
-// reported (see tooLargeNote) instead of being read into memory.
-const maxBlobSize = 1 << 20
-
-// tooLargeNote says how large is too large to display.
-var tooLargeNote = "over " + strconv.Itoa(maxBlobSize>>20) + " MiB"
+// tooLargeNote says how large is too large to display (browse.MaxBlobSize).
+var tooLargeNote = "over " + strconv.Itoa(browse.MaxBlobSize>>20) + " MiB"
 
 // Request tracking. Every load is tagged with an id from one process-wide
 // sequence, and the Model remembers the id of the latest request of each
@@ -171,20 +165,8 @@ func (m *Model) loadReadmeCmd() tea.Cmd {
 	id := track(&m.req.rev.readme)
 	ctx, g, rev := m.ctx, m.git, m.rev
 	return func() tea.Msg {
-		entries, err := g.Tree(ctx, rev, "")
-		if err != nil {
-			return readmeLoadedMsg{id: id, rev: rev, err: err}
-		}
-		readme, ok := pickReadme(entries)
-		if !ok {
-			return readmeLoadedMsg{id: id, rev: rev, found: false}
-		}
-		name := readme.Name
-		content, err := g.Blob(ctx, readme.Hash, maxBlobSize)
-		if err != nil {
-			return readmeLoadedMsg{id: id, rev: rev, found: true, name: name, err: err}
-		}
-		return readmeLoadedMsg{id: id, rev: rev, found: true, name: name, raw: string(content)}
+		readme, err := browse.ReadReadme(ctx, g, rev)
+		return readmeLoadedMsg{id: id, rev: rev, found: readme.Name != "", name: readme.Name, raw: readme.Raw, err: err}
 	}
 }
 
@@ -195,7 +177,7 @@ func (m *Model) loadTreeCmd(dir string) tea.Cmd {
 	ctx, g, rev := m.ctx, m.git, m.rev
 	return func() tea.Msg {
 		msg := treeLoadedMsg{id: id, rev: rev}
-		msg.dir, msg.entries, msg.err = nearestTree(ctx, g, rev, dir)
+		msg.dir, msg.entries, msg.err = browse.NearestDir(ctx, g, rev, dir)
 		if msg.dir != dir {
 			msg.missing = dir
 		}
@@ -203,55 +185,27 @@ func (m *Model) loadTreeCmd(dir string) tea.Cmd {
 	}
 }
 
-// nearestTree lists dir at rev or, if rev does not have it, its nearest
-// ancestor that it does, returning the directory listed. Errors other than a
-// missing path are returned as they are, for dir itself.
-func nearestTree(ctx context.Context, g Git, rev, dir string) (string, []git.TreeEntry, error) {
-	for {
-		entries, err := g.Tree(ctx, rev, dir)
-		if dir == "" || !errors.Is(err, git.ErrPathNotFound) {
-			return dir, entries, err
-		}
-		dir = parentDir(dir)
-	}
-}
-
 // loadLogCmd loads one page of the pinned revision's history through the
 // revision's pager, which keeps one walk open across pages (see
-// historyPager). A new pinned revision gets a new pager.
+// browse.Pager). A new pinned revision gets a new pager, and the old one is
+// closed.
 func (m *Model) loadLogCmd(page int) tea.Cmd {
 	id := track(&m.req.rev.log)
-	if m.pager == nil || m.pager.rev != m.rev {
-		m.pager = newHistoryPager(m.git, m.rev)
+	if m.pager == nil || m.pager.Rev() != m.rev {
+		m.closePager()
+		m.pager = browse.NewPager(m.git, m.rev)
 	}
 	ctx, pager, rev, size := m.ctx, m.pager, m.rev, m.pageSize
 	return func() tea.Msg {
-		commits, hasNext, err := pager.page(ctx, page, size)
+		commits, hasNext, err := pager.Page(ctx, page, size)
 		return logLoadedMsg{id: id, rev: rev, page: page, commits: commits, hasNext: hasNext, err: err}
 	}
 }
 
-// pickReadme chooses the best README among a directory's entries: a Markdown
-// README is preferred, then any file whose name is "readme" (case-insensitive,
-// ignoring extension). ok is false when none is present.
-func pickReadme(entries []git.TreeEntry) (readme git.TreeEntry, ok bool) {
-	var fallback *git.TreeEntry
-	for _, e := range entries {
-		if e.Kind != git.EntryFile {
-			continue
-		}
-		lower := strings.ToLower(e.Name)
-		switch {
-		case lower == "readme.md" || lower == "readme.markdown":
-			return e, true
-		case lower == "readme" || strings.HasPrefix(lower, "readme."):
-			if fallback == nil {
-				fallback = &e
-			}
-		}
+// closePager closes the History tab's pager, if there is one.
+func (m *Model) closePager() {
+	if m.pager != nil {
+		m.pager.Close()
+		m.pager = nil
 	}
-	if fallback == nil {
-		return git.TreeEntry{}, false
-	}
-	return *fallback, true
 }

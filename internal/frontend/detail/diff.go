@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
 	"github.com/onee-only/sshtash/internal/git"
 )
@@ -229,7 +230,7 @@ func (m *Model) diffCmd() tea.Cmd {
 	id := track(&m.req.diffFile)
 	g, c, ctx := m.git, m.diff.changes[i], m.diffCtx()
 	return func() tea.Msg {
-		d, err := g.FileDiff(ctx, c, maxBlobSize)
+		d, err := g.FileDiff(ctx, c, browse.MaxBlobSize)
 		return fileDiffedMsg{id: id, index: i, diff: d, err: err}
 	}
 }

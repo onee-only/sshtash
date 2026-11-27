@@ -36,6 +36,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 )
@@ -169,7 +170,7 @@ type Model struct {
 
 	// History tab: one page of the commit log at a time, served by the
 	// pinned revision's pager.
-	pager       *historyPager
+	pager       *browse.Pager
 	commits     []git.Commit
 	histCursor  int
 	histScroll  int
@@ -516,6 +517,7 @@ func (m Model) leave() (Model, tea.Cmd) {
 	m.stopHighlight()
 	m.stopBlame()
 	m.stopDiff()
+	m.closePager()
 	if m.stop != nil {
 		m.stop()
 	}
@@ -691,7 +693,7 @@ func (m Model) pin(ref git.Ref, rev string) (Model, tea.Cmd) {
 		// stays open, if the new revision has it.
 		m.codePath, m.codeSelect = "", ""
 		if m.file.path != "" {
-			m.codePath = parentDir(m.file.path)
+			m.codePath = browse.ParentDir(m.file.path)
 		}
 	}
 	m.stopHighlight()
@@ -805,7 +807,7 @@ func (m Model) handleCodeKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "backspace", "left", "h", "-":
 		if m.codePath != "" {
 			m.codeSelect = m.codePath
-			m.codePath = parentDir(m.codePath)
+			m.codePath = browse.ParentDir(m.codePath)
 			return m, m.ensureTabLoaded()
 		}
 	}
@@ -993,11 +995,3 @@ func follow(offset, start, end, total, height int) int {
 // codeKey identifies a Code listing by revision and directory, so the cache
 // knows when a reload is needed.
 func codeKey(rev, dir string) string { return rev + "\x00" + dir }
-
-// parentDir returns the parent of a slash path, or "" at the root.
-func parentDir(p string) string {
-	if i := strings.LastIndexByte(p, '/'); i >= 0 {
-		return p[:i]
-	}
-	return ""
-}
