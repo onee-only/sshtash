@@ -20,9 +20,9 @@
 //
 // Besides branches and tags, a single commit can be selected: from the History
 // tab, or by typing a hash prefix in the ref picker. Every move to another
-// revision is remembered on a back stack, and esc returns to the previous one
-// as it was left (the same commit, tab, directory and History page); q leaves
-// for the repository list directly.
+// revision is remembered on a back stack, and esc (or q) returns to the
+// previous one as it was left (the same commit, tab, directory and History
+// page).
 package detail
 
 import (
@@ -47,8 +47,8 @@ const logPageSize = 50
 // oldest are dropped first.
 const backLimit = 100
 
-// BackMsg is emitted when the user leaves the detail screen (q, or esc with
-// no previous revision to return to). The parent returns to the repository
+// BackMsg is emitted when the user leaves the detail screen (esc or q with
+// nothing left to go back from). The parent returns to the repository
 // index.
 type BackMsg struct{}
 
@@ -449,18 +449,10 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 
 	switch msg.String() {
-	case "q", "esc":
+	case "esc", "q": // a step back, the same with either
 		if m.diff.commit != "" {
 			return m.diffBack()
 		}
-	}
-	switch msg.String() {
-	case "q":
-		if m.file.path != "" {
-			return m.closeFile() // the file view first, like esc
-		}
-		return m.leave()
-	case "esc":
 		if m.file.findQuery != "" {
 			m.clearFind()
 			return m, nil
@@ -522,9 +514,7 @@ func (m Model) handlePickerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m.handleHashKey(msg)
 	}
 	switch msg.String() {
-	case "q":
-		return m.closePicker().leave()
-	case "esc", "b":
+	case "esc", "q", "b":
 		return m.closePicker(), nil
 	case "up", "k":
 		m.picker = m.picker.move(-1)

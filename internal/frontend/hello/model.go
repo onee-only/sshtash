@@ -196,7 +196,7 @@ func (m Model) View() string {
 		"Sync output", m.capValue(m.sync),
 		"Hyperlink", m.capValue(m.hyperlinkSupport()),
 	)...)
-	lines = append(lines, "", m.styles.hint.Render("  Press enter or space to continue."))
+	lines = append(lines, "", m.styles.hint.Render("  Press enter or space to continue, esc or q to quit."))
 
 	return lipgloss.JoinVertical(lipgloss.Left, lines...)
 }

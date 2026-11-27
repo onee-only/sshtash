@@ -378,7 +378,7 @@ var hints = []keyhint.Binding{
 	keyhint.Bind("o", "sort").Dropped(2),
 	keyhint.Bind("r", "refresh").Dropped(4),
 	keyhint.Bind("enter", "open").Dropped(1),
-	keyhint.Bind("q", "quit"),
+	keyhint.Bind("esc/q", "back"),
 }
 
 // footerHeight is the vertical space reserved below the list: the hint lines

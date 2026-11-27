@@ -63,3 +63,29 @@ func TestBackLeavesDetail(t *testing.T) {
 		t.Fatalf("after q: screen %d, want the index:\n%s", m.screen, plain(m))
 	}
 }
+
+// TestEscAndQStepBack checks esc and q go a step back from the index to the
+// hello screen, and from the hello screen out, but are text while the index
+// takes search input.
+func TestEscAndQStepBack(t *testing.T) {
+	for _, key := range []string{"esc", "q"} {
+		m := drive.Press(openStub(t), key).(Model)
+		if m.screen != screenHello {
+			t.Fatalf("%s on the index: screen %d, want hello", key, m.screen)
+		}
+		if _, cmd := m.Update(drive.Key(key)); cmd == nil || cmd() != tea.Quit() {
+			t.Errorf("%s on the hello screen did not quit", key)
+		}
+		if m = drive.Press(m, "enter").(Model); m.screen != screenIndex {
+			t.Errorf("enter after %s: screen %d, want the index again", key, m.screen)
+		}
+	}
+
+	m := drive.Press(openStub(t), ":", "q").(Model)
+	if m.screen != screenIndex || !m.index.IsFiltering() {
+		t.Errorf("q while searching: screen %d, filtering %v; want it typed", m.screen, m.index.IsFiltering())
+	}
+	if m = drive.Press(m, "esc").(Model); m.screen != screenIndex || m.index.IsFiltering() {
+		t.Errorf("esc while searching: screen %d, filtering %v; want the search closed", m.screen, m.index.IsFiltering())
+	}
+}

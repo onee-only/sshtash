@@ -132,11 +132,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "ctrl+c" {
 			return m, tea.Quit
 		}
-		// "q" quits from the hello and index screens, except while the
-		// index is capturing filter input. The detail screen handles "q"
-		// itself, as going back to the index.
-		if msg.String() == "q" && m.canQuitOnQ() {
-			return m, tea.Quit
+		// esc and q go a step back: from the index to the hello screen,
+		// and from the hello screen out. The index keeps them while it
+		// takes search input, and the detail screen handles them itself.
+		if s := msg.String(); s == "esc" || s == "q" {
+			switch {
+			case m.screen == screenHello:
+				return m, tea.Quit
+			case m.screen == screenIndex && !m.index.IsFiltering():
+				m.screen = screenHello
+				return m, nil
+			}
 		}
 
 	case tea.BackgroundColorMsg:
@@ -253,17 +259,4 @@ func (m Model) tooSmallView() tea.View {
 	v := tea.NewView(body)
 	v.AltScreen = true
 	return v
-}
-
-// canQuitOnQ reports whether the "q" key should quit. It must not quit while
-// the repository index is capturing filter input, where "q" is literal text,
-// nor on the detail screen, where "q" returns to the index.
-func (m Model) canQuitOnQ() bool {
-	switch m.screen {
-	case screenIndex:
-		return !m.index.IsFiltering()
-	case screenDetail:
-		return false
-	}
-	return true
 }

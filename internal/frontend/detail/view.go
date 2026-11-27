@@ -497,9 +497,9 @@ func (m Model) hints() []keyhint.Binding {
 	case m.pickerOpen && m.hashTyping:
 		return []keyhint.Binding{keyhint.Bind("enter", "go"), keyhint.Bind("esc", "cancel")}
 	case m.pickerOpen:
-		return []keyhint.Binding{keyhint.Bind("↑/↓", "move"), keyhint.Bind("enter", "select"), keyhint.Bind(":", "commit").Dropped(1), keyhint.Bind("esc", "cancel")}
+		return []keyhint.Binding{keyhint.Bind("↑/↓", "move"), keyhint.Bind("enter", "select"), keyhint.Bind(":", "commit").Dropped(1), keyhint.Bind("esc/q", "cancel")}
 	case m.git == nil:
-		return []keyhint.Binding{keyhint.Bind("esc", "back")}
+		return []keyhint.Binding{keyhint.Bind("esc/q", "back")}
 	case m.file.finding:
 		return []keyhint.Binding{keyhint.Bind("enter", "find"), keyhint.Bind("esc", "cancel")}
 	case m.diff.commit != "":
@@ -512,7 +512,7 @@ func (m Model) hints() []keyhint.Binding {
 		if m.remoteAddr != "" {
 			hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(1))
 		}
-		return append(hints, keyhint.Bind("esc", "back"))
+		return append(hints, keyhint.Bind("esc/q", "back"))
 	}
 	hints = []keyhint.Binding{keyhint.Bind("tab", "switch"), keyhint.Bind("b", "branch/tag").Dropped(3)}
 	if m.tab == tabCode {
@@ -528,9 +528,9 @@ func (m Model) hints() []keyhint.Binding {
 		hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(5))
 	}
 	if len(m.back) > 0 {
-		return append(hints, keyhint.Bind("esc", "prev rev"), keyhint.Bind("q", "list").Dropped(4))
+		return append(hints, keyhint.Bind("esc/q", "prev rev"))
 	}
-	return append(hints, keyhint.Bind("esc", "back"))
+	return append(hints, keyhint.Bind("esc/q", "back"))
 }
 
 // maxWidth is the usable content width (never below 1).

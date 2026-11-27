@@ -145,8 +145,8 @@ func TestFindEsc(t *testing.T) {
 	if m = press(m, "esc"); m.file.findQuery != "main" || len(m.file.findHits) != 2 {
 		t.Fatalf("esc while typing: query %q hits %d; want the previous find kept", m.file.findQuery, len(m.file.findHits))
 	}
-	if !strings.Contains(lineWith(m, "esc"), "esc clear find") {
-		t.Errorf("hints = %q, want esc clear find", lineWith(m, "esc"))
+	if !strings.Contains(lineWith(m, "esc"), "esc/q clear find") {
+		t.Errorf("hints = %q, want esc/q clear find", lineWith(m, "esc"))
 	}
 	if m = press(m, "esc"); m.file.path == "" || m.file.findQuery != "" || strings.Contains(m.View(), m.styles.findHit.Render("main")) {
 		t.Fatalf("first esc: open %q, query %q; want the find cleared and the file open", m.file.path, m.file.findQuery)
@@ -461,18 +461,24 @@ func TestTruncateLeft(t *testing.T) {
 	}
 }
 
-// TestQClosesFile checks q closes the file view like esc, with or without a
-// find, and only a second q leaves the screen.
+// TestQClosesFile checks q goes back a step in the file view like esc: it
+// clears a find first, then closes the file, and only then leaves the
+// screen.
 func TestQClosesFile(t *testing.T) {
 	for name, m := range map[string]Model{
 		"plain":     openPath(t, newFileKindsModel(t), "src/main.go"),
 		"with find": findFor(openPath(t, newFileKindsModel(t), "src/main.go"), "main"),
 	} {
-		if !strings.Contains(lineWith(m, "close"), "q close") {
-			t.Errorf("%s: hints %q lack q close", name, lineWith(m, "close"))
+		if lineWith(m, "• esc/q ") == "" {
+			t.Errorf("%s: hints %q lack esc/q", name, lineWith(m, "• esc"))
 		}
 		if leaves(m, "q") {
 			t.Errorf("%s: q left the screen", name)
+		}
+		if m.file.findQuery != "" {
+			if m = press(m, "q"); m.file.findQuery != "" || m.file.path == "" {
+				t.Errorf("%s: q left query %q, file %q; want the find cleared", name, m.file.findQuery, m.file.path)
+			}
 		}
 		if m = press(m, "q"); m.file.path != "" || m.tab != tabCode || m.closed {
 			t.Errorf("%s: q left file %q, tab %v, closed %v; want the Code tab", name, m.file.path, m.tab, m.closed)

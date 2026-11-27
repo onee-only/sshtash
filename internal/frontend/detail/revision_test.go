@@ -106,7 +106,7 @@ func TestBackRestoresRevision(t *testing.T) {
 	// Browse the opened commit's history too, so going back has to reload
 	// the branch's page rather than find it still in place.
 	m = switchTo(m, tabHistory)
-	if !strings.Contains(plainView(m), "esc prev rev") {
+	if !strings.Contains(plainView(m), "esc/q prev rev") {
 		t.Errorf("footer does not offer going back; got:\n%s", plainView(m))
 	}
 
@@ -117,7 +117,7 @@ func TestBackRestoresRevision(t *testing.T) {
 	if m.tab != tabHistory || m.histPage != 1 || m.commits[m.histCursor].Subject != "initial commit" {
 		t.Errorf("History not restored: tab %d, page %d, cursor on %q", m.tab, m.histPage, m.commits[m.histCursor].Subject)
 	}
-	if len(m.back) != 0 || !strings.Contains(plainView(m), "esc back") {
+	if len(m.back) != 0 || !strings.Contains(plainView(m), "esc/q back") {
 		t.Errorf("back stack not emptied (%d) or footer wrong:\n%s", len(m.back), plainView(m))
 	}
 	if !leaves(m, "esc") {
@@ -305,16 +305,23 @@ func TestStaleHashReplyIgnored(t *testing.T) {
 	}
 }
 
-// TestQLeaves checks that q goes straight back to the list, even with
-// revisions to go back to and from the picker.
-func TestQLeaves(t *testing.T) {
+// TestQGoesBack checks q goes back a step like esc: it closes the picker,
+// then returns to the previous revision, and only then leaves the screen.
+func TestQGoesBack(t *testing.T) {
 	m := switchTo(newLinearModel(t), tabHistory)
+	tip := m.rev
 	m = press(historyCursorOn(t, m, "add main"), "enter")
-	if !leaves(m, "q") {
-		t.Error("q does not leave the screen")
+	if m = press(m, "b", "q"); m.pickerOpen || m.closed || len(m.back) != 1 {
+		t.Fatalf("q in the picker: open %v, closed %v, back %d; want only the picker closed", m.pickerOpen, m.closed, len(m.back))
 	}
-	if !leaves(press(m, "b"), "q") {
-		t.Error("q in the picker does not leave the screen")
+	if leaves(m, "q") {
+		t.Fatal("q with a revision to go back to left the screen")
+	}
+	if m = press(m, "q"); m.rev != tip || len(m.back) != 0 {
+		t.Errorf("q went back to %s with %d left, want the tip", m.rev, len(m.back))
+	}
+	if !leaves(m, "q") {
+		t.Error("q with nothing to go back to does not leave the screen")
 	}
 }
 

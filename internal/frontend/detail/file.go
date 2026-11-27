@@ -738,7 +738,7 @@ func (m Model) fileHints() []keyhint.Binding {
 		hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(5))
 	}
 	if m.file.findQuery != "" {
-		return append(hints, keyhint.Bind("esc", "clear find"), keyhint.Bind("q", "close").Dropped(1))
+		return append(hints, keyhint.Bind("esc/q", "clear find"))
 	}
 	return append(hints, keyhint.Bind("esc/q", "close"))
 }

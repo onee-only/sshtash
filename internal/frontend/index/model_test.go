@@ -78,7 +78,7 @@ func TestFooterFitsAndExpands(t *testing.T) {
 
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 50, Height: 30})
 	f := footer(m)
-	if strings.Contains(f, "refresh") || !strings.Contains(f, ": search") || !strings.Contains(f, "q quit • ? more") {
+	if strings.Contains(f, "refresh") || !strings.Contains(f, ": search") || !strings.Contains(f, "esc/q back • ? more") {
 		t.Errorf("narrow footer = %q, want refresh left out behind ? more", f)
 	}
 	listH := m.listHeight()
