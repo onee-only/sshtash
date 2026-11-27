@@ -21,7 +21,7 @@ import (
 func benchModel(b *testing.B, build fixture) Model {
 	b.Helper()
 	t := &testing.T{}
-	m := newModel(t, build, metadata.Repo{Name: "bench", Path: "repo", Description: "a repository to measure the screen with"})
+	m := newModelIn(t, b.Context(), build, metadata.Repo{Name: "bench", Path: "repo", Description: "a repository to measure the screen with"})
 	if t.Failed() {
 		b.Fatal("fixture failed")
 	}
