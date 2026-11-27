@@ -19,8 +19,8 @@ serve: build ## Build and run the SSH server
 run: ## Run without producing a binary (pass ARGS=...)
 	go run $(PKG) $(ARGS)
 
-test: ## Run tests
-	go test ./...
+test: ## Run tests; the git and ssh ones must run, not skip
+	SSHTASH_REQUIRE_GIT=1 go test ./...
 
 bench: ## Run benchmarks (pass BENCH=regexp to pick some)
 	go test -run '^$$' -bench '$(or $(BENCH),.)' -benchmem ./...

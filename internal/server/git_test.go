@@ -12,8 +12,13 @@ import (
 	"testing"
 )
 
+// requireGit is the environment variable that makes a missing git or ssh
+// fail the tests that run them, rather than skip them: set it to 1 where
+// they must run, so that they cannot pass by not running.
+const requireGit = "SSHTASH_REQUIRE_GIT"
+
 // gitClient runs the git and ssh binaries against a fixture server, skipping
-// the test when either is missing.
+// the test when either is missing (failing it if requireGit is set).
 type gitClient struct {
 	f   *fixture
 	dir string
@@ -24,7 +29,10 @@ func newGitClient(t *testing.T, f *fixture) *gitClient {
 	t.Helper()
 	for _, bin := range []string{"git", "ssh"} {
 		if _, err := exec.LookPath(bin); err != nil {
-			t.Skipf("%s not installed", bin)
+			if os.Getenv(requireGit) == "1" {
+				t.Fatalf("%s not installed, and %s=1", bin, requireGit)
+			}
+			t.Skipf("%s not installed (set %s=1 to fail instead)", bin, requireGit)
 		}
 	}
 	_, port, err := net.SplitHostPort(f.addr)
