@@ -25,12 +25,12 @@ func BenchmarkTree(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	head, err := r.Commit("HEAD")
+	head, err := r.Commit(b.Context(), "HEAD")
 	if err != nil {
 		b.Fatal(err)
 	}
 	for b.Loop() {
-		if _, err := r.Tree(head.Hash, "internal/db"); err != nil {
+		if _, err := r.Tree(b.Context(), head.Hash, "internal/db"); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -81,7 +81,7 @@ func BenchmarkTags(b *testing.B) {
 		b.Fatal(err)
 	}
 	for b.Loop() {
-		if _, err := r.Tags(); err != nil {
+		if _, err := r.Tags(b.Context()); err != nil {
 			b.Fatal(err)
 		}
 	}

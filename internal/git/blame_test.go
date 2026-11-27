@@ -31,7 +31,7 @@ func openBuilt(t testing.TB, build func(billy.Filesystem, string) *git_util.Buil
 // subjectOf is the subject of the commit at hash.
 func subjectOf(t *testing.T, r *Repository, hash string) string {
 	t.Helper()
-	c, err := r.Commit(hash)
+	c, err := r.Commit(t.Context(), hash)
 	if err != nil {
 		t.Fatalf("Commit(%s): %v", hash, err)
 	}

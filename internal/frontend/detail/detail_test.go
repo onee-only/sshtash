@@ -4,6 +4,7 @@
 package detail
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -227,7 +228,9 @@ func TestEmptyRepository(t *testing.T) {
 // empty repository, whose HEAD just does not lead to a commit yet).
 type brokenHead struct{ *git.Repository }
 
-func (brokenHead) HeadRef() (git.Ref, error) { return git.Ref{}, errors.New("bad sector") }
+func (brokenHead) HeadRef(context.Context) (git.Ref, error) {
+	return git.Ref{}, errors.New("bad sector")
+}
 
 func TestHeadFailureIsReported(t *testing.T) {
 	fs := memfs.New()

@@ -4,6 +4,7 @@
 package detail
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -83,7 +84,7 @@ func BenchmarkHistoryPager(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	head, err := r.Commit("HEAD")
+	head, err := r.Commit(context.Background(), "HEAD")
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -93,12 +94,12 @@ func BenchmarkHistoryPager(b *testing.B) {
 		h := newHistoryPager(r, head.Hash)
 		h.limit = 20 // a cache much shorter than the history
 		for p := range pages {
-			if _, _, err := h.page(p, size); err != nil {
+			if _, _, err := h.page(context.Background(), p, size); err != nil {
 				b.Fatal(err)
 			}
 		}
 		for p := pages - 1; p >= 0; p-- {
-			if _, _, err := h.page(p, size); err != nil {
+			if _, _, err := h.page(context.Background(), p, size); err != nil {
 				b.Fatal(err)
 			}
 		}

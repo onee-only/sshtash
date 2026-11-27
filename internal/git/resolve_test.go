@@ -18,7 +18,7 @@ import (
 
 func TestResolveCommit(t *testing.T) {
 	r := openFileTree(t)
-	head, err := r.Commit("HEAD")
+	head, err := r.Commit(t.Context(), "HEAD")
 	if err != nil {
 		t.Fatalf("Commit(HEAD): %v", err)
 	}
@@ -37,7 +37,7 @@ func TestResolveCommit(t *testing.T) {
 		"odd":       head.Hash[:5],
 		"uppercase": strings.ToUpper(head.Hash[:upper]),
 	} {
-		c, err := r.ResolveCommit(prefix)
+		c, err := r.ResolveCommit(t.Context(), prefix)
 		if err != nil {
 			t.Errorf("%s: ResolveCommit(%q): %v", name, prefix, err)
 			continue
@@ -50,7 +50,7 @@ func TestResolveCommit(t *testing.T) {
 
 func TestResolveCommitBadPrefix(t *testing.T) {
 	r := openFileTree(t)
-	head, err := r.Commit("HEAD")
+	head, err := r.Commit(t.Context(), "HEAD")
 	if err != nil {
 		t.Fatalf("Commit(HEAD): %v", err)
 	}
@@ -64,7 +64,7 @@ func TestResolveCommitBadPrefix(t *testing.T) {
 		"main",
 		head.Hash[:7] + "~1", // no revision expressions
 	} {
-		if c, err := r.ResolveCommit(prefix); !errors.Is(err, ErrBadPrefix) {
+		if c, err := r.ResolveCommit(t.Context(), prefix); !errors.Is(err, ErrBadPrefix) {
 			t.Errorf("ResolveCommit(%q) = %v, %v; want ErrBadPrefix", prefix, c, err)
 		}
 	}
@@ -81,7 +81,7 @@ func TestResolveCommitIgnoresOtherObjects(t *testing.T) {
 		"missing": "0123456789abcdef0123456789abcdef01234567",
 	} {
 		for _, prefix := range []string{hash, hash[:10]} {
-			if c, err := r.ResolveCommit(prefix); !errors.Is(err, ErrResolve) {
+			if c, err := r.ResolveCommit(t.Context(), prefix); !errors.Is(err, ErrResolve) {
 				t.Errorf("%s: ResolveCommit(%q) = %v, %v; want ErrResolve", name, prefix, c, err)
 			}
 		}
@@ -117,7 +117,7 @@ func ambiguousRepo(t *testing.T) (*Repository, string, string) {
 func TestResolveCommitAmbiguous(t *testing.T) {
 	r, a, b := ambiguousRepo(t)
 
-	if c, err := r.ResolveCommit(a[:MinPrefixLen]); !errors.Is(err, ErrAmbiguous) {
+	if c, err := r.ResolveCommit(t.Context(), a[:MinPrefixLen]); !errors.Is(err, ErrAmbiguous) {
 		t.Errorf("ResolveCommit(%q) = %v, %v; want ErrAmbiguous (%s, %s)", a[:MinPrefixLen], c, err, a, b)
 	}
 	// A longer prefix tells them apart.
@@ -126,7 +126,7 @@ func TestResolveCommitAmbiguous(t *testing.T) {
 		n++
 	}
 	for _, want := range []string{a, b} {
-		if c, err := r.ResolveCommit(want[:n]); err != nil || c.Hash != want {
+		if c, err := r.ResolveCommit(t.Context(), want[:n]); err != nil || c.Hash != want {
 			t.Errorf("ResolveCommit(%q) = %v, %v; want %s", want[:n], c, err, want)
 		}
 	}
@@ -144,17 +144,17 @@ func TestResolveCommitWithoutPrefixLookup(t *testing.T) {
 	}
 	r := &Repository{repo: gr}
 
-	if _, err := r.ResolveCommit(a[:MinPrefixLen]); !errors.Is(err, ErrAmbiguous) {
+	if _, err := r.ResolveCommit(t.Context(), a[:MinPrefixLen]); !errors.Is(err, ErrAmbiguous) {
 		t.Errorf("ResolveCommit(%q) error = %v, want ErrAmbiguous", a[:MinPrefixLen], err)
 	}
-	if c, err := r.ResolveCommit(b[:12]); err != nil || c.Hash != b {
+	if c, err := r.ResolveCommit(t.Context(), b[:12]); err != nil || c.Hash != b {
 		t.Errorf("ResolveCommit(%q) = %v, %v; want %s", b[:12], c, err, b)
 	}
 }
 
 func TestCommitRef(t *testing.T) {
 	r := openFileTree(t)
-	head, err := r.Commit("HEAD")
+	head, err := r.Commit(t.Context(), "HEAD")
 	if err != nil {
 		t.Fatalf("Commit(HEAD): %v", err)
 	}
@@ -163,7 +163,7 @@ func TestCommitRef(t *testing.T) {
 		t.Errorf("CommitRef = %+v", ref)
 	}
 	// The Full name resolves like any other ref's.
-	if c, err := r.Commit(ref.Full); err != nil || c.Hash != head.Hash {
+	if c, err := r.Commit(t.Context(), ref.Full); err != nil || c.Hash != head.Hash {
 		t.Errorf("Commit(%s) = %v, %v", ref.Full, c, err)
 	}
 }

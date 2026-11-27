@@ -4,6 +4,7 @@
 package detail
 
 import (
+	"context"
 	"errors"
 	"strconv"
 	"strings"
@@ -122,7 +123,7 @@ func (m *Model) loadHeadCmd() tea.Cmd {
 	id := track(&m.req.head)
 	g := m.git
 	return func() tea.Msg {
-		ref, err := g.HeadRef()
+		ref, err := g.HeadRef(context.Background())
 		return headLoadedMsg{id: id, ref: ref, err: err}
 	}
 }
@@ -132,11 +133,11 @@ func (m *Model) loadRefsCmd() tea.Cmd {
 	id := track(&m.req.refs)
 	g := m.git
 	return func() tea.Msg {
-		branches, err := g.Branches()
+		branches, err := g.Branches(context.Background())
 		if err != nil {
 			return refsLoadedMsg{id: id, err: err}
 		}
-		tags, err := g.Tags()
+		tags, err := g.Tags(context.Background())
 		if err != nil {
 			return refsLoadedMsg{id: id, branches: branches, err: err}
 		}
@@ -150,7 +151,7 @@ func (m *Model) resolveCmd(full string) tea.Cmd {
 	id := track(&m.req.commit)
 	g := m.git
 	return func() tea.Msg {
-		c, err := g.Commit(full)
+		c, err := g.Commit(context.Background(), full)
 		return commitLoadedMsg{id: id, commit: c, err: err}
 	}
 }
@@ -160,7 +161,7 @@ func (m *Model) resolveHashCmd(prefix string) tea.Cmd {
 	id := track(&m.req.hash)
 	g := m.git
 	return func() tea.Msg {
-		c, err := g.ResolveCommit(prefix)
+		c, err := g.ResolveCommit(context.Background(), prefix)
 		return hashResolvedMsg{id: id, commit: c, err: err}
 	}
 }
@@ -170,7 +171,7 @@ func (m *Model) loadReadmeCmd() tea.Cmd {
 	id := track(&m.req.rev.readme)
 	g, rev := m.git, m.rev
 	return func() tea.Msg {
-		entries, err := g.Tree(rev, "")
+		entries, err := g.Tree(context.Background(), rev, "")
 		if err != nil {
 			return readmeLoadedMsg{id: id, rev: rev, err: err}
 		}
@@ -179,7 +180,7 @@ func (m *Model) loadReadmeCmd() tea.Cmd {
 			return readmeLoadedMsg{id: id, rev: rev, found: false}
 		}
 		name := readme.Name
-		content, err := g.Blob(readme.Hash, maxBlobSize)
+		content, err := g.Blob(context.Background(), readme.Hash, maxBlobSize)
 		if err != nil {
 			return readmeLoadedMsg{id: id, rev: rev, found: true, name: name, err: err}
 		}
@@ -194,7 +195,7 @@ func (m *Model) loadTreeCmd(dir string) tea.Cmd {
 	g, rev := m.git, m.rev
 	return func() tea.Msg {
 		msg := treeLoadedMsg{id: id, rev: rev}
-		msg.dir, msg.entries, msg.err = nearestTree(g, rev, dir)
+		msg.dir, msg.entries, msg.err = nearestTree(context.Background(), g, rev, dir)
 		if msg.dir != dir {
 			msg.missing = dir
 		}
@@ -205,9 +206,9 @@ func (m *Model) loadTreeCmd(dir string) tea.Cmd {
 // nearestTree lists dir at rev or, if rev does not have it, its nearest
 // ancestor that it does, returning the directory listed. Errors other than a
 // missing path are returned as they are, for dir itself.
-func nearestTree(g Git, rev, dir string) (string, []git.TreeEntry, error) {
+func nearestTree(ctx context.Context, g Git, rev, dir string) (string, []git.TreeEntry, error) {
 	for {
-		entries, err := g.Tree(rev, dir)
+		entries, err := g.Tree(ctx, rev, dir)
 		if dir == "" || !errors.Is(err, git.ErrPathNotFound) {
 			return dir, entries, err
 		}
@@ -225,7 +226,7 @@ func (m *Model) loadLogCmd(page int) tea.Cmd {
 	}
 	pager, rev, size := m.pager, m.rev, m.pageSize
 	return func() tea.Msg {
-		commits, hasNext, err := pager.page(page, size)
+		commits, hasNext, err := pager.page(context.Background(), page, size)
 		return logLoadedMsg{id: id, rev: rev, page: page, commits: commits, hasNext: hasNext, err: err}
 	}
 }

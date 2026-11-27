@@ -30,7 +30,7 @@ func readAll(t *testing.T, it *LogIter) []Commit {
 	t.Helper()
 	var commits []Commit
 	for {
-		c, err := it.Next(1)
+		c, err := it.Next(t.Context(), 1)
 		if err != nil {
 			t.Fatalf("Next: %v", err)
 		}
@@ -43,7 +43,7 @@ func readAll(t *testing.T, it *LogIter) []Commit {
 
 func TestLogMostRecentFirst(t *testing.T) {
 	r := openLinear(t)
-	it, err := r.Log("HEAD")
+	it, err := r.Log(t.Context(), "HEAD")
 	if err != nil {
 		t.Fatalf("Log: %v", err)
 	}
@@ -62,33 +62,33 @@ func TestLogMostRecentFirst(t *testing.T) {
 	}
 
 	// Exhausted: nothing again, not a restart.
-	if more, err := it.Next(1); err != nil || len(more) != 0 {
+	if more, err := it.Next(t.Context(), 1); err != nil || len(more) != 0 {
 		t.Errorf("Next after the end = %v, %v; want none", subjects(more), err)
 	}
 }
 
 func TestLogUnknownRevision(t *testing.T) {
 	r := openLinear(t)
-	if _, err := r.Log("nope"); !errors.Is(err, ErrResolve) {
+	if _, err := r.Log(t.Context(), "nope"); !errors.Is(err, ErrResolve) {
 		t.Errorf("Log(unknown) error = %v, want ErrResolve", err)
 	}
 }
 
 func TestLogClose(t *testing.T) {
 	r := openLinear(t)
-	it, err := r.Log("HEAD")
+	it, err := r.Log(t.Context(), "HEAD")
 	if err != nil {
 		t.Fatalf("Log: %v", err)
 	}
-	if _, err := it.Next(1); err != nil {
+	if _, err := it.Next(t.Context(), 1); err != nil {
 		t.Fatalf("Next: %v", err)
 	}
 	it.Close()
 	it.Close() // idempotent
-	if more, err := it.Next(1); err != nil || len(more) != 0 {
+	if more, err := it.Next(t.Context(), 1); err != nil || len(more) != 0 {
 		t.Errorf("Next after Close = %v, %v; want none", subjects(more), err)
 	}
-	if n, err := it.Skip(1); err != nil || n != 0 {
+	if n, err := it.Skip(t.Context(), 1); err != nil || n != 0 {
 		t.Errorf("Skip after Close = %d, %v; want 0", n, err)
 	}
 }
@@ -97,35 +97,35 @@ func TestLogClose(t *testing.T) {
 // counts that report the end.
 func TestLogBatches(t *testing.T) {
 	r := openLinear(t)
-	it, err := r.Log("HEAD")
+	it, err := r.Log(t.Context(), "HEAD")
 	if err != nil {
 		t.Fatalf("Log: %v", err)
 	}
 
-	first, err := it.Next(2)
+	first, err := it.Next(t.Context(), 2)
 	if err != nil || len(first) != 2 || first[0].Subject != "print greeting" || first[1].Subject != "expand readme" {
 		t.Fatalf("Next(2) = %v, %v; want [print greeting, expand readme]", subjects(first), err)
 	}
-	if n, err := it.Skip(1); err != nil || n != 1 {
+	if n, err := it.Skip(t.Context(), 1); err != nil || n != 1 {
 		t.Fatalf("Skip(1) = %d, %v; want 1", n, err)
 	}
-	rest, err := it.Next(5) // only "initial commit" is left
+	rest, err := it.Next(t.Context(), 5) // only "initial commit" is left
 	if err != nil || len(rest) != 1 || rest[0].Subject != "initial commit" {
 		t.Fatalf("Next(5) = %v, %v; want [initial commit]", subjects(rest), err)
 	}
-	if more, err := it.Next(5); err != nil || len(more) != 0 {
+	if more, err := it.Next(t.Context(), 5); err != nil || len(more) != 0 {
 		t.Errorf("Next after the end = %v, %v; want none", subjects(more), err)
 	}
-	if n, err := it.Skip(5); err != nil || n != 0 {
+	if n, err := it.Skip(t.Context(), 5); err != nil || n != 0 {
 		t.Errorf("Skip after the end = %d, %v; want 0", n, err)
 	}
 
 	// Skip stops short at the end, and reports how far it got.
-	it, err = r.Log("HEAD")
+	it, err = r.Log(t.Context(), "HEAD")
 	if err != nil {
 		t.Fatalf("Log: %v", err)
 	}
-	if n, err := it.Skip(10); err != nil || n != 4 {
+	if n, err := it.Skip(t.Context(), 10); err != nil || n != 4 {
 		t.Errorf("Skip(10) over 4 commits = %d, %v; want 4", n, err)
 	}
 }
@@ -142,7 +142,7 @@ func TestLogMergedHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	it, err := r.Log("HEAD")
+	it, err := r.Log(t.Context(), "HEAD")
 	if err != nil {
 		t.Fatalf("Log: %v", err)
 	}

@@ -4,6 +4,7 @@
 package git
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -57,7 +58,10 @@ type Ref struct {
 // branch that does not exist, which is the normal state of a repository
 // nothing has been pushed to yet; any other error means the repository could
 // not be read.
-func (r *Repository) HeadRef() (Ref, error) {
+func (r *Repository) HeadRef(ctx context.Context) (Ref, error) {
+	if err := ctx.Err(); err != nil {
+		return Ref{}, err
+	}
 	head, err := r.repo.Head()
 	if errors.Is(err, plumbing.ErrReferenceNotFound) {
 		return Ref{}, errors.Join(ErrNoHead, err)
@@ -80,7 +84,7 @@ func refOf(ref *plumbing.Reference, kind RefKind) Ref {
 
 // Branches returns the repository's branches, sorted by name. The result is
 // empty (not an error) for a repository that has no branches yet.
-func (r *Repository) Branches() ([]Ref, error) {
+func (r *Repository) Branches(ctx context.Context) ([]Ref, error) {
 	iter, err := r.repo.Branches()
 	if err != nil {
 		return nil, err
@@ -89,6 +93,9 @@ func (r *Repository) Branches() ([]Ref, error) {
 
 	var refs []Ref
 	if err := iter.ForEach(func(ref *plumbing.Reference) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		refs = append(refs, refOf(ref, RefBranch))
 		return nil
 	}); err != nil {
@@ -104,7 +111,7 @@ func (r *Repository) Branches() ([]Ref, error) {
 // annotated tag reports its commit rather than the tag object. Tags that do
 // not lead to a commit (git allows tagging a tree or a blob) are left out,
 // since there is no revision to browse.
-func (r *Repository) Tags() ([]Ref, error) {
+func (r *Repository) Tags(ctx context.Context) ([]Ref, error) {
 	iter, err := r.repo.Tags()
 	if err != nil {
 		return nil, err
@@ -113,6 +120,9 @@ func (r *Repository) Tags() ([]Ref, error) {
 
 	var refs []Ref
 	if err := iter.ForEach(func(ref *plumbing.Reference) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		// A tag that does not peel to a commit is skipped rather than
 		// failing the whole list.
 		if c, err := r.peel(ref.Hash()); err == nil {
@@ -133,7 +143,10 @@ func (r *Repository) Tags() ([]Ref, error) {
 // hash, or any git revision expression) to its commit. Annotated tags are
 // peeled to the commit they point at. It returns ErrResolve if the revision
 // does not name a commit.
-func (r *Repository) Commit(rev string) (*Commit, error) {
+func (r *Repository) Commit(ctx context.Context, rev string) (*Commit, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	c, err := r.commitObject(rev)
 	if err != nil {
 		return nil, err

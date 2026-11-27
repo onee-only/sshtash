@@ -17,28 +17,30 @@ import (
 // Every revision the screen passes in is either a full ref name (to resolve a
 // selection once) or a commit hash (everything after that), never a short
 // name, so a branch and a tag sharing a name cannot be confused.
+//
+// Every read takes a context, and gives up once it is done.
 type Git interface {
 	// HeadRef is the branch HEAD points at, or git.ErrNoHead when that
 	// branch does not exist. It seeds the default revision.
-	HeadRef() (git.Ref, error)
+	HeadRef(ctx context.Context) (git.Ref, error)
 	// Branches and Tags list the selectable revisions for the ref picker.
-	Branches() ([]git.Ref, error)
-	Tags() ([]git.Ref, error)
+	Branches(ctx context.Context) ([]git.Ref, error)
+	Tags(ctx context.Context) ([]git.Ref, error)
 	// Commit resolves a revision to its commit (for the control row, and to
 	// pin a selected ref to a commit hash).
-	Commit(rev string) (*git.Commit, error)
+	Commit(ctx context.Context, rev string) (*git.Commit, error)
 	// ResolveCommit expands a commit hash prefix typed in the ref picker;
 	// it never reads the input as a ref name.
-	ResolveCommit(prefix string) (*git.Commit, error)
+	ResolveCommit(ctx context.Context, prefix string) (*git.Commit, error)
 	// Tree lists directory entries at a revision (the Code tab, the README
 	// lookup and the file view).
-	Tree(rev, dir string) ([]git.TreeEntry, error)
+	Tree(ctx context.Context, rev, dir string) ([]git.TreeEntry, error)
 	// Blob reads a blob by the hash a Tree entry carries, up to maxSize
 	// bytes (the README and the file view).
-	Blob(hash string, maxSize int64) ([]byte, error)
+	Blob(ctx context.Context, hash string, maxSize int64) ([]byte, error)
 	// Log starts a walk of a revision's history, newest first (the History
 	// tab's pages).
-	Log(rev string) (*git.LogIter, error)
+	Log(ctx context.Context, rev string) (*git.LogIter, error)
 	// Blame reports which commit last changed each line of a file (the
 	// file view's blame column). ctx is cancelled when the file is no
 	// longer shown.

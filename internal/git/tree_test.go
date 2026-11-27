@@ -29,7 +29,7 @@ func openFileTree(t *testing.T) *Repository {
 func TestTreeRoot(t *testing.T) {
 	r := openFileTree(t)
 
-	entries, err := r.Tree("HEAD", "")
+	entries, err := r.Tree(t.Context(), "HEAD", "")
 	if err != nil {
 		t.Fatalf("Tree: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestTreeRoot(t *testing.T) {
 func TestTreeSubdir(t *testing.T) {
 	r := openFileTree(t)
 
-	entries, err := r.Tree("HEAD", "internal/db")
+	entries, err := r.Tree(t.Context(), "HEAD", "internal/db")
 	if err != nil {
 		t.Fatalf("Tree(internal/db): %v", err)
 	}
@@ -83,7 +83,7 @@ func TestTreeSubdir(t *testing.T) {
 
 func TestTreeMissingDir(t *testing.T) {
 	r := openFileTree(t)
-	if _, err := r.Tree("HEAD", "nope/missing"); !errors.Is(err, ErrPathNotFound) {
+	if _, err := r.Tree(t.Context(), "HEAD", "nope/missing"); !errors.Is(err, ErrPathNotFound) {
 		t.Errorf("Tree(missing) error = %v, want ErrPathNotFound", err)
 	}
 }
@@ -92,7 +92,7 @@ func TestTreeMissingDir(t *testing.T) {
 // HEAD, as the Code tab would get it from a listing.
 func entryHash(t *testing.T, r *Repository, dir, name string) string {
 	t.Helper()
-	entries, err := r.Tree("HEAD", dir)
+	entries, err := r.Tree(t.Context(), "HEAD", dir)
 	if err != nil {
 		t.Fatalf("Tree(%q): %v", dir, err)
 	}
@@ -108,7 +108,7 @@ func entryHash(t *testing.T, r *Repository, dir, name string) string {
 func TestBlob(t *testing.T) {
 	r := openFileTree(t)
 
-	content, err := r.Blob(entryHash(t, r, "", "README.md"), 0)
+	content, err := r.Blob(t.Context(), entryHash(t, r, "", "README.md"), 0)
 	if err != nil {
 		t.Fatalf("Blob(README.md): %v", err)
 	}
@@ -125,7 +125,7 @@ func TestBlobNotBlob(t *testing.T) {
 		"missing":   "0123456789abcdef0123456789abcdef01234567",
 		"directory": entryHash(t, r, "internal", "db"), // a tree, not a blob
 	} {
-		if _, err := r.Blob(hash, 0); !errors.Is(err, ErrNotBlob) {
+		if _, err := r.Blob(t.Context(), hash, 0); !errors.Is(err, ErrNotBlob) {
 			t.Errorf("Blob(%s) error = %v, want ErrNotBlob", name, err)
 		}
 	}
@@ -145,10 +145,10 @@ func TestBlobSizeLimit(t *testing.T) {
 
 	// go.mod is "module example.com/tree\n\ngo 1.27\n" (33 bytes).
 	hash := entryHash(t, r, "", "go.mod")
-	if _, err := r.Blob(hash, 10); !errors.Is(err, ErrTooLarge) {
+	if _, err := r.Blob(t.Context(), hash, 10); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("Blob(go.mod, limit 10) error = %v, want ErrTooLarge", err)
 	}
-	if content, err := r.Blob(hash, 1024); err != nil || len(content) == 0 {
+	if content, err := r.Blob(t.Context(), hash, 1024); err != nil || len(content) == 0 {
 		t.Errorf("Blob(go.mod, limit 1024) = %d bytes, %v; want content", len(content), err)
 	}
 }
@@ -165,11 +165,11 @@ func TestTreeEntryKinds(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 
-	root, err := r.Tree("HEAD", "")
+	root, err := r.Tree(t.Context(), "HEAD", "")
 	if err != nil {
 		t.Fatalf("Tree: %v", err)
 	}
-	vendor, err := r.Tree("HEAD", "vendor")
+	vendor, err := r.Tree(t.Context(), "HEAD", "vendor")
 	if err != nil {
 		t.Fatalf("Tree(vendor): %v", err)
 	}
@@ -192,7 +192,7 @@ func TestTreeEntryKinds(t *testing.T) {
 	if got := byPath["vendor/lib"].Hash; got != git_util.FileKindsSubmoduleCommit {
 		t.Errorf("submodule Hash = %s, want %s", got, git_util.FileKindsSubmoduleCommit)
 	}
-	target, err := r.Blob(byPath["link"].Hash, 0)
+	target, err := r.Blob(t.Context(), byPath["link"].Hash, 0)
 	if err != nil {
 		t.Fatalf("Blob(link): %v", err)
 	}

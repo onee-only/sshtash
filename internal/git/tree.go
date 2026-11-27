@@ -4,6 +4,7 @@
 package git
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -59,7 +60,10 @@ type TreeEntry struct {
 // first, then files, each group alphabetically. It returns ErrPathNotFound if
 // dir does not exist or is not a directory, and ErrResolve if rev does not
 // name a commit.
-func (r *Repository) Tree(rev, dir string) ([]TreeEntry, error) {
+func (r *Repository) Tree(ctx context.Context, rev, dir string) ([]TreeEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	commit, err := r.commitObject(rev)
 	if err != nil {
 		return nil, err
@@ -108,8 +112,12 @@ func (r *Repository) Tree(rev, dir string) ([]TreeEntry, error) {
 // TreeEntry. Blobs are addressed by content, so no revision or path is
 // involved. A positive maxSize caps how large a blob may be read: a larger one
 // returns ErrTooLarge without its content being loaded. It returns ErrNotBlob
-// if hash does not name a blob in this repository.
-func (r *Repository) Blob(hash string, maxSize int64) ([]byte, error) {
+// if hash does not name a blob in this repository. Reading stops when ctx is
+// done.
+func (r *Repository) Blob(ctx context.Context, hash string, maxSize int64) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	id, ok := plumbing.FromHex(hash)
 	if !ok {
 		return nil, fmt.Errorf("%w: malformed hash %q", ErrNotBlob, hash)
@@ -131,7 +139,7 @@ func (r *Repository) Blob(hash string, maxSize int64) ([]byte, error) {
 	}
 	defer reader.Close()
 
-	var src io.Reader = reader
+	var src io.Reader = ctxReader{ctx, reader}
 	if maxSize > 0 {
 		// The header size was checked above; the limit also guards against
 		// an object whose content is longer than its header claims.
@@ -145,6 +153,19 @@ func (r *Repository) Blob(hash string, maxSize int64) ([]byte, error) {
 		return nil, fmt.Errorf("%w: blob %s exceeds %d bytes", ErrTooLarge, hash, maxSize)
 	}
 	return content, nil
+}
+
+// ctxReader reads from r until ctx is done.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // cleanTreePath normalises a tree path to a clean, slash-rooted-relative form:

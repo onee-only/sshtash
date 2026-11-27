@@ -35,7 +35,7 @@ func TestBuild(t *testing.T) {
 			t.Errorf("Open(%q): %v", repo.Path, err)
 			continue
 		}
-		_, headErr := r.HeadRef()
+		_, headErr := r.HeadRef(t.Context())
 		switch {
 		case f.name == "empty":
 			if !errors.Is(headErr, git.ErrNoHead) {
@@ -65,11 +65,11 @@ func TestLongHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	log, err := r.Log("HEAD")
+	log, err := r.Log(t.Context(), "HEAD")
 	if err != nil {
 		t.Fatalf("Log: %v", err)
 	}
-	commits, err := log.Next(git_util.LongHistoryCommits + 1)
+	commits, err := log.Next(t.Context(), git_util.LongHistoryCommits+1)
 	if err != nil {
 		t.Fatalf("Next: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestLongReadme(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	entries, err := r.Tree("HEAD", "")
+	entries, err := r.Tree(t.Context(), "HEAD", "")
 	if err != nil {
 		t.Fatalf("Tree: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestLongReadme(t *testing.T) {
 		if e.Name != "README.md" {
 			continue
 		}
-		content, err := r.Blob(e.Hash, 1<<20)
+		content, err := r.Blob(t.Context(), e.Hash, 1<<20)
 		if err != nil {
 			t.Fatalf("Blob: %v", err)
 		}

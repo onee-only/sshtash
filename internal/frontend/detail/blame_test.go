@@ -24,11 +24,11 @@ func newMultiAuthorModel(t *testing.T) Model {
 // pinned revision's history.
 func hashOf(t *testing.T, m Model, subject string) string {
 	t.Helper()
-	it, err := m.git.Log(m.rev)
+	it, err := m.git.Log(context.Background(), m.rev)
 	if err != nil {
 		t.Fatalf("Log: %v", err)
 	}
-	commits, err := it.Next(100)
+	commits, err := it.Next(context.Background(), 100)
 	if err != nil {
 		t.Fatalf("Next: %v", err)
 	}

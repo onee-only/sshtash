@@ -4,6 +4,7 @@
 package git
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -48,7 +49,10 @@ func ShortHash(hash string) string {
 //
 // Unlike Commit, it never reads the input as a ref name or a revision
 // expression, so a prefix cannot be mistaken for a branch.
-func (r *Repository) ResolveCommit(prefix string) (*Commit, error) {
+func (r *Repository) ResolveCommit(ctx context.Context, prefix string) (*Commit, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	p := strings.ToLower(prefix)
 	size := plumbing.ZeroHash.HexSize()
 	if len(p) < MinPrefixLen || len(p) > size || !isHex(p) {
@@ -64,12 +68,15 @@ func (r *Repository) ResolveCommit(prefix string) (*Commit, error) {
 		return commitFrom(c), nil
 	}
 
-	hashes, err := r.hashesWithPrefix(p)
+	hashes, err := r.hashesWithPrefix(ctx, p)
 	if err != nil {
 		return nil, err
 	}
 	var found *object.Commit
 	for _, h := range hashes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		c, err := r.repo.CommitObject(h)
 		if errors.Is(err, plumbing.ErrObjectNotFound) {
 			continue // a tree, blob or tag object
@@ -91,7 +98,7 @@ func (r *Repository) ResolveCommit(prefix string) (*Commit, error) {
 // hashesWithPrefix lists the objects whose hash starts with the lowercase hex
 // prefix p. Filesystem storage answers from its pack indexes and loose object
 // directories; any other storage is scanned commit by commit.
-func (r *Repository) hashesWithPrefix(p string) ([]plumbing.Hash, error) {
+func (r *Repository) hashesWithPrefix(ctx context.Context, p string) ([]plumbing.Hash, error) {
 	// Hashes are matched in whole bytes; an odd final digit is checked on
 	// the hex form afterwards.
 	whole, err := hex.DecodeString(p[:len(p)&^1])
@@ -113,6 +120,9 @@ func (r *Repository) hashesWithPrefix(p string) ([]plumbing.Hash, error) {
 			return nil, err
 		}
 		err = iter.ForEach(func(o plumbing.EncodedObject) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if o.Hash().HasPrefix(whole) {
 				candidates = append(candidates, o.Hash())
 			}

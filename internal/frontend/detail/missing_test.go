@@ -4,6 +4,7 @@
 package detail
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -106,11 +107,11 @@ type failingTree struct {
 	dir string
 }
 
-func (f failingTree) Tree(rev, dir string) ([]git.TreeEntry, error) {
+func (f failingTree) Tree(ctx context.Context, rev, dir string) ([]git.TreeEntry, error) {
 	if dir == f.dir {
 		return nil, errors.New("disk on fire")
 	}
-	return f.Git.Tree(rev, dir)
+	return f.Git.Tree(ctx, rev, dir)
 }
 
 // TestCodeTreeErrorShown checks a real failure is shown in place of the

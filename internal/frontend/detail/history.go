@@ -4,6 +4,7 @@
 package detail
 
 import (
+	"context"
 	"slices"
 	"sync"
 
@@ -44,7 +45,7 @@ func newHistoryPager(g Git, rev string) *historyPager {
 
 // page returns page index p (0-based) of size commits, and whether more
 // commits follow it.
-func (h *historyPager) page(p, size int) (commits []git.Commit, hasNext bool, err error) {
+func (h *historyPager) page(ctx context.Context, p, size int) (commits []git.Commit, hasNext bool, err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -54,7 +55,7 @@ func (h *historyPager) page(p, size int) (commits []git.Commit, hasNext bool, er
 	if start < h.start {
 		h.restart()
 	}
-	if err := h.readTo(need, keep); err != nil {
+	if err := h.readTo(ctx, need, keep); err != nil {
 		return nil, false, err
 	}
 	end := h.start + len(h.window)
@@ -77,20 +78,20 @@ func (h *historyPager) restart() {
 // readTo extends the window until it reaches history index need (exclusive)
 // or the history ends, keeping at most keep commits. Commits that would only
 // be dropped again are skipped rather than read.
-func (h *historyPager) readTo(need, keep int) error {
+func (h *historyPager) readTo(ctx context.Context, need, keep int) error {
 	pos := h.start + len(h.window) // where the walk stands
 	if h.done || pos >= need {
 		return nil
 	}
 	if h.walk == nil { // a fresh walk, with an empty window
-		walk, err := h.git.Log(h.rev)
+		walk, err := h.git.Log(ctx, h.rev)
 		if err != nil {
 			return err
 		}
 		h.walk = walk
 	}
 	if from := need - keep; from > pos {
-		skipped, err := h.walk.Skip(from - pos)
+		skipped, err := h.walk.Skip(ctx, from-pos)
 		if err != nil {
 			h.restart()
 			return err
@@ -101,7 +102,7 @@ func (h *historyPager) readTo(need, keep int) error {
 			return nil
 		}
 	}
-	batch, err := h.walk.Next(need - pos)
+	batch, err := h.walk.Next(ctx, need-pos)
 	if err != nil {
 		h.restart()
 		return err

@@ -4,6 +4,7 @@
 package detail
 
 import (
+	"context"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -21,9 +22,9 @@ type countingGit struct {
 	walks atomic.Int32
 }
 
-func (c *countingGit) Log(rev string) (*git.LogIter, error) {
+func (c *countingGit) Log(ctx context.Context, rev string) (*git.LogIter, error) {
 	c.walks.Add(1)
-	return c.Repository.Log(rev)
+	return c.Repository.Log(ctx, rev)
 }
 
 // openMerged opens the Merged fixture (a history with a merge) and returns it
@@ -38,7 +39,7 @@ func openMerged(t *testing.T) (*countingGit, string) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	head, err := r.Commit("HEAD")
+	head, err := r.Commit(context.Background(), "HEAD")
 	if err != nil {
 		t.Fatalf("Commit(HEAD): %v", err)
 	}
@@ -48,12 +49,12 @@ func openMerged(t *testing.T) (*countingGit, string) {
 // wantPage is page p of size commits, cut from one full walk of the history.
 func wantPage(t *testing.T, r *git.Repository, rev string, p, size int) ([]git.Commit, bool) {
 	t.Helper()
-	walk, err := r.Log(rev)
+	walk, err := r.Log(context.Background(), rev)
 	if err != nil {
 		t.Fatalf("Log: %v", err)
 	}
 	defer walk.Close()
-	all, err := walk.Next(math.MaxInt)
+	all, err := walk.Next(context.Background(), math.MaxInt)
 	if err != nil {
 		t.Fatalf("Next: %v", err)
 	}
@@ -64,7 +65,7 @@ func wantPage(t *testing.T, r *git.Repository, rev string, p, size int) ([]git.C
 
 func checkPage(t *testing.T, h *historyPager, ref *git.Repository, p, size int) {
 	t.Helper()
-	got, gotNext, err := h.page(p, size)
+	got, gotNext, err := h.page(context.Background(), p, size)
 	if err != nil {
 		t.Fatalf("page(%d): %v", p, err)
 	}
@@ -90,7 +91,7 @@ func TestPagerWalksOnce(t *testing.T) {
 	for _, p := range []int{0, 1, 2, 1, 0, 2} {
 		checkPage(t, h, ref, p, 1)
 	}
-	if got, _, err := h.page(9, 1); err != nil || len(got) != 0 {
+	if got, _, err := h.page(context.Background(), 9, 1); err != nil || len(got) != 0 {
 		t.Errorf("page past the end = %d commits, %v; want none", len(got), err)
 	}
 	if n := g.walks.Load(); n != 1 {
@@ -113,7 +114,7 @@ func TestPagerPastCache(t *testing.T) {
 	if n := g.walks.Load(); n != 1 {
 		t.Errorf("paging forward opened %d walks, want 1", n)
 	}
-	if got, next, err := h.page(9, 1); err != nil || len(got) != 0 || next {
+	if got, next, err := h.page(context.Background(), 9, 1); err != nil || len(got) != 0 || next {
 		t.Errorf("page past the end = %d commits, hasNext %v, %v; want none", len(got), next, err)
 	}
 	if len(h.window) > h.limit {
@@ -134,7 +135,7 @@ func TestPagerLongHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, err := r.Commit("HEAD")
+	head, err := r.Commit(context.Background(), "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +175,7 @@ func TestPagerConcurrentPages(t *testing.T) {
 	errs := make(chan error, 8)
 	for i := range 8 {
 		wg.Go(func() {
-			if _, _, err := h.page(i%4, 1); err != nil {
+			if _, _, err := h.page(context.Background(), i%4, 1); err != nil {
 				errs <- err
 			}
 		})

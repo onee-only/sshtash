@@ -4,6 +4,7 @@
 package detail
 
 import (
+	"context"
 	"fmt"
 	"image/color"
 	"strings"
@@ -178,9 +179,9 @@ type countingTree struct {
 	n atomic.Int32
 }
 
-func (c *countingTree) Tree(rev, dir string) ([]git.TreeEntry, error) {
+func (c *countingTree) Tree(ctx context.Context, rev, dir string) ([]git.TreeEntry, error) {
 	c.n.Add(1)
-	return c.Git.Tree(rev, dir)
+	return c.Git.Tree(ctx, rev, dir)
 }
 
 // TestOpenFromListingSkipsTree checks a file opened from the Code listing is

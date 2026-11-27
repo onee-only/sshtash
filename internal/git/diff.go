@@ -325,11 +325,11 @@ func (r *Repository) FileDiff(ctx context.Context, c Change, maxSize int64) (Fil
 	}
 	defer release()
 
-	before, err := r.diffSide(c.FromHash, c.FromKind, maxSize)
+	before, err := r.diffSide(ctx, c.FromHash, c.FromKind, maxSize)
 	if err != nil {
 		return FileDiff{}, err
 	}
-	after, err := r.diffSide(c.ToHash, c.ToKind, maxSize)
+	after, err := r.diffSide(ctx, c.ToHash, c.ToKind, maxSize)
 	if err != nil {
 		return FileDiff{}, err
 	}
@@ -359,14 +359,14 @@ type diffContent struct {
 
 // diffSide reads one side of a file diff: nothing for "" (the file did not
 // exist), the "Subproject commit" line for a submodule, else the blob.
-func (r *Repository) diffSide(hash string, kind EntryKind, maxSize int64) (diffContent, error) {
+func (r *Repository) diffSide(ctx context.Context, hash string, kind EntryKind, maxSize int64) (diffContent, error) {
 	switch {
 	case hash == "":
 		return diffContent{}, nil
 	case kind == EntrySubmodule:
 		return diffContent{text: "Subproject commit " + hash + "\n"}, nil
 	}
-	data, err := r.Blob(hash, maxSize)
+	data, err := r.Blob(ctx, hash, maxSize)
 	if errors.Is(err, ErrTooLarge) {
 		return diffContent{tooLarge: true}, nil
 	}

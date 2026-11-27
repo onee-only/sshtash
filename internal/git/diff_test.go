@@ -236,7 +236,7 @@ func pathsOf(changes []Change) string {
 // the feature.
 func mainLine(t *testing.T, r *Repository) string {
 	t.Helper()
-	branches, err := r.Branches()
+	branches, err := r.Branches(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

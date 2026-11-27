@@ -194,7 +194,7 @@ func (m *Model) loadFileCmd() tea.Cmd {
 	return func() tea.Msg {
 		msg := fileLoadedMsg{id: id, path: p}
 		if !known {
-			entries, err := g.Tree(rev, parentDir(p))
+			entries, err := g.Tree(context.Background(), rev, parentDir(p))
 			if err != nil && !errors.Is(err, git.ErrPathNotFound) {
 				msg.content = fileContent{key: codeKey(rev, p), err: err}
 				return msg
@@ -204,7 +204,7 @@ func (m *Model) loadFileCmd() tea.Cmd {
 				msg.missing = true
 				msg.dir = parentDir(p)
 				if err != nil { // the directory is gone too
-					msg.dir, _, _ = nearestTree(g, rev, msg.dir)
+					msg.dir, _, _ = nearestTree(context.Background(), g, rev, msg.dir)
 				}
 				return msg
 			}
@@ -213,7 +213,7 @@ func (m *Model) loadFileCmd() tea.Cmd {
 		var data []byte
 		var err error
 		if from.Kind != git.EntrySubmodule {
-			data, err = g.Blob(from.Hash, maxBlobSize)
+			data, err = g.Blob(context.Background(), from.Hash, maxBlobSize)
 		}
 		msg.content = readContent(codeKey(rev, p), p, from, data, err)
 		return msg

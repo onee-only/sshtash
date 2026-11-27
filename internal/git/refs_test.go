@@ -28,7 +28,7 @@ func TestBranches(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 
-	branches, err := r.Branches()
+	branches, err := r.Branches(t.Context())
 	if err != nil {
 		t.Fatalf("Branches: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestTags(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 
-	tags, err := r.Tags()
+	tags, err := r.Tags(t.Context())
 	if err != nil {
 		t.Fatalf("Tags: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestCommitResolvesRevisions(t *testing.T) {
 	}
 
 	// The annotated tag v0.2.0 was created at the "release 0.2.0" commit.
-	ann, err := r.Commit("v0.2.0")
+	ann, err := r.Commit(t.Context(), "v0.2.0")
 	if err != nil {
 		t.Fatalf("Commit(v0.2.0): %v", err)
 	}
@@ -119,15 +119,15 @@ func TestCommitResolvesRevisions(t *testing.T) {
 
 	// HEAD, the default branch, and the full hash must all resolve to the
 	// same tip commit.
-	head, err := r.Commit("HEAD")
+	head, err := r.Commit(t.Context(), "HEAD")
 	if err != nil {
 		t.Fatalf("Commit(HEAD): %v", err)
 	}
-	byBranch, err := r.Commit(def)
+	byBranch, err := r.Commit(t.Context(), def)
 	if err != nil {
 		t.Fatalf("Commit(%s): %v", def, err)
 	}
-	byHash, err := r.Commit(head.Hash)
+	byHash, err := r.Commit(t.Context(), head.Hash)
 	if err != nil {
 		t.Fatalf("Commit(%s): %v", head.Hash, err)
 	}
@@ -149,7 +149,7 @@ func TestCommitUnknownRevision(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 
-	if _, err := r.Commit("does-not-exist"); !errors.Is(err, ErrResolve) {
+	if _, err := r.Commit(t.Context(), "does-not-exist"); !errors.Is(err, ErrResolve) {
 		t.Errorf("Commit(unknown) error = %v, want ErrResolve", err)
 	}
 }
@@ -165,7 +165,7 @@ func TestHeadRef(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 
-	ref, err := r.HeadRef()
+	ref, err := r.HeadRef(t.Context())
 	if err != nil {
 		t.Fatalf("HeadRef: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestHeadRefEmptyRepo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if ref, err := r.HeadRef(); !errors.Is(err, ErrNoHead) {
+	if ref, err := r.HeadRef(t.Context()); !errors.Is(err, ErrNoHead) {
 		t.Errorf("HeadRef on an empty repo = %+v, %v; want ErrNoHead", ref, err)
 	}
 }
@@ -211,11 +211,11 @@ func TestBranchAndTagWithSameName(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 
-	branches, err := r.Branches()
+	branches, err := r.Branches(t.Context())
 	if err != nil {
 		t.Fatalf("Branches: %v", err)
 	}
-	tags, err := r.Tags()
+	tags, err := r.Tags(t.Context())
 	if err != nil {
 		t.Fatalf("Tags: %v", err)
 	}
@@ -231,7 +231,7 @@ func TestBranchAndTagWithSameName(t *testing.T) {
 		ref  *Ref
 		want string
 	}{{branch, "branch commit"}, {tag, "tagged commit"}} {
-		c, err := r.Commit(tc.ref.Full)
+		c, err := r.Commit(t.Context(), tc.ref.Full)
 		if err != nil {
 			t.Fatalf("Commit(%s): %v", tc.ref.Full, err)
 		}
@@ -273,7 +273,7 @@ func TestTagsSkipNonCommitTargets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	tags, err := r.Tags()
+	tags, err := r.Tags(t.Context())
 	if err != nil {
 		t.Fatalf("Tags: %v (one non-commit tag must not fail the list)", err)
 	}
