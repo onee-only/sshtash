@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+package repos_test
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-git/go-billy/v6"
+	"github.com/go-git/go-billy/v6/memfs"
+	"github.com/go-git/go-billy/v6/util"
+
+	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/repos"
+)
+
+// setup is a Manager over a fresh bbolt catalog and an in-memory filesystem.
+func setup(t *testing.T) (*repos.Manager, *metadata.Service, billy.Filesystem) {
+	t.Helper()
+	store, err := metadata.OpenBolt(filepath.Join(t.TempDir(), "sshtash.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	svc := metadata.NewService(store)
+	fs := memfs.New()
+	return repos.New(svc, fs), svc, fs
+}
+
+// exists reports whether anything is at rel in fs.
+func exists(fs billy.Filesystem, rel string) bool {
+	_, err := fs.Lstat(rel)
+	return err == nil
+}
+
+// stored lists what is at the root of fs.
+func stored(t *testing.T, fs billy.Filesystem) []string {
+	t.Helper()
+	entries, err := fs.ReadDir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name()
+	}
+	return names
+}
+
+// TestCreate checks that Create catalogs a repository and stores an empty
+// one that opens, under a path of its own.
+func TestCreate(t *testing.T) {
+	m, svc, fs := setup(t)
+	before := time.Now()
+	repo, err := m.Create(t.Context(), "team-project", "A project.")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if repo.Name != "team-project" || repo.Description != "A project." {
+		t.Errorf("Create = %+v", repo)
+	}
+	if repo.Created.Before(before) || repo.Created.After(time.Now()) || !repo.LastUpdate.Equal(repo.Created) {
+		t.Errorf("Created %v, LastUpdate %v; want both now", repo.Created, repo.LastUpdate)
+	}
+	if strings.Contains(repo.Path, "project") || strings.Contains(repo.Path, "/") || !strings.HasSuffix(repo.Path, ".git") {
+		t.Errorf("Path = %q, want an id of its own", repo.Path)
+	}
+	if got, err := svc.Get(t.Context(), "team-project"); err != nil || got.Path != repo.Path {
+		t.Errorf("catalog has %+v, %v; want %+v", got, err, repo)
+	}
+	r, err := git.Open(fs, repo.Path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := r.HeadRef(t.Context()); !errors.Is(err, git.ErrNoHead) {
+		t.Errorf("HeadRef err = %v, want an empty repository", err)
+	}
+
+	other, err := m.Create(t.Context(), "other", "")
+	if err != nil {
+		t.Fatalf("Create(other): %v", err)
+	}
+	if other.Path == repo.Path {
+		t.Errorf("two repositories share the path %q", repo.Path)
+	}
+}
+
+// TestCreateRefused checks that a name the catalog refuses, invalid or
+// taken, leaves no storage behind.
+func TestCreateRefused(t *testing.T) {
+	m, _, fs := setup(t)
+	if _, err := m.Create(t.Context(), "taken", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, desc string
+		want       error
+	}{
+		{"taken", "", metadata.ErrExists},
+		{"bad name", "", metadata.ErrInvalid},
+		{"x.git", "", metadata.ErrInvalid},
+		{"fine", "two\nlines", metadata.ErrInvalid},
+	} {
+		if _, err := m.Create(t.Context(), c.name, c.desc); !errors.Is(err, c.want) {
+			t.Errorf("Create(%q, %q) err = %v, want %v", c.name, c.desc, err, c.want)
+		}
+	}
+	if got := stored(t, fs); len(got) != 1 {
+		t.Errorf("stored %v, want only taken's storage", got)
+	}
+}
+
+// racingStore is a Store whose Create finds the name taken, as when another
+// session creates it between Manager's check and its write.
+type racingStore struct{ metadata.Store }
+
+func (racingStore) Create(context.Context, metadata.Repo) error { return metadata.ErrExists }
+
+// TestCreateRace checks that the storage goes when the catalog refuses the
+// name after Create made it.
+func TestCreateRace(t *testing.T) {
+	store, err := metadata.OpenBolt(filepath.Join(t.TempDir(), "sshtash.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	fs := memfs.New()
+	m := repos.New(metadata.NewService(racingStore{store}), fs)
+	if _, err := m.Create(t.Context(), "raced", ""); !errors.Is(err, metadata.ErrExists) {
+		t.Errorf("Create err = %v, want ErrExists", err)
+	}
+	if got := stored(t, fs); len(got) != 0 {
+		t.Errorf("stored %v after the refusal, want nothing", got)
+	}
+}
+
+// TestUpdate checks that Update renames and redescribes in the catalog only,
+// keeping the storage.
+func TestUpdate(t *testing.T) {
+	m, svc, fs := setup(t)
+	repo, err := m.Create(t.Context(), "old", "before")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Create(t.Context(), "taken", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := m.Update(t.Context(), "old", repos.Change{Name: "team-new", Description: "after"})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if got.Name != "team-new" || got.Description != "after" || got.Path != repo.Path || !got.Created.Equal(repo.Created) {
+		t.Errorf("Update = %+v, want %+v renamed and redescribed", got, repo)
+	}
+	if _, err := svc.Get(t.Context(), "old"); !errors.Is(err, metadata.ErrNotFound) {
+		t.Errorf("Get(old) err = %v, want ErrNotFound", err)
+	}
+	if c, err := svc.Get(t.Context(), "team-new"); err != nil || c.Path != repo.Path {
+		t.Errorf("catalog has %+v, %v", c, err)
+	}
+	if !exists(fs, repo.Path) {
+		t.Error("the storage moved")
+	}
+
+	for _, c := range []struct {
+		name   string
+		change repos.Change
+		want   error
+	}{
+		{"team-new", repos.Change{Name: "taken"}, metadata.ErrExists},
+		{"team-new", repos.Change{Name: "bad name"}, metadata.ErrInvalid},
+		{"missing", repos.Change{Name: "free"}, metadata.ErrNotFound},
+	} {
+		if _, err := m.Update(t.Context(), c.name, c.change); !errors.Is(err, c.want) {
+			t.Errorf("Update(%q, %+v) err = %v, want %v", c.name, c.change, err, c.want)
+		}
+	}
+	if c, err := svc.Get(t.Context(), "team-new"); err != nil || c.Description != "after" {
+		t.Errorf("after refused updates the catalog has %+v, %v", c, err)
+	}
+}
+
+// TestDelete checks that Delete removes the catalog entry and the storage,
+// and leaves the other repositories alone.
+func TestDelete(t *testing.T) {
+	m, svc, fs := setup(t)
+	gone, err := m.Create(t.Context(), "gone", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := m.Create(t.Context(), "kept", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Delete(t.Context(), "gone"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := svc.Get(t.Context(), "gone"); !errors.Is(err, metadata.ErrNotFound) {
+		t.Errorf("Get(gone) err = %v, want ErrNotFound", err)
+	}
+	if exists(fs, gone.Path) || !exists(fs, kept.Path) {
+		t.Errorf("stored %v, want only kept's storage", stored(t, fs))
+	}
+	if err := m.Delete(t.Context(), "gone"); !errors.Is(err, metadata.ErrNotFound) {
+		t.Errorf("Delete again err = %v, want ErrNotFound", err)
+	}
+	// The name is free again.
+	if _, err := m.Create(t.Context(), "gone", ""); err != nil {
+		t.Errorf("Create(gone) again: %v", err)
+	}
+}
+
+// stuckFS is a filesystem that removes nothing.
+type stuckFS struct{ billy.Filesystem }
+
+func (stuckFS) Remove(string) error { return errors.New("read-only") }
+
+// TestDeleteStorageLeft checks that a repository whose storage cannot be
+// removed still leaves the catalog, and that a path at the filesystem's root
+// is never removed.
+func TestDeleteStorageLeft(t *testing.T) {
+	store, err := metadata.OpenBolt(filepath.Join(t.TempDir(), "sshtash.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	svc := metadata.NewService(store)
+	fs := memfs.New()
+	repo, err := repos.New(svc, fs).Create(t.Context(), "stuck", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repos.New(svc, stuckFS{fs}).Delete(t.Context(), "stuck"); !errors.Is(err, repos.ErrStorageLeft) {
+		t.Errorf("Delete err = %v, want ErrStorageLeft", err)
+	}
+	if _, err := svc.Get(t.Context(), "stuck"); !errors.Is(err, metadata.ErrNotFound) {
+		t.Errorf("Get(stuck) err = %v, want it out of the catalog", err)
+	}
+	if !exists(fs, repo.Path) {
+		t.Error("the storage went")
+	}
+
+	if err := util.WriteFile(fs, "other/keep", []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"", ".", "/", "a/.."} {
+		if err := svc.Create(t.Context(), metadata.Repo{Name: "rooted", Path: p}); err != nil {
+			t.Fatal(err)
+		}
+		if err := repos.New(svc, fs).Delete(t.Context(), "rooted"); !errors.Is(err, repos.ErrStorageLeft) {
+			t.Errorf("Delete at %q err = %v, want ErrStorageLeft", p, err)
+		}
+		if !exists(fs, "other/keep") || !exists(fs, repo.Path) {
+			t.Fatalf("deleting a repository at %q removed the filesystem: %v", p, stored(t, fs))
+		}
+	}
+}
+
+// TestCreateIDTaken checks Create draws another id when its path is taken,
+// never taking it over, and gives up after a few.
+func TestCreateIDTaken(t *testing.T) {
+	m, svc, fs := setup(t)
+	ids := []string{"same", "same", "same", "other"}
+	m.SetIDs(func() string { id := ids[0]; ids = ids[1:]; return id })
+	first, err := m.Create(t.Context(), "first", "")
+	if err != nil || first.Path != "same.git" {
+		t.Fatalf("Create(first) = %+v, %v", first, err)
+	}
+	second, err := m.Create(t.Context(), "second", "")
+	if err != nil || second.Path != "other.git" {
+		t.Fatalf("Create(second) = %+v, %v; want the next free id", second, err)
+	}
+
+	draws := 0
+	m.SetIDs(func() string { draws++; return "same" })
+	if _, err := m.Create(t.Context(), "third", ""); !errors.Is(err, git.ErrExists) || draws != 3 {
+		t.Errorf("Create(third) err = %v after %d ids, want git.ErrExists after 3", err, draws)
+	}
+	if _, err := svc.Get(t.Context(), "third"); !errors.Is(err, metadata.ErrNotFound) {
+		t.Errorf("third was catalogued: %v", err)
+	}
+	if got, err := svc.Get(t.Context(), "first"); err != nil || got.Path != "same.git" || !exists(fs, "same.git/HEAD") {
+		t.Errorf("first's repository was touched: %+v, %v", got, err)
+	}
+}
