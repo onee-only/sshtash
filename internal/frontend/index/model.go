@@ -17,6 +17,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/components/footer"
+	"github.com/onee-only/sshtash/internal/frontend/components/repoform"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/metadata"
 )
@@ -68,6 +69,11 @@ type Model struct {
 	filter    textinput.Model // search query input, shown above the footer
 	footer    footer.Model    // the key hints, folded or showing the full key map
 
+	create   Creator        // makes repositories; nil when the screen cannot
+	creating bool           // the form for a new repository is shown
+	form     repoform.Model // the new repository's name and description
+	notice   string         // a note above the footer until the next key
+
 	width  int
 	height int
 }
@@ -107,6 +113,7 @@ func newModel(loader Loader, now func() time.Time) Model {
 		loading: true,
 		filter:  ti,
 		footer:  footer.New(st.keys),
+		form:    repoform.New(st.form, "create"),
 	}
 }
 
@@ -141,10 +148,23 @@ func (m *Model) loadCmd() tea.Cmd {
 	}
 }
 
-// IsFiltering reports whether the inline search input is active, in which case
-// the parent model should not treat keys like "q" as commands.
-func (m Model) IsFiltering() bool {
-	return m.filtering
+// Typing reports whether keys are typed into the screen, in the inline search
+// or the form for a new repository, in which case the parent model should not
+// treat keys like "q" as commands.
+func (m Model) Typing() bool {
+	return m.filtering || m.creating
+}
+
+// Refresh reloads the list, as when returning to the screen.
+func (m Model) Refresh() (Model, tea.Cmd) {
+	return m, m.loadCmd()
+}
+
+// SetNotice shows s above the footer until the next key.
+func (m Model) SetNotice(s string) Model {
+	m.notice = s
+	m.relayout()
+	return m
 }
 
 // SetSize resizes the screen and its inner list. The screen owns its whole
@@ -156,6 +176,7 @@ func (m *Model) SetSize(width, height int) {
 	m.width = width
 	m.height = height
 	m.footer = m.footer.SetWidth(width)
+	m.form = m.form.SetWidth(m.listWidth() - listIndent)
 	m.relayout()
 }
 
@@ -184,6 +205,16 @@ func (m Model) listWidth() int {
 
 // Update handles messages for the list screen.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
+	if _, ok := msg.(tea.KeyPressMsg); ok && m.notice != "" {
+		m.notice = ""
+		m.relayout()
+	}
+	if m.creating {
+		switch msg.(type) {
+		case tea.KeyPressMsg, repoform.SubmitMsg, repoform.CancelMsg, createdMsg:
+			return m.updateCreating(msg)
+		}
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.SetSize(msg.Width, msg.Height)
@@ -226,6 +257,10 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			m.footer = m.footer.Toggle()
 			m.relayout()
 			return m, nil
+		case "n":
+			if m.create != nil {
+				return m.startCreate()
+			}
 		case "r":
 			return m, m.loadCmd()
 		case "o":
@@ -277,6 +312,8 @@ func (m Model) updateFiltering(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 func (m Model) View() string {
 	var body string
 	switch {
+	case m.creating:
+		body = m.createView()
 	case m.loading:
 		body = m.styles.empty.Render("Loading repositories…")
 	case m.err != nil:
@@ -304,7 +341,7 @@ func (m Model) View() string {
 		"", // blank line between title and list
 		body,
 	}
-	if m.list.Paginator.TotalPages > 1 {
+	if m.list.Paginator.TotalPages > 1 && !m.creating {
 		topParts = append(topParts,
 			"", // blank line between the list and the page indicator
 			m.pageIndicator(),
@@ -315,6 +352,9 @@ func (m Model) View() string {
 	var bottomParts []string
 	if line := m.searchLine(); line != "" {
 		bottomParts = append(bottomParts, line, "") // blank line below the search line
+	}
+	if m.notice != "" {
+		bottomParts = append(bottomParts, m.listColumn(m.styles.notice.Render(m.notice)), "")
 	}
 	bottomParts = append(bottomParts, m.footerView())
 	bottom := lipgloss.JoinVertical(lipgloss.Left, bottomParts...)
@@ -370,19 +410,27 @@ func (m Model) pageIndicator() string {
 // least useful behind "? more" when they do not all fit, or with help
 // expanded ("?") all of them, over as many lines as they need.
 func (m Model) footerView() string {
-	return lipgloss.PlaceHorizontal(m.width, lipgloss.Center, m.footer.View(hints...))
+	return lipgloss.PlaceHorizontal(m.width, lipgloss.Center, m.footer.View(m.hints()...))
 }
 
-// hints are the list's key hints. Their Drop ranks order which are left out
-// first when the line is too narrow.
-var hints = []keyhint.Binding{
-	keyhint.Bind("↑/↓", "move"),
-	keyhint.Bind("←/→", "page").Dropped(3),
-	keyhint.Bind(":", "search"),
-	keyhint.Bind("o", "sort").Dropped(2),
-	keyhint.Bind("r", "refresh").Dropped(4),
-	keyhint.Bind("enter", "open").Dropped(1),
-	keyhint.Bind("esc/q", "back"),
+// hints are the screen's key hints: the form's while it is shown, else the
+// list's. Their Drop ranks order which are left out first when the line is
+// too narrow.
+func (m Model) hints() []keyhint.Binding {
+	if m.creating {
+		return m.form.Hints()
+	}
+	hints := []keyhint.Binding{
+		keyhint.Bind("↑/↓", "move"),
+		keyhint.Bind("←/→", "page").Dropped(3),
+		keyhint.Bind(":", "search"),
+		keyhint.Bind("o", "sort").Dropped(2),
+		keyhint.Bind("r", "refresh").Dropped(4),
+	}
+	if m.create != nil {
+		hints = append(hints, keyhint.Bind("n", "new").Dropped(1))
+	}
+	return append(hints, keyhint.Bind("enter", "open").Dropped(1), keyhint.Bind("esc/q", "back"))
 }
 
 // footerHeight is the vertical space reserved below the list: the hint lines
@@ -390,10 +438,13 @@ var hints = []keyhint.Binding{
 // page-indicator line and the blank line above it, plus the search line and its
 // blank spacer when it is shown.
 func (m Model) footerHeight() int {
-	h := m.footer.Height(hints...)
+	h := m.footer.Height(m.hints()...)
 	h += 2 // blank line + page indicator
 	if m.filtering || m.query != "" {
 		h += 2 // search line + blank line
+	}
+	if m.notice != "" {
+		h += 2 // notice + blank line
 	}
 	return h
 }

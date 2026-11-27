@@ -19,6 +19,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/index"
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/repos"
 )
 
 // Options configures a new Model. Transport layers (local terminal / SSH PTY)
@@ -48,6 +49,22 @@ type Options struct {
 	// how it is reachable. When nil, or when it returns "", no address is
 	// offered.
 	RemoteAddr func(repo metadata.Repo) string
+
+	// Manage changes the catalog: repositories are created on the index
+	// screen ("n"). When nil, the catalog is only browsed.
+	Manage Manager
+}
+
+// Manager changes the catalog; *repos.Manager is one. Its methods block, and
+// run off the UI goroutine.
+type Manager interface {
+	// Create makes an empty repository and returns its catalog entry.
+	Create(ctx context.Context, name, desc string) (metadata.Repo, error)
+	// Update renames or redescribes the repository named name and returns
+	// its new catalog entry.
+	Update(ctx context.Context, name string, c repos.Change) (metadata.Repo, error)
+	// Delete removes the repository named name.
+	Delete(ctx context.Context, name string) error
 }
 
 const (
@@ -108,6 +125,12 @@ func New(opts Options) Model {
 	loader := func(opts metadata.ListOptions) ([]metadata.Repo, error) {
 		return svc.List(ctx, opts)
 	}
+	var create index.Creator
+	if manage := opts.Manage; manage != nil {
+		create = func(name, desc string) (metadata.Repo, error) {
+			return manage.Create(ctx, name, desc)
+		}
+	}
 
 	return Model{
 		ctx:        ctx,
@@ -115,7 +138,7 @@ func New(opts Options) Model {
 		height:     opts.Height,
 		screen:     screenHello,
 		hello:      hello.New(opts.Term, opts.Width, opts.Height),
-		index:      index.New(loader),
+		index:      index.New(loader).WithCreator(create),
 		open:       opts.Open,
 		remoteAddr: opts.RemoteAddr,
 		dark:       true,
@@ -146,7 +169,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch {
 			case m.screen == screenHello:
 				return m, tea.Quit
-			case m.screen == screenIndex && !m.index.IsFiltering():
+			case m.screen == screenIndex && !m.index.Typing():
 				m.screen = screenHello
 				return m, nil
 			}
@@ -167,10 +190,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.openDetail(msg.Repo)
 
 	case detail.BackMsg:
-		// Leave the detail view and return to the repository index.
+		// Leave the detail view and return to the repository index, listed
+		// again: what was seen there may have changed it.
 		m.screen = screenIndex
 		m.detail = detail.Model{}
-		return m, nil
+		var cmd tea.Cmd
+		m.index, cmd = m.index.Refresh()
+		return m, cmd
 	}
 
 	return m.updateActive(msg)

@@ -6,6 +6,7 @@ package index
 import (
 	"charm.land/lipgloss/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/components/repoform"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
@@ -27,6 +28,9 @@ type styles struct {
 	empty        lipgloss.Style
 	keys         keyhint.Styles
 	searchLabel  lipgloss.Style
+	notice       lipgloss.Style
+	form         repoform.Styles
+	formTitle    lipgloss.Style
 	page         widget.PageStyles
 	itemNormal   itemStyles
 	itemSelected itemStyles
@@ -70,6 +74,14 @@ func defaultStyles() styles {
 		searchLabel: lipgloss.NewStyle().
 			Foreground(accent).
 			Bold(true),
+		notice: lipgloss.NewStyle().Foreground(subtle),
+		form: repoform.Styles{
+			Label:   lipgloss.NewStyle().Foreground(subtle),
+			Focused: lipgloss.NewStyle().Foreground(accent).Bold(true),
+			Error:   lipgloss.NewStyle().Foreground(palette.Red),
+			Note:    lipgloss.NewStyle().Foreground(subtle),
+		},
+		formTitle: lipgloss.NewStyle().Foreground(palette.Bright).Bold(true),
 		page: widget.PageStyles{
 			Active:   lipgloss.NewStyle().Foreground(palette.Bright),
 			Disabled: lipgloss.NewStyle().Foreground(subtle),

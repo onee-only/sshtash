@@ -13,6 +13,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/repos"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	"github.com/onee-only/sshtash/tests/utils/stub"
 )
@@ -21,14 +22,25 @@ import (
 // runs it past the hello screen to the repository index.
 func openStub(t *testing.T) Model {
 	t.Helper()
+	m, _ := openManaged(t)
+	return m
+}
+
+// openManaged is openStub able to change the catalog, through the Manager
+// it returns.
+func openManaged(t *testing.T) (Model, *repos.Manager) {
+	t.Helper()
 	fs, store, err := stub.Build()
 	if err != nil {
 		t.Fatalf("stub: %v", err)
 	}
+	svc := metadata.NewService(store)
+	manage := repos.New(svc, fs)
 	m := New(Options{
 		Context: t.Context(),
-		Repos:   metadata.NewService(store),
+		Repos:   svc,
 		Open:    func(r metadata.Repo) (detail.Git, error) { return git.Open(fs, r.Path) },
+		Manage:  manage,
 	})
 	tm := drive.Run(tea.Model(m), m.Init())
 	tm = drive.Send(tm, tea.WindowSizeMsg{Width: 100, Height: 30})
@@ -36,7 +48,7 @@ func openStub(t *testing.T) Model {
 	if m = tm.(Model); m.screen != screenIndex {
 		t.Fatalf("screen %d after enter, want the index", m.screen)
 	}
-	return m
+	return m, manage
 }
 
 func plain(m tea.Model) string { return ansi.Strip(m.View().Content) }
@@ -83,10 +95,54 @@ func TestEscAndQStepBack(t *testing.T) {
 	}
 
 	m := drive.Press(tea.Model(openStub(t)), ":", "q").(Model)
-	if m.screen != screenIndex || !m.index.IsFiltering() {
-		t.Errorf("q while searching: screen %d, filtering %v; want it typed", m.screen, m.index.IsFiltering())
+	if m.screen != screenIndex || !m.index.Typing() {
+		t.Errorf("q while searching: screen %d, filtering %v; want it typed", m.screen, m.index.Typing())
 	}
-	if m = drive.Press(tea.Model(m), "esc").(Model); m.screen != screenIndex || m.index.IsFiltering() {
-		t.Errorf("esc while searching: screen %d, filtering %v; want the search closed", m.screen, m.index.IsFiltering())
+	if m = drive.Press(tea.Model(m), "esc").(Model); m.screen != screenIndex || m.index.Typing() {
+		t.Errorf("esc while searching: screen %d, filtering %v; want the search closed", m.screen, m.index.Typing())
+	}
+}
+
+// typeText types text into m, a key per character.
+func typeText(m tea.Model, text string) tea.Model {
+	for _, c := range text {
+		m = drive.Send(m, tea.KeyPressMsg{Code: c, Text: string(c)})
+	}
+	return m
+}
+
+// TestCreateOpensRepository checks that a repository created on the index
+// opens, empty, and is listed on the way back; and that esc and q are typed
+// into the form, not taken as a step back.
+func TestCreateOpensRepository(t *testing.T) {
+	m, _ := openManaged(t)
+	tm := typeText(drive.Press(tea.Model(m), "n"), "fresh-q")
+	if m = tm.(Model); m.screen != screenIndex || !m.index.Typing() {
+		t.Fatalf("q in the form: screen %d, typing %v", m.screen, m.index.Typing())
+	}
+	if m = drive.Press(tm, "enter").(Model); m.screen != screenDetail || !strings.Contains(plain(m), "fresh-q") || !strings.Contains(plain(m), "not initialized") {
+		t.Fatalf("after creating: screen %d, view:\n%s", m.screen, plain(m))
+	}
+	m = drive.Press(tea.Model(m), "q", ":").(Model)
+	m = typeText(m, "fresh").(Model)
+	if m = drive.Press(tea.Model(m), "enter").(Model); !strings.Contains(plain(m), "fresh-q") {
+		t.Errorf("back on the index the new repository is not listed:\n%s", plain(m))
+	}
+
+	if m = drive.Press(tea.Model(m), "n", "esc").(Model); m.screen != screenIndex || m.index.Typing() {
+		t.Errorf("esc in the form: screen %d, typing %v; want the form closed", m.screen, m.index.Typing())
+	}
+}
+
+// TestBackRelists checks that the index lists the catalog again when the
+// detail screen is left, as it may have changed meanwhile.
+func TestBackRelists(t *testing.T) {
+	m, manage := openManaged(t)
+	m = drive.Press(tea.Model(m), "enter").(Model)
+	if _, err := manage.Create(t.Context(), "made-meanwhile", ""); err != nil {
+		t.Fatal(err)
+	}
+	if m = drive.Press(tea.Model(m), "q").(Model); !strings.Contains(plain(m), "made-meanwhile") {
+		t.Errorf("after leaving the detail screen the index is not listed again:\n%s", plain(m))
 	}
 }
