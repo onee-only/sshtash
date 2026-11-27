@@ -196,13 +196,7 @@ func TestPickerSelectionGoesOnStack(t *testing.T) {
 	}, metadata.Repo{Name: "tagged", Path: "repo"})
 	branch := m.ref
 
-	m = drive.Press(m, "b")
-	for i, r := range m.picker.refs {
-		if r.Kind == git.RefTag {
-			m.picker.cursor = i
-		}
-	}
-	m = drive.Press(m, "space")
+	m = drive.Press(pickWhere(t, drive.Press(m, "b"), isTag), "space")
 	if m.ref.Full != "refs/tags/v1" || len(m.back) != 1 {
 		t.Fatalf("ref %+v, back %d; want the tag with the branch on the stack", m.ref, len(m.back))
 	}
@@ -254,7 +248,7 @@ func TestPickerHashInput(t *testing.T) {
 	m = switchTo(m, tabReadme)
 
 	m = typeHash(m, "xyz")
-	if !m.pickerOpen || !m.hashTyping || !strings.Contains(plainView(m), "not a commit hash") {
+	if !m.picker.Typing() || !strings.Contains(plainView(m), "not a commit hash") {
 		t.Fatalf("bad hash not reported in the open picker; got:\n%s", plainView(m))
 	}
 	m = typeHash(drive.Press(m, "esc", "esc"), "0000000")
@@ -265,24 +259,24 @@ func TestPickerHashInput(t *testing.T) {
 	// While typing, picker and screen keys are text: "b" does not close
 	// the picker and "q" does not leave.
 	m = drive.Press(m, "b")
-	if !m.pickerOpen || m.hashInput.Value() != "0000000b" {
-		t.Errorf("b while typing: picker open %v, input %q", m.pickerOpen, m.hashInput.Value())
+	if box := ansi.Strip(m.picker.View()); !m.picker.Typing() || !strings.Contains(box, "0000000b") {
+		t.Errorf("b while typing: typing %v, picker:\n%s", m.picker.Typing(), box)
 	}
 	if leaves(m, "q") {
 		t.Error("q while typing left the screen")
 	}
 
 	// esc leaves the input, then the picker.
-	if m = drive.Press(m, "esc"); !m.pickerOpen || m.hashTyping {
-		t.Fatalf("esc: picker open %v, typing %v; want the ref list", m.pickerOpen, m.hashTyping)
+	if m = drive.Press(m, "esc"); !m.picker.IsOpen() || m.picker.Typing() {
+		t.Fatalf("esc: picker open %v, typing %v; want the ref list", m.picker.IsOpen(), m.picker.Typing())
 	}
-	if m = drive.Press(m, "esc"); m.pickerOpen {
+	if m = drive.Press(m, "esc"); m.picker.IsOpen() {
 		t.Fatal("second esc did not close the picker")
 	}
 
 	m = typeHash(m, strings.ToUpper(initial[:6]))
-	if m.pickerOpen || m.ref.Kind != git.RefCommit || m.rev != initial {
-		t.Fatalf("hash jump: picker open %v, ref %+v at %s; want %s", m.pickerOpen, m.ref, m.rev, initial)
+	if m.picker.IsOpen() || m.ref.Kind != git.RefCommit || m.rev != initial {
+		t.Fatalf("hash jump: picker open %v, ref %+v at %s; want %s", m.picker.IsOpen(), m.ref, m.rev, initial)
 	}
 	if m.tab != tabReadme {
 		t.Errorf("hash jump changed the tab to %d", m.tab)
@@ -296,7 +290,7 @@ func TestStaleHashReplyIgnored(t *testing.T) {
 	initial := m.commits[len(m.commits)-1].Hash
 
 	m = drive.Press(m, "b", ":")
-	m.hashInput.SetValue(initial[:8])
+	m = drive.Press(m, strings.Split(initial[:8], "")...)
 	m, cmd := m.Update(drive.Key("enter"))
 	reply := cmd()
 	m = drive.Press(m, "esc", "esc")
@@ -312,8 +306,8 @@ func TestQGoesBack(t *testing.T) {
 	m := switchTo(newLinearModel(t), tabHistory)
 	tip := m.rev
 	m = drive.Press(historyCursorOn(t, m, "add main"), "enter")
-	if m = drive.Press(m, "b", "q"); m.pickerOpen || m.closed || len(m.back) != 1 {
-		t.Fatalf("q in the picker: open %v, closed %v, back %d; want only the picker closed", m.pickerOpen, m.closed, len(m.back))
+	if m = drive.Press(m, "b", "q"); m.picker.IsOpen() || m.closed || len(m.back) != 1 {
+		t.Fatalf("q in the picker: open %v, closed %v, back %d; want only the picker closed", m.picker.IsOpen(), m.closed, len(m.back))
 	}
 	if leaves(m, "q") {
 		t.Fatal("q with a revision to go back to left the screen")

@@ -167,8 +167,8 @@ func TestFindEsc(t *testing.T) {
 // into the query, and a pasted newline becomes a space.
 func TestFindInputTakesText(t *testing.T) {
 	m := drive.Press(openPath(t, newFileKindsModel(t), "src/main.go"), ":", "?", "q", "b", "a")
-	if m.helpOpen || m.closed || m.pickerOpen || m.file.blame || m.findInput.Value() != "?qba" {
-		t.Errorf("input %q (help %v, closed %v, picker %v, blame %v); want every key typed", m.findInput.Value(), m.helpOpen, m.closed, m.pickerOpen, m.file.blame)
+	if m.helpOpen || m.closed || m.picker.IsOpen() || m.file.blame || m.findInput.Value() != "?qba" {
+		t.Errorf("input %q (help %v, closed %v, picker %v, blame %v); want every key typed", m.findInput.Value(), m.helpOpen, m.closed, m.picker.IsOpen(), m.file.blame)
 	}
 	m, _ = m.Update(tea.PasteMsg{Content: "x\ny"})
 	if got := m.findInput.Value(); got != "?qbax y" {

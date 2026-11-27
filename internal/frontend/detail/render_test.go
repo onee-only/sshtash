@@ -278,32 +278,6 @@ func TestRowsInViewMatchFullList(t *testing.T) {
 		}
 	})
 
-	t.Run("picker", func(t *testing.T) {
-		m := newModel(t, func(fs billy.Filesystem) error {
-			b := git_util.NewBareRepo(fs, "repo").Write("f", "x\n").Commit("one")
-			for i := range 30 {
-				b.Tag(fmt.Sprintf("v%02d", i))
-			}
-			return b.Err()
-		}, metadata.Repo{Name: "tags", Path: "repo"})
-		m = drive.Press(m, "b")
-		rows, _ := m.picker.rows()
-		for range len(m.picker.refs) {
-			m = drive.Press(m, "j")
-			var full []string
-			for _, r := range rows {
-				full = append(full, m.picker.renderRow(m.styles, r))
-			}
-			h := min(m.pickerListHeight(), len(full))
-			if got, want := m.pickerRefLines(), window(full, m.pickerScroll, h); strings.Join(got, "\n") != strings.Join(want, "\n") {
-				t.Fatalf("cursor %d scroll %d:\ngot\n%s\nwant\n%s", m.picker.cursor, m.pickerScroll, strings.Join(got, "\n"), strings.Join(want, "\n"))
-			}
-			if !strings.Contains(plainView(m), "> "+m.picker.refs[m.picker.cursor].Name) {
-				t.Fatalf("cursor row %s not in view", m.picker.refs[m.picker.cursor].Name)
-			}
-		}
-	})
-
 	t.Run("Code", func(t *testing.T) {
 		m := newModel(t, func(fs billy.Filesystem) error {
 			b := git_util.NewBareRepo(fs, "repo")

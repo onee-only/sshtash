@@ -8,6 +8,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/picker"
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
@@ -27,11 +28,7 @@ type styles struct {
 	tabInactive lipgloss.Style // an unselected tab label
 	tabRule     lipgloss.Style // the underline below the tab bar
 
-	picker        lipgloss.Style // a picker box border (ref list, commit hash)
-	pickerBlurred lipgloss.Style // the ref list's border while the hash box has focus
-	pickerHeader  lipgloss.Style // "Branches"/"Tags" group headers
-	pickerItem    lipgloss.Style // an unselected ref row
-	pickerActive  lipgloss.Style // the highlighted ref row
+	picker picker.Styles
 
 	entryDir  lipgloss.Style // a directory row in the Code tab
 	entryFile lipgloss.Style // a file row in the Code tab
@@ -98,23 +95,6 @@ func defaultStyles() styles {
 		tabRule: lipgloss.NewStyle().
 			Foreground(subtle),
 
-		picker: lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(accent).
-			Padding(0, 1),
-		pickerBlurred: lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(subtle).
-			Padding(0, 1),
-		pickerHeader: lipgloss.NewStyle().
-			Foreground(palette.Green).
-			Bold(true),
-		pickerItem: lipgloss.NewStyle().
-			Foreground(palette.Text),
-		pickerActive: lipgloss.NewStyle().
-			Foreground(palette.Bright).
-			Background(accent),
-
 		entryDir: lipgloss.NewStyle().
 			Foreground(accent).
 			Bold(true),
@@ -168,6 +148,25 @@ func defaultStyles() styles {
 			Foreground(subtle),
 	}
 	s.findHitOpen, s.findCurrentOpen = sgrOpen(s.findHit), sgrOpen(s.findCurrent)
+	s.picker = picker.Styles{
+		Box: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(accent).
+			Padding(0, 1),
+		BoxBlurred: lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(subtle).
+			Padding(0, 1),
+		Header: lipgloss.NewStyle().
+			Foreground(palette.Green).
+			Bold(true),
+		Item: lipgloss.NewStyle().
+			Foreground(palette.Text),
+		Active: lipgloss.NewStyle().
+			Foreground(palette.Bright).
+			Background(accent),
+		Note: s.dim,
+	}
 	s.diffAddOpen, s.diffDeleteOpen, s.diffHunkOpen = sgrOpen(s.diffAdd), sgrOpen(s.diffDelete), sgrOpen(s.diffHunk)
 	return s
 }

@@ -39,7 +39,7 @@ func reselectBranch(t *testing.T, m Model) Model {
 	t.Helper()
 	ref := m.ref
 	m = drive.Press(m, "b")
-	m.picker.cursor = 0
+	m = pickWhere(t, m, isBranch)
 	if m = drive.Press(m, "enter"); m.ref.Full != ref.Full {
 		t.Fatalf("picked %+v, want %+v again", m.ref, ref)
 	}

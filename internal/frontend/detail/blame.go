@@ -189,7 +189,7 @@ func (m *Model) revealCursor() {
 		start = starts[l]
 		end = start + m.lineRows(l) - 1
 	}
-	vp.SetYOffset(follow(vp.YOffset(), start, end, total, vp.Height()))
+	vp.SetYOffset(widget.Follow(vp.YOffset(), start, end, total, vp.Height()))
 }
 
 // lineRows is how many rows line i of the open file wraps to.

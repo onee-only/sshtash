@@ -227,14 +227,7 @@ func moveFixture(fs billy.Filesystem) error {
 func jumpToTag(t *testing.T, m Model) Model {
 	t.Helper()
 	m = drive.Press(m, "b")
-	for i, r := range m.picker.refs {
-		if r.Kind == git.RefTag {
-			m.picker.cursor = i
-			return drive.Press(m, "enter")
-		}
-	}
-	t.Fatal("no tag in the picker")
-	return m
+	return drive.Press(pickWhere(t, m, isTag), "enter")
 }
 
 // TestFileViewFollowsRevision opens a file, switches to a revision that also
@@ -260,9 +253,7 @@ func TestFileViewFollowsRevision(t *testing.T) {
 	if m.fileVP.YOffset() != 3 {
 		t.Fatalf("could not scroll the file: YOffset %d", m.fileVP.YOffset())
 	}
-	m = drive.Press(m, "b")
-	m.picker.cursor = 0 // the branch
-	m = drive.Press(m, "enter")
+	m = drive.Press(pickWhere(t, drive.Press(m, "b"), isBranch), "enter")
 	if m.file.lines[0] != "changed" {
 		t.Fatalf("back on the branch: lines %q", m.file.lines)
 	}
@@ -284,9 +275,7 @@ func TestFileViewMissingAtRevision(t *testing.T) {
 	m = jumpToTag(t, m)
 	m = openPath(t, m, "gone/deep/old.txt")
 
-	m = drive.Press(m, "b")
-	m.picker.cursor = 0 // the branch
-	m = drive.Press(m, "enter")
+	m = drive.Press(pickWhere(t, drive.Press(m, "b"), isBranch), "enter")
 	if m.ref.Kind != git.RefBranch {
 		t.Fatalf("ref %+v, want the branch", m.ref)
 	}
@@ -505,8 +494,8 @@ func TestFooterFitsAndExpands(t *testing.T) {
 // TestHelpKeyTypedInHashBox checks ? is text while a commit hash is typed.
 func TestHelpKeyTypedInHashBox(t *testing.T) {
 	m := drive.Press(newFileKindsModel(t), "b", ":", "?")
-	if m.helpOpen || m.hashInput.Value() != "?" {
-		t.Errorf("help open %v, input %q; want ? typed into the box", m.helpOpen, m.hashInput.Value())
+	if box := ansi.Strip(m.picker.View()); m.helpOpen || !m.picker.Typing() || !strings.Contains(box, "?") {
+		t.Errorf("help open %v, typing %v, picker:\n%s\nwant ? typed into the box", m.helpOpen, m.picker.Typing(), box)
 	}
 }
 

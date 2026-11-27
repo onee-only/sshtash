@@ -49,3 +49,21 @@ func TestIndicator(t *testing.T) {
 		t.Errorf("arrows styled wrong: %q", got)
 	}
 }
+
+func TestFollow(t *testing.T) {
+	for _, tc := range []struct {
+		offset, start, end, total, height, want int
+	}{
+		{0, 3, 3, 20, 5, 0},     // in view: stays
+		{0, 7, 7, 20, 5, 3},     // below: scrolls just enough
+		{10, 4, 4, 20, 5, 4},    // above: scrolls up to it
+		{0, 6, 12, 20, 4, 6},    // a block taller than the window: its top
+		{18, 19, 19, 20, 5, 15}, // never past the end
+		{3, 0, 0, 2, 5, 0},      // fewer lines than the window
+		{0, 2, 2, 10, 0, 2},     // a window of no height is one line
+	} {
+		if got := Follow(tc.offset, tc.start, tc.end, tc.total, tc.height); got != tc.want {
+			t.Errorf("Follow(%d, %d, %d, %d, %d) = %d, want %d", tc.offset, tc.start, tc.end, tc.total, tc.height, got, tc.want)
+		}
+	}
+}

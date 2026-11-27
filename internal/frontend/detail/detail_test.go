@@ -64,6 +64,32 @@ func newFileTreeModel(t *testing.T) Model {
 	return m
 }
 
+// pickWhere moves the open picker's cursor, by keys, onto the first ref
+// that match accepts.
+func pickWhere(t *testing.T, m Model, match func(git.Ref) bool) Model {
+	t.Helper()
+	for range len(m.branches) + len(m.tags) {
+		m = drive.Press(m, "k")
+	}
+	for {
+		r, ok := m.picker.Selected()
+		if ok && match(r) {
+			return m
+		}
+		if m = drive.Press(m, "j"); !ok {
+			break
+		}
+		if next, _ := m.picker.Selected(); next == r {
+			break
+		}
+	}
+	t.Fatal("no such ref in the picker")
+	return m
+}
+
+func isBranch(r git.Ref) bool { return r.Kind == git.RefBranch }
+func isTag(r git.Ref) bool    { return r.Kind == git.RefTag }
+
 // cursorOn puts the Code cursor on the entry at p in the listing shown.
 func cursorOn(t *testing.T, m Model, p string) Model {
 	t.Helper()
@@ -154,8 +180,8 @@ func TestOpenFailureIsReported(t *testing.T) {
 		t.Errorf("open failure not shown; got:\n%s", plain)
 	}
 	// Only esc does anything until the repository is open.
-	if m = drive.Press(m, "tab", "b"); m.pickerOpen || m.tab != tabReadme {
-		t.Errorf("keys acted on an unopened repository: tab=%d picker=%v", m.tab, m.pickerOpen)
+	if m = drive.Press(m, "tab", "b"); m.picker.IsOpen() || m.tab != tabReadme {
+		t.Errorf("keys acted on an unopened repository: tab=%d picker=%v", m.tab, m.picker.IsOpen())
 	}
 }
 
@@ -172,8 +198,8 @@ func TestEmptyRepository(t *testing.T) {
 			t.Errorf("uninitialized view still shows the %s tab:\n%s", tab, plain)
 		}
 	}
-	if m = drive.Press(m, "tab", "b"); m.pickerOpen || m.tab != tabReadme {
-		t.Errorf("keys acted on an uninitialized repository: tab=%d picker=%v", m.tab, m.pickerOpen)
+	if m = drive.Press(m, "tab", "b"); m.picker.IsOpen() || m.tab != tabReadme {
+		t.Errorf("keys acted on an uninitialized repository: tab=%d picker=%v", m.tab, m.picker.IsOpen())
 	}
 }
 
@@ -422,13 +448,7 @@ func TestPickerDistinguishesBranchAndTag(t *testing.T) {
 		return b.Branch("same").Write("f.txt", "2\n").Commit("branch commit").Checkout(def).Err()
 	}, metadata.Repo{Name: "same", Path: "repo"})
 
-	m = drive.Press(m, "b")
-	for i, r := range m.picker.refs {
-		if r.Kind == git.RefTag && r.Name == "same" {
-			m.picker.cursor = i
-		}
-	}
-	m = drive.Press(m, "enter")
+	m = drive.Press(pickWhere(t, drive.Press(m, "b"), func(r git.Ref) bool { return r.Kind == git.RefTag && r.Name == "same" }), "enter")
 	if m.ref.Full != "refs/tags/same" || m.tipCommit == nil || m.tipCommit.Subject != "tagged commit" {
 		t.Fatalf("selected tag resolved to %q (tip %+v), want refs/tags/same at tagged commit", m.ref.Full, m.tipCommit)
 	}
@@ -438,7 +458,7 @@ func TestPickerDistinguishesBranchAndTag(t *testing.T) {
 
 	// Reopening the picker puts the cursor on the tag, not the branch.
 	m = drive.Press(m, "b")
-	if r, _ := m.picker.selected(); r.Full != "refs/tags/same" {
+	if r, _ := m.picker.Selected(); r.Full != "refs/tags/same" {
 		t.Errorf("picker cursor on %q, want refs/tags/same", r.Full)
 	}
 }
@@ -502,7 +522,7 @@ func TestReadmeTabHiddenWhenAbsent(t *testing.T) {
 
 func TestRefPickerOpens(t *testing.T) {
 	m := drive.Press(newFileTreeModel(t), "b")
-	if !m.pickerOpen {
+	if !m.picker.IsOpen() {
 		t.Fatal("picker did not open")
 	}
 	if !strings.Contains(plainView(m), "Branches") {

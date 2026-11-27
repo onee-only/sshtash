@@ -4,8 +4,6 @@
 package detail
 
 import (
-	"errors"
-	"fmt"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -148,8 +146,8 @@ func (m Model) contentView(height int) string {
 	if note, ok := m.screenStatus(); ok {
 		return fitHeight(note, height)
 	}
-	if m.pickerOpen {
-		return fitHeight(m.pickerView(), height)
+	if m.picker.IsOpen() {
+		return fitHeight(m.picker.View(), height)
 	}
 	if m.diff.commit != "" {
 		return m.diffView(height)
@@ -185,7 +183,7 @@ func (m Model) screenStatus() (string, bool) {
 		return m.styles.dim.Render("Failed to open repository:\n" + m.openErr.Error()), true
 	case m.git == nil:
 		return m.styles.dim.Render("Opening repository…"), true
-	case m.pickerOpen:
+	case m.picker.IsOpen():
 		return "", false // the picker works without a pinned revision
 	case m.ref.Full == "" && m.headErr != nil:
 		return m.styles.dim.Render("Failed to read HEAD:\n" + m.headErr.Error()), true
@@ -197,84 +195,6 @@ func (m Model) screenStatus() (string, bool) {
 		return m.styles.dim.Render("Loading…"), true
 	}
 	return "", false
-}
-
-// pickerView renders the ref dropdown, windowed to the content height, with
-// the commit hash box floating to its right while it is open. The box being
-// typed into has the highlighted border.
-func (m Model) pickerView() string {
-	refs := m.styles.picker
-	if m.hashTyping {
-		refs = m.styles.pickerBlurred
-	}
-	box := refs.Render(strings.Join(m.pickerRefLines(), "\n"))
-	if !m.hashTyping {
-		return box
-	}
-	hash := m.styles.picker.Render(strings.Join(m.hashBoxLines(), "\n"))
-	return lipgloss.JoinHorizontal(lipgloss.Top, box, " ", hash)
-}
-
-// pickerRefLines is the ref list (or its loading, empty or error note) inside
-// the picker's border.
-func (m Model) pickerRefLines() []string {
-	var body []string
-	if m.pickerBase {
-		body = append(body, m.styles.pickerHeader.Render("Compare "+git.ShortHash(m.diff.commit)+" against"), "")
-	}
-	switch {
-	case !m.refsLoaded:
-		body = append(body, m.styles.dim.Render("loading branches and tags…"))
-	case m.picker.empty() && m.refsErr != nil:
-		body = append(body, m.styles.dim.Render("Failed to list refs:\n"+m.refsErr.Error()))
-	case m.picker.empty():
-		body = append(body, m.styles.dim.Render("no branches or tags"))
-	default:
-		rows, _ := m.picker.rows()
-		height := min(m.pickerListHeight(), len(rows))
-		start := max(min(m.pickerScroll, len(rows)-height), 0)
-		for _, r := range rows[start : start+height] {
-			body = append(body, m.picker.renderRow(m.styles, r))
-		}
-		if m.refsErr != nil {
-			body = append(body, m.styles.dim.Render("(some refs failed to load)"))
-		}
-	}
-	return body
-}
-
-// hashBoxLines is the commit hash box beside the ref list: its title, the
-// input below it, and the lookup's status or error when there is one.
-func (m Model) hashBoxLines() []string {
-	lines := []string{m.styles.pickerHeader.Render("Commit"), m.hashInput.View()}
-	switch {
-	case m.hashResolving:
-		lines = append(lines, m.styles.dim.Render("resolving…"))
-	case m.hashErr != nil:
-		lines = append(lines, m.styles.dim.Render(hashErrText(m.hashErr)))
-	}
-	return lines
-}
-
-// hashErrText explains why a typed commit hash was not accepted.
-func hashErrText(err error) string {
-	switch {
-	case errors.Is(err, git.ErrBadPrefix):
-		return fmt.Sprintf("not a commit hash (%d–40 hex digits)", git.MinPrefixLen)
-	case errors.Is(err, git.ErrAmbiguous):
-		return "ambiguous; type more digits"
-	case errors.Is(err, git.ErrResolve):
-		return "no commit matches"
-	}
-	return "lookup failed: " + err.Error()
-}
-
-// pickerListHeight is how many ref rows fit inside the picker's border.
-func (m Model) pickerListHeight() int {
-	if m.pickerBase {
-		return max(m.contentH-4, 1) // the title and a blank line
-	}
-	return max(m.contentH-2, 1)
 }
 
 // codeView renders the file browser: a path breadcrumb and the directory
@@ -500,10 +420,8 @@ func (m Model) footerView() string {
 // which are left out first when the line is too narrow.
 func (m Model) hints() []keyhint.Binding {
 	switch {
-	case m.pickerOpen && m.hashTyping:
-		return []keyhint.Binding{keyhint.Bind("enter", "go"), keyhint.Bind("esc", "cancel")}
-	case m.pickerOpen:
-		return []keyhint.Binding{keyhint.Bind("↑/↓", "move"), keyhint.Bind("enter", "select"), keyhint.Bind(":", "commit").Dropped(1), keyhint.Bind("esc/q", "cancel")}
+	case m.picker.IsOpen():
+		return m.picker.Hints()
 	case m.git == nil:
 		return []keyhint.Binding{keyhint.Bind("esc/q", "back")}
 	case m.file.finding:

@@ -29,14 +29,15 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/picker"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
+	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 )
@@ -123,22 +124,14 @@ type Model struct {
 
 	tab tab
 
-	// Ref picker (dropdown), shown over the content area while open.
-	refsLoaded   bool
-	refsErr      error
-	branches     []git.Ref
-	tags         []git.Ref
-	picker       refPicker
-	pickerOpen   bool
-	pickerBase   bool // the picker chooses the diff's base rather than a revision
-	pickerScroll int
-
-	// Commit hash entry in the picker (":"): the input, whether it is open,
-	// and the state of the last lookup.
-	hashInput     textinput.Model
-	hashTyping    bool
-	hashResolving bool
-	hashErr       error
+	// The repository's branches and tags, and the picker that lists them,
+	// shown over the content area while open.
+	refsLoaded bool
+	refsErr    error
+	branches   []git.Ref
+	tags       []git.Ref
+	picker     picker.Model
+	pickerBase bool // the picker chooses the diff's base rather than a revision
 
 	// The file view's find input (see find.go).
 	findInput textinput.Model
@@ -221,24 +214,10 @@ func New(ctx context.Context, repo metadata.Repo, open Opener, remoteAddr string
 		readme:     viewport.New(),
 		fileVP:     viewport.New(),
 		diffVP:     viewport.New(),
-		hashInput:  newHashInput(),
+		picker:     picker.New(ctx, defaultStyles().picker),
 		findInput:  newFindInput(),
 		pageSize:   logPageSize,
 	}
-}
-
-// newHashInput builds the picker's commit hash input. Its cursor does not
-// blink, so it needs no timer messages.
-func newHashInput() textinput.Model {
-	ti := textinput.New()
-	ti.Prompt = ""
-	ti.Placeholder = "commit hash"
-	ti.CharLimit = 40
-	ti.SetWidth(42)
-	st := ti.Styles()
-	st.Cursor.Blink = false
-	ti.SetStyles(st)
-	return ti
 }
 
 // Init opens the repository. The ref lists and HEAD are loaded once it is
@@ -312,8 +291,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		m.refsLoaded = true
 		m.branches, m.tags, m.refsErr = msg.branches, msg.tags, msg.err
-		if m.pickerOpen {
-			m.picker = newRefPicker(m.branches, m.tags, m.pickerSeed())
+		if m.picker.IsOpen() {
+			m.picker = m.picker.SetRefs(m.branches, m.tags, true, m.refsErr)
 		}
 		return m.fallbackRef()
 
@@ -393,21 +372,13 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.applyLog(msg)
 		return m, nil
 
-	case hashResolvedMsg:
-		if msg.id != m.req.hash {
-			return m, nil
-		}
-		m.hashResolving = false
-		if msg.err != nil {
-			m.hashErr = msg.err
-			return m, nil
-		}
+	case picker.PickedMsg:
 		base := m.pickerBase
-		m = m.closePicker()
+		m.pickerBase = false
 		if base {
-			return m.compareWith(git.CommitRef(msg.commit.Hash))
+			return m.compareWith(msg.Ref)
 		}
-		return m.jumpTo(git.CommitRef(msg.commit.Hash))
+		return m.jumpTo(msg.Ref)
 
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
@@ -420,7 +391,11 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 	}
 
-	return m, nil
+	// The rest is the picker's: pastes into its hash box, and the replies to
+	// its lookups.
+	var cmd tea.Cmd
+	m.picker, cmd = m.picker.Update(msg)
+	return m, cmd
 }
 
 // fallbackRef selects the first branch (or, without branches, the first tag)
@@ -454,8 +429,10 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	// Notes on a missing path or a file without blame last until the next
 	// key.
 	m.codeMissing, m.fileNotice = "", ""
-	if m.pickerOpen {
-		return m.handlePickerKey(msg)
+	if m.picker.IsOpen() {
+		var cmd tea.Cmd
+		m.picker, cmd = m.picker.Update(msg)
+		return m, cmd
 	}
 	if m.file.finding {
 		return m.handleFindKey(msg)
@@ -525,103 +502,33 @@ func (m Model) leave() (Model, tea.Cmd) {
 	return m, func() tea.Msg { return BackMsg{} }
 }
 
-// handlePickerKey handles keys while the ref dropdown is open.
-func (m Model) handlePickerKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
-	if m.hashTyping {
-		return m.handleHashKey(msg)
-	}
-	switch msg.String() {
-	case "esc", "q", "b":
-		return m.closePicker(), nil
-	case "up", "k":
-		m.picker = m.picker.move(-1)
-		return m, nil
-	case "down", "j":
-		m.picker = m.picker.move(1)
-		return m, nil
-	case ":":
-		m.hashTyping = true
-		m.hashErr = nil
-		m.hashInput.SetValue("")
-		return m, m.hashInput.Focus()
-	case "enter", "space":
-		ref, ok := m.picker.selected()
-		base := m.pickerBase
-		m = m.closePicker()
-		switch {
-		case ok && base:
-			return m.compareWith(ref)
-		case ok:
-			return m.jumpTo(ref)
-		}
-		return m, nil
-	}
-	return m, nil
-}
-
-// handleHashKey handles keys while a commit hash is being typed in the
-// picker: enter looks it up, esc returns to the ref list, and everything else
-// edits the input.
-func (m Model) handleHashKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
-	switch msg.String() {
-	case "esc":
-		m = m.stopHashInput()
-		return m, nil
-	case "enter":
-		if m.hashResolving {
-			return m, nil
-		}
-		m.hashResolving, m.hashErr = true, nil
-		return m, m.resolveHashCmd(strings.TrimSpace(m.hashInput.Value()))
-	}
-	var cmd tea.Cmd
-	m.hashInput, cmd = m.hashInput.Update(msg)
-	return m, cmd
-}
-
-// openPicker builds and opens the ref dropdown, seeded on the current ref.
+// openPicker opens the ref picker to move to another revision, seeded on
+// the current ref.
 func (m Model) openPicker() (Model, tea.Cmd) {
-	m.pickerOpen, m.pickerBase = true, false
-	m.picker = newRefPicker(m.branches, m.tags, m.pickerSeed())
-	m.pickerScroll = 0
+	m.pickerBase = false
+	m.picker = m.picker.Open(m.pickerOptions(m.ref.Full, ""))
 	return m, nil
 }
 
-// openComparePicker opens the ref dropdown to choose what the open diff's
+// openComparePicker opens the ref picker to choose what the open diff's
 // commit is compared against, seeded on the current base, else on HEAD's
 // ref (most often the default branch).
 func (m Model) openComparePicker() (Model, tea.Cmd) {
-	m, cmd := m.openPicker()
-	m.pickerBase = true
-	m.picker = newRefPicker(m.branches, m.tags, m.pickerSeed())
-	return m, cmd
-}
-
-// pickerSeed is the full name of the ref the picker's cursor starts on.
-func (m Model) pickerSeed() string {
-	switch {
-	case !m.pickerBase:
-		return m.ref.Full
-	case m.diff.base.Full != "":
-		return m.diff.base.Full
+	seed := m.diff.base.Full
+	if seed == "" {
+		seed = m.headRef.Full
 	}
-	return m.headRef.Full
+	m.pickerBase = true
+	m.picker = m.picker.Open(m.pickerOptions(seed, "Compare "+git.ShortHash(m.diff.commit)+" against"))
+	return m, nil
 }
 
-// closePicker closes the dropdown, abandoning any hash being typed or looked
-// up.
-func (m Model) closePicker() Model {
-	m.pickerOpen, m.pickerBase = false, false
-	return m.stopHashInput()
-}
-
-// stopHashInput closes the picker's hash input. A lookup still in flight is
-// dropped when it arrives.
-func (m Model) stopHashInput() Model {
-	m.hashTyping, m.hashResolving, m.hashErr = false, false, nil
-	m.hashInput.Blur()
-	m.req.hash = 0
-	return m
+// pickerOptions opens the picker on the refs listed so far.
+func (m Model) pickerOptions(seed, title string) picker.Options {
+	return picker.Options{
+		Branches: m.branches, Tags: m.tags, Loaded: m.refsLoaded, Err: m.refsErr,
+		Seed: seed, Title: title, Resolve: m.git.ResolveCommit,
+	}
 }
 
 // jumpTo moves to another revision, remembering the current one on the back
@@ -962,34 +869,16 @@ func (m *Model) layout() {
 // counts are needed, so no row is rendered.
 func (m *Model) followCursors() {
 	if m.codeListed() {
-		m.codeScroll = follow(m.codeScroll, m.codeCursor, m.codeCursor, len(m.codeEntries), m.codeListHeight())
+		m.codeScroll = widget.Follow(m.codeScroll, m.codeCursor, m.codeCursor, len(m.codeEntries), m.codeListHeight())
 	}
 	if m.historyListed() {
 		start, end, total := m.historySpan()
-		m.histScroll = follow(m.histScroll, start, end, total, m.historyListHeight())
+		m.histScroll = widget.Follow(m.histScroll, start, end, total, m.historyListHeight())
 	}
 	if d := m.diff; d.commit != "" && d.listed && !d.open {
-		m.diff.scroll = follow(d.scroll, d.cursor, d.cursor, len(d.changes), m.contentH)
+		m.diff.scroll = widget.Follow(d.scroll, d.cursor, d.cursor, len(d.changes), m.contentH)
 	}
-	if m.pickerOpen {
-		rows, cursor := m.picker.rows()
-		m.pickerScroll = follow(m.pickerScroll, cursor, cursor, len(rows), m.pickerListHeight())
-	}
-}
-
-// follow returns the scroll offset for a window of height lines over total
-// lines, moved as little as possible from offset so that lines start..end are
-// visible. A block taller than the window shows its top.
-func follow(offset, start, end, total, height int) int {
-	height = max(height, 1)
-	end = min(end, start+height-1)
-	if start < offset {
-		offset = start
-	}
-	if end >= offset+height {
-		offset = end - height + 1
-	}
-	return max(min(offset, total-height), 0)
+	m.picker = m.picker.SetHeight(m.contentH)
 }
 
 // codeKey identifies a Code listing by revision and directory, so the cache

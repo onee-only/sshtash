@@ -34,7 +34,7 @@ func track(slot *uint64) uint64 {
 
 // requests holds the id of the latest request of each kind.
 type requests struct {
-	open, head, refs, commit, hash uint64
+	open, head, refs, commit uint64
 	// diffList and diffFile are the diff view's (see diff.go), which shows
 	// a commit of its own rather than the pinned revision.
 	diffList, diffFile uint64
@@ -95,11 +95,6 @@ type (
 		hasNext bool // whether commits exist beyond this page
 		err     error
 	}
-	hashResolvedMsg struct {
-		id     uint64
-		commit *git.Commit
-		err    error
-	}
 )
 
 // openCmd opens the repository through the injected Opener.
@@ -147,16 +142,6 @@ func (m *Model) resolveCmd(full string) tea.Cmd {
 	return func() tea.Msg {
 		c, err := g.Commit(ctx, full)
 		return commitLoadedMsg{id: id, commit: c, err: err}
-	}
-}
-
-// resolveHashCmd expands a commit hash prefix typed in the picker.
-func (m *Model) resolveHashCmd(prefix string) tea.Cmd {
-	id := track(&m.req.hash)
-	ctx, g := m.ctx, m.git
-	return func() tea.Msg {
-		c, err := g.ResolveCommit(ctx, prefix)
-		return hashResolvedMsg{id: id, commit: c, err: err}
 	}
 }
 

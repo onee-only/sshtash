@@ -35,3 +35,18 @@ func (s PageStyles) Indicator(page int, prev, next bool) string {
 	}
 	return arrow("<", prev) + " " + s.Number.Render(fmt.Sprintf("p.%d", page+1)) + " " + arrow(">", next)
 }
+
+// Follow returns the scroll offset for a window of height lines over total
+// lines, moved as little as possible from offset so that lines start..end are
+// visible. A block taller than the window shows its top.
+func Follow(offset, start, end, total, height int) int {
+	height = max(height, 1)
+	end = min(end, start+height-1)
+	if start < offset {
+		offset = start
+	}
+	if end >= offset+height {
+		offset = end - height + 1
+	}
+	return max(min(offset, total-height), 0)
+}
