@@ -30,7 +30,7 @@ func openStub(t *testing.T) Model {
 		Repos:   metadata.NewService(store),
 		Open:    func(r metadata.Repo) (detail.Git, error) { return git.Open(fs, r.Path) },
 	})
-	tm := drive.Run(m, m.Init())
+	tm := drive.Run(tea.Model(m), m.Init())
 	tm = drive.Send(tm, tea.WindowSizeMsg{Width: 100, Height: 30})
 	tm = drive.Press(tm, "enter")
 	if m = tm.(Model); m.screen != screenIndex {
@@ -44,12 +44,12 @@ func plain(m tea.Model) string { return ansi.Strip(m.View().Content) }
 // TestResizeReachesDetail opens a repository and resizes the terminal: the
 // detail screen must be laid out at the new size.
 func TestResizeReachesDetail(t *testing.T) {
-	m := drive.Press(openStub(t), "enter").(Model)
+	m := drive.Press(tea.Model(openStub(t)), "enter").(Model)
 	if m.screen != screenDetail {
 		t.Fatalf("screen %d after enter on the index, want detail", m.screen)
 	}
 	for _, size := range []tea.WindowSizeMsg{{Width: 120, Height: 40}, {Width: 80, Height: 24}} {
-		m = drive.Send(m, size).(Model)
+		m = drive.Send(tea.Model(m), size).(Model)
 		if lines := strings.Split(m.View().Content, "\n"); len(lines) != size.Height {
 			t.Errorf("at %dx%d the detail screen has %d lines", size.Width, size.Height, len(lines))
 		}
@@ -59,7 +59,7 @@ func TestResizeReachesDetail(t *testing.T) {
 // TestBackLeavesDetail checks q on the detail screen returns to the index
 // rather than quitting.
 func TestBackLeavesDetail(t *testing.T) {
-	m := drive.Press(openStub(t), "enter", "q").(Model)
+	m := drive.Press(tea.Model(openStub(t)), "enter", "q").(Model)
 	if m.screen != screenIndex || !strings.Contains(plain(m), "Repositories") {
 		t.Fatalf("after q: screen %d, want the index:\n%s", m.screen, plain(m))
 	}
@@ -70,23 +70,23 @@ func TestBackLeavesDetail(t *testing.T) {
 // takes search input.
 func TestEscAndQStepBack(t *testing.T) {
 	for _, key := range []string{"esc", "q"} {
-		m := drive.Press(openStub(t), key).(Model)
+		m := drive.Press(tea.Model(openStub(t)), key).(Model)
 		if m.screen != screenHello {
 			t.Fatalf("%s on the index: screen %d, want hello", key, m.screen)
 		}
 		if _, cmd := m.Update(drive.Key(key)); cmd == nil || cmd() != tea.Quit() {
 			t.Errorf("%s on the hello screen did not quit", key)
 		}
-		if m = drive.Press(m, "enter").(Model); m.screen != screenIndex {
+		if m = drive.Press(tea.Model(m), "enter").(Model); m.screen != screenIndex {
 			t.Errorf("enter after %s: screen %d, want the index again", key, m.screen)
 		}
 	}
 
-	m := drive.Press(openStub(t), ":", "q").(Model)
+	m := drive.Press(tea.Model(openStub(t)), ":", "q").(Model)
 	if m.screen != screenIndex || !m.index.IsFiltering() {
 		t.Errorf("q while searching: screen %d, filtering %v; want it typed", m.screen, m.index.IsFiltering())
 	}
-	if m = drive.Press(m, "esc").(Model); m.screen != screenIndex || m.index.IsFiltering() {
+	if m = drive.Press(tea.Model(m), "esc").(Model); m.screen != screenIndex || m.index.IsFiltering() {
 		t.Errorf("esc while searching: screen %d, filtering %v; want the search closed", m.screen, m.index.IsFiltering())
 	}
 }

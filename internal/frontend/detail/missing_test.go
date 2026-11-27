@@ -13,6 +13,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
@@ -37,9 +38,9 @@ func movingBranch(t *testing.T) (Model, *git_util.Builder) {
 func reselectBranch(t *testing.T, m Model) Model {
 	t.Helper()
 	ref := m.ref
-	m = press(m, "b")
+	m = drive.Press(m, "b")
 	m.picker.cursor = 0
-	if m = press(m, "enter"); m.ref.Full != ref.Full {
+	if m = drive.Press(m, "enter"); m.ref.Full != ref.Full {
 		t.Fatalf("picked %+v, want %+v again", m.ref, ref)
 	}
 	return m
@@ -69,7 +70,7 @@ func TestCodeMissingDirClimbs(t *testing.T) {
 		t.Errorf("a is not listed:\n%s", plainView(m))
 	}
 
-	if m = press(m, "j"); strings.Contains(plainView(m), "not found") {
+	if m = drive.Press(m, "j"); strings.Contains(plainView(m), "not found") {
 		t.Errorf("the note outlived the next key:\n%s", plainView(m))
 	}
 }

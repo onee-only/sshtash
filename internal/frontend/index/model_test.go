@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/tests/utils/drive"
 )
 
 // byOrder answers each listing with one repository named after its order.
@@ -23,24 +24,27 @@ func byOrder(opts metadata.ListOptions) ([]metadata.Repo, error) {
 	return []metadata.Repo{{Name: name, Path: name}}, nil
 }
 
-// TestStaleListingDropped changes the sort while the first listing is still
-// loading, and delivers the replies out of order: only the newest may show.
+// TestStaleListingDropped changes the sort twice while the first listing is
+// still loading: in whichever order the three replies arrive, only the newest
+// may show.
 func TestStaleListingDropped(t *testing.T) {
-	m := New(byOrder)
-	m.SetSize(100, 30)
-	first := m.Init()
-	m, second := m.Update(tea.KeyPressMsg{Code: 'o', Text: "o"})
-	m, third := m.Update(tea.KeyPressMsg{Code: 'o', Text: "o"})
-
-	m, _ = m.Update(third())
-	m, _ = m.Update(first())
-	m, _ = m.Update(second())
-	view := ansi.Strip(m.View())
-	if !strings.Contains(view, "by-created") || strings.Contains(view, "by-update") {
-		t.Errorf("an older listing replaced the newest:\n%s", view)
-	}
-	if m.loading {
-		t.Error("still loading after the newest reply")
+	for _, order := range drive.Orders(3) {
+		m := New(byOrder)
+		m.SetSize(100, 30)
+		h := drive.Hold(m, m.Init())
+		h.Press("o", "o")
+		if h.Len() != 3 {
+			t.Fatalf("%d listings loading, want 3", h.Len())
+		}
+		h.Deliver(order...)
+		m = h.Settle()
+		view := ansi.Strip(m.View())
+		if !strings.Contains(view, "by-created") || strings.Contains(view, "by-update") || strings.Contains(view, "by-name") {
+			t.Errorf("replies in order %v: an older listing replaced the newest:\n%s", order, view)
+		}
+		if m.loading {
+			t.Errorf("replies in order %v: still loading after the newest reply", order)
+		}
 	}
 }
 
@@ -49,10 +53,13 @@ func TestStaleListingDropped(t *testing.T) {
 func TestLoadingUntilNewest(t *testing.T) {
 	m := New(byOrder)
 	m.SetSize(100, 30)
-	first := m.Init()
-	m, _ = m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
-	if m, _ = m.Update(first()); !m.loading {
+	h := drive.Hold(m, m.Init())
+	h.Press("r")
+	if h.Deliver(0); !h.Model().loading {
 		t.Error("an overtaken reply ended the loading")
+	}
+	if h.Settle().loading {
+		t.Error("still loading after the newest reply")
 	}
 }
 

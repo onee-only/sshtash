@@ -18,19 +18,20 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/utils/highlight"
 
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
 // findFor opens the find input, replaces the query it is seeded with by q
 // and presses enter.
 func findFor(m Model, q string) Model {
-	m = press(m, ":")
+	m = drive.Press(m, ":")
 	m, _ = m.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}) // clear the seed
 	keys := []string{}
 	for _, r := range q {
 		keys = append(keys, string(r))
 	}
-	return press(m, append(keys, "enter")...)
+	return drive.Press(m, append(keys, "enter")...)
 }
 
 // openText opens a one-file repository holding text at f.txt.
@@ -46,14 +47,14 @@ func openText(t *testing.T, text string) Model {
 // one apart from the rest, and n/N move the current match around.
 func TestFindPaintsMatches(t *testing.T) {
 	m := openPath(t, newFileKindsModel(t), "src/main.go")
-	if m = press(m, ":", "m", "a", "i", "n"); len(m.file.findHits) != 0 || !m.file.finding {
+	if m = drive.Press(m, ":", "m", "a", "i", "n"); len(m.file.findHits) != 0 || !m.file.finding {
 		t.Fatalf("matches found before enter: %+v", m.file.findHits)
 	}
 	if bar := lineWith(m, "/src/main.go"); !strings.Contains(bar, " find  main") {
 		t.Errorf("path line while typing = %q, want the input", bar)
 	}
 
-	m = press(m, "enter")
+	m = drive.Press(m, "enter")
 	current, other := m.styles.findCurrent.Render("main"), m.styles.findHit.Render("main")
 	view := m.View()
 	if m.file.finding || len(m.file.findHits) != 2 {
@@ -73,13 +74,13 @@ func TestFindPaintsMatches(t *testing.T) {
 		key  string
 		want int
 	}{{"n", 1}, {"n", 0}, {"N", 1}, {"N", 0}} {
-		if m = press(m, c.key); m.file.findCur != c.want {
+		if m = drive.Press(m, c.key); m.file.findCur != c.want {
 			t.Errorf("%s: current = %d, want %d", c.key, m.file.findCur, c.want)
 		}
 	}
 	// The current match is painted on the line it moved to, and the one it
 	// left as any other match.
-	m = press(m, "n")
+	m = drive.Press(m, "n")
 	rows := strings.Split(m.fileVP.View(), "\n")
 	if !strings.Contains(rows[4], current) || !strings.Contains(rows[0], other) {
 		t.Errorf("rows 1 and 5 = %q, %q; want the current match on 5", rows[0], rows[4])
@@ -139,19 +140,19 @@ func TestFindHits(t *testing.T) {
 // clears the find, and a second esc closes the file.
 func TestFindEsc(t *testing.T) {
 	m := findFor(openPath(t, newFileKindsModel(t), "src/main.go"), "main")
-	if m = press(m, ":", "x"); m.findInput.Value() != "mainx" {
+	if m = drive.Press(m, ":", "x"); m.findInput.Value() != "mainx" {
 		t.Errorf("input = %q, want it seeded with the query", m.findInput.Value())
 	}
-	if m = press(m, "esc"); m.file.findQuery != "main" || len(m.file.findHits) != 2 {
+	if m = drive.Press(m, "esc"); m.file.findQuery != "main" || len(m.file.findHits) != 2 {
 		t.Fatalf("esc while typing: query %q hits %d; want the previous find kept", m.file.findQuery, len(m.file.findHits))
 	}
 	if !strings.Contains(lineWith(m, "esc"), "esc/q clear find") {
 		t.Errorf("hints = %q, want esc/q clear find", lineWith(m, "esc"))
 	}
-	if m = press(m, "esc"); m.file.path == "" || m.file.findQuery != "" || strings.Contains(m.View(), m.styles.findHit.Render("main")) {
+	if m = drive.Press(m, "esc"); m.file.path == "" || m.file.findQuery != "" || strings.Contains(m.View(), m.styles.findHit.Render("main")) {
 		t.Fatalf("first esc: open %q, query %q; want the find cleared and the file open", m.file.path, m.file.findQuery)
 	}
-	if m = press(m, "esc"); m.file.path != "" {
+	if m = drive.Press(m, "esc"); m.file.path != "" {
 		t.Error("second esc left the file open")
 	}
 
@@ -165,7 +166,7 @@ func TestFindEsc(t *testing.T) {
 // TestFindInputTakesText checks keys with a meaning of their own are typed
 // into the query, and a pasted newline becomes a space.
 func TestFindInputTakesText(t *testing.T) {
-	m := press(openPath(t, newFileKindsModel(t), "src/main.go"), ":", "?", "q", "b", "a")
+	m := drive.Press(openPath(t, newFileKindsModel(t), "src/main.go"), ":", "?", "q", "b", "a")
 	if m.helpOpen || m.closed || m.pickerOpen || m.file.blame || m.findInput.Value() != "?qba" {
 		t.Errorf("input %q (help %v, closed %v, picker %v, blame %v); want every key typed", m.findInput.Value(), m.helpOpen, m.closed, m.pickerOpen, m.file.blame)
 	}
@@ -178,17 +179,17 @@ func TestFindInputTakesText(t *testing.T) {
 // TestFindAndBlameExclusive checks find is not offered while blame is on,
 // and turning blame on clears the find.
 func TestFindAndBlameExclusive(t *testing.T) {
-	m := press(openPath(t, newMultiAuthorModel(t), "poem.txt"), "a", ":")
+	m := drive.Press(openPath(t, newMultiAuthorModel(t), "poem.txt"), "a", ":")
 	if m.file.finding || !m.blameShown() || !strings.Contains(lineWith(m, "/poem.txt"), "Turn blame off (a) first.") {
 		t.Fatalf("':' with blame on: finding %v, blame %v, path line %q; want a note only", m.file.finding, m.blameShown(), lineWith(m, "/poem.txt"))
 	}
 	if footer := lineWith(m, "esc/q close"); strings.Contains(footer, ": find") {
 		t.Errorf("hints with blame on = %q, want no find", footer)
 	}
-	if m = findFor(press(m, "a"), "line"); len(m.file.findHits) != 4 {
+	if m = findFor(drive.Press(m, "a"), "line"); len(m.file.findHits) != 4 {
 		t.Fatalf("find with blame off: %d hits, want 4", len(m.file.findHits))
 	}
-	if m = press(m, "a"); !m.blameShown() || m.file.findQuery != "" || len(m.file.findHits) != 0 {
+	if m = drive.Press(m, "a"); !m.blameShown() || m.file.findQuery != "" || len(m.file.findHits) != 0 {
 		t.Errorf("a with a find: blame %v, query %q; want blame on and the find cleared", m.blameShown(), m.file.findQuery)
 	}
 }
@@ -196,18 +197,18 @@ func TestFindAndBlameExclusive(t *testing.T) {
 // TestFindMarkdownSource checks finding in rendered Markdown switches to the
 // source, and rendering it again clears the find.
 func TestFindMarkdownSource(t *testing.T) {
-	m := press(openPath(t, newFileKindsModel(t), "docs/guide.md"), "r")
+	m := drive.Press(openPath(t, newFileKindsModel(t), "docs/guide.md"), "r")
 	if m = findFor(m, "*emphasis*"); m.file.rendered || len(m.file.findHits) != 1 {
 		t.Fatalf("rendered %v, hits %d; want the source and one match", m.file.rendered, len(m.file.findHits))
 	}
-	if m = press(m, "r"); m.file.findQuery != "" {
+	if m = drive.Press(m, "r"); m.file.findQuery != "" {
 		t.Errorf("rendering kept the find %q", m.file.findQuery)
 	}
 }
 
 // TestFindNotText checks : on a file that is not text only explains.
 func TestFindNotText(t *testing.T) {
-	m := press(openPath(t, newFileKindsModel(t), "image.bin"), ":")
+	m := drive.Press(openPath(t, newFileKindsModel(t), "image.bin"), ":")
 	if m.file.finding || !strings.Contains(lineWith(m, "/image.bin"), "Nothing to find in a binary file.") {
 		t.Errorf("typing %v, path line %q; want a note", m.file.finding, lineWith(m, "/image.bin"))
 	}
@@ -248,20 +249,20 @@ func TestFindScrollsToMatch(t *testing.T) {
 // below the top of the view.
 func TestFindScrollsWrapped(t *testing.T) {
 	text := "start\n" + "pin" + strings.Repeat("y", 4000) + "pin\nend pin\n"
-	m := findFor(press(openText(t, text), "w"), "pin")
+	m := findFor(drive.Press(openText(t, text), "w"), "pin")
 	if m.file.findCur != 0 || m.fileVP.YOffset() != 0 {
 		t.Fatalf("current %d, y %d; want the first match, unscrolled", m.file.findCur, m.fileVP.YOffset())
 	}
 	// The second match is on the 43rd row the long line wraps to.
-	if m = press(m, "n"); !strings.Contains(plainView(m), "ypin") {
+	if m = drive.Press(m, "n"); !strings.Contains(plainView(m), "ypin") {
 		t.Errorf("match at the end of the wrapped line not in view (y %d):\n%s", m.fileVP.YOffset(), plainView(m))
 	}
-	if m = press(m, "n"); !strings.Contains(plainView(m), "end pin") {
+	if m = drive.Press(m, "n"); !strings.Contains(plainView(m), "end pin") {
 		t.Errorf("third match not in view:\n%s", plainView(m))
 	}
 
 	// From the bottom, the first match on screen is the long line's last.
-	m = findFor(press(m, "esc", "G"), "pin")
+	m = findFor(drive.Press(m, "esc", "G"), "pin")
 	if m.file.findCur != 1 {
 		t.Errorf("from the bottom: current %d, want 1", m.file.findCur)
 	}
@@ -275,7 +276,7 @@ func TestFindPanReachesLineEnd(t *testing.T) {
 	if m = panRight(findFor(m, "short")); !panAtEnd(m) {
 		t.Errorf("panned with a find: %q, want the line's last digits", lineWith(m, "2 │"))
 	}
-	if m = press(findFor(m, "56789"), "N"); m.file.findCur != len(m.file.findHits)-1 || !panAtEnd(m) {
+	if m = drive.Press(findFor(m, "56789"), "N"); m.file.findCur != len(m.file.findHits)-1 || !panAtEnd(m) {
 		t.Errorf("last match (%d of %d): %q, want the line's end in view", m.file.findCur, len(m.file.findHits), lineWith(m, "2 │"))
 	}
 }
@@ -297,7 +298,7 @@ func TestFindFollowsRevision(t *testing.T) {
 // in.
 func TestFindClearedByOtherFile(t *testing.T) {
 	m := findFor(openPath(t, newFileKindsModel(t), "src/main.go"), "main")
-	m = press(cursorOn(t, press(m, "esc", "esc"), "src/long.txt"), "enter")
+	m = drive.Press(cursorOn(t, drive.Press(m, "esc", "esc"), "src/long.txt"), "enter")
 	if m.file.path != "src/long.txt" || m.file.findQuery != "" || len(m.file.findHits) != 0 {
 		t.Errorf("next file has the find %q", m.file.findQuery)
 	}
@@ -424,7 +425,7 @@ func TestPathLineFits(t *testing.T) {
 		t.Errorf("found: %d columns, want the line filled to 60", w)
 	}
 
-	m = press(m, ":")
+	m = drive.Press(m, ":")
 	if got := bar(m); !strings.Contains(got, "file.txt   find  ") || ansi.StringWidth(got) > 60 {
 		t.Errorf("typing: %q, want the input after the path's end", got)
 	}
@@ -438,7 +439,7 @@ func TestPathLineFits(t *testing.T) {
 	if got := m.findInput.Width(); got != findInputWidth {
 		t.Errorf("input width at 200 columns = %d, want %d", got, findInputWidth)
 	}
-	if got := bar(press(m, "esc")); !strings.HasPrefix(got, "/"+p+"  1 line · 10 B   find  ") {
+	if got := bar(drive.Press(m, "esc")); !strings.HasPrefix(got, "/"+p+"  1 line · 10 B   find  ") {
 		t.Errorf("wide: %q, want everything", got)
 	}
 }
@@ -476,11 +477,11 @@ func TestQClosesFile(t *testing.T) {
 			t.Errorf("%s: q left the screen", name)
 		}
 		if m.file.findQuery != "" {
-			if m = press(m, "q"); m.file.findQuery != "" || m.file.path == "" {
+			if m = drive.Press(m, "q"); m.file.findQuery != "" || m.file.path == "" {
 				t.Errorf("%s: q left query %q, file %q; want the find cleared", name, m.file.findQuery, m.file.path)
 			}
 		}
-		if m = press(m, "q"); m.file.path != "" || m.tab != tabCode || m.closed {
+		if m = drive.Press(m, "q"); m.file.path != "" || m.tab != tabCode || m.closed {
 			t.Errorf("%s: q left file %q, tab %v, closed %v; want the Code tab", name, m.file.path, m.tab, m.closed)
 		}
 		if !leaves(m, "q") {

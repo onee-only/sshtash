@@ -17,6 +17,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
@@ -66,7 +67,7 @@ func TestFileViewOpens(t *testing.T) {
 func TestFileViewOpenKeys(t *testing.T) {
 	m := cursorOn(t, switchTo(newFileKindsModel(t), tabCode), "crlf.txt")
 	for _, key := range []string{"enter", "space", "l", "right"} {
-		if got := press(m, key); got.file.path != "crlf.txt" {
+		if got := drive.Press(m, key); got.file.path != "crlf.txt" {
 			t.Errorf("%s opened %q, want crlf.txt", key, got.file.path)
 		}
 	}
@@ -80,7 +81,7 @@ func TestFileViewEscCloses(t *testing.T) {
 	m = openPath(t, m, "src/main.go")
 	m.codeCursor = 0 // src/long.txt; closing must still land on main.go
 
-	m = press(m, "esc")
+	m = drive.Press(m, "esc")
 	if m.file.path != "" || m.tab != tabCode || m.codePath != "src" || len(m.back) != 1 {
 		t.Fatalf("after esc: file %q tab %d dir %q back %d; want Code in src, the stack untouched",
 			m.file.path, m.tab, m.codePath, len(m.back))
@@ -97,7 +98,7 @@ func TestFileViewEscCloses(t *testing.T) {
 // the file view.
 func TestFileViewTabKeysIgnored(t *testing.T) {
 	m := openPath(t, newFileKindsModel(t), "crlf.txt")
-	if m = press(m, "tab", "shift+tab", "tab"); m.tab != tabCode || m.file.path != "crlf.txt" {
+	if m = drive.Press(m, "tab", "shift+tab", "tab"); m.tab != tabCode || m.file.path != "crlf.txt" {
 		t.Errorf("tab keys: tab %d file %q; want the file still open over Code", m.tab, m.file.path)
 	}
 }
@@ -132,17 +133,17 @@ func TestFileViewScrolls(t *testing.T) {
 	m := newModel(t, builder(git_util.LongReadme), metadata.Repo{Name: "long", Path: "repo"})
 	m = openPath(t, m, "README.md")
 
-	if m = press(m, "j", "j"); m.fileVP.YOffset() != 2 {
+	if m = drive.Press(m, "j", "j"); m.fileVP.YOffset() != 2 {
 		t.Errorf("after j j: YOffset %d, want 2", m.fileVP.YOffset())
 	}
-	if m = press(m, "k"); m.fileVP.YOffset() != 1 {
+	if m = drive.Press(m, "k"); m.fileVP.YOffset() != 1 {
 		t.Errorf("after k: YOffset %d, want 1", m.fileVP.YOffset())
 	}
-	m = press(m, "G")
+	m = drive.Press(m, "G")
 	if last := len(m.file.lines); !strings.Contains(plainView(m), strconv.Itoa(last)+" │ lantern is released") {
 		t.Errorf("after G the last line (%d) is not shown:\n%s", last, plainView(m))
 	}
-	if m = press(m, "g"); m.fileVP.YOffset() != 0 {
+	if m = drive.Press(m, "g"); m.fileVP.YOffset() != 0 {
 		t.Errorf("after g: YOffset %d, want 0", m.fileVP.YOffset())
 	}
 }
@@ -153,18 +154,18 @@ func TestFileViewPansAndWraps(t *testing.T) {
 	m := openPath(t, newFileKindsModel(t), "src/long.txt")
 	before := lineWith(m, "0123456789")
 
-	m = press(m, "l", "l")
+	m = drive.Press(m, "l", "l")
 	if m.fileVP.XOffset() != 2*fileHorizontalStep {
 		t.Errorf("after l l: XOffset %d, want %d", m.fileVP.XOffset(), 2*fileHorizontalStep)
 	}
 	if after := lineWith(m, "6789"); after == before || !strings.HasPrefix(after, "2 │ 2345") {
 		t.Errorf("after l l the long line reads %q, want it to start 12 columns in", after)
 	}
-	if m = press(m, "h"); m.fileVP.XOffset() != fileHorizontalStep {
+	if m = drive.Press(m, "h"); m.fileVP.XOffset() != fileHorizontalStep {
 		t.Errorf("after h: XOffset %d, want %d", m.fileVP.XOffset(), fileHorizontalStep)
 	}
 
-	m = press(m, "w")
+	m = drive.Press(m, "w")
 	if !m.fileVP.SoftWrap || m.fileVP.XOffset() != 0 {
 		t.Fatalf("w: SoftWrap %v XOffset %d; want wrapped from the left edge", m.fileVP.SoftWrap, m.fileVP.XOffset())
 	}
@@ -178,7 +179,7 @@ func TestFileViewPansAndWraps(t *testing.T) {
 	if !cont || !end {
 		t.Errorf("wrapped view lacks a continuation line or line 3:\n%s", plainView(m))
 	}
-	if m = press(m, "w"); m.fileVP.SoftWrap {
+	if m = drive.Press(m, "w"); m.fileVP.SoftWrap {
 		t.Error("a second w did not unwrap")
 	}
 }
@@ -190,17 +191,17 @@ func TestFileViewRendersMarkdown(t *testing.T) {
 	if !strings.Contains(plainView(m), "*emphasis*") {
 		t.Fatalf("source view lacks the raw Markdown:\n%s", plainView(m))
 	}
-	m = press(m, "r")
+	m = drive.Press(m, "r")
 	plain := plainView(m)
 	if strings.Contains(plain, "*emphasis*") || !strings.Contains(plain, "emphasis") || strings.Contains(plain, "1 │") {
 		t.Errorf("rendered view still shows source or line numbers:\n%s", plain)
 	}
-	if m = press(m, "r"); !strings.Contains(plainView(m), "*emphasis*") {
+	if m = drive.Press(m, "r"); !strings.Contains(plainView(m), "*emphasis*") {
 		t.Error("a second r did not return to the source")
 	}
 
-	m = openPath(t, press(m, "esc", "h"), "src/main.go")
-	if m = press(m, "r"); m.file.rendered {
+	m = openPath(t, drive.Press(m, "esc", "h"), "src/main.go")
+	if m = drive.Press(m, "r"); m.file.rendered {
 		t.Error("r rendered a Go file")
 	}
 }
@@ -225,11 +226,11 @@ func moveFixture(fs billy.Filesystem) error {
 // jumpToTag selects the first tag through the picker.
 func jumpToTag(t *testing.T, m Model) Model {
 	t.Helper()
-	m = press(m, "b")
+	m = drive.Press(m, "b")
 	for i, r := range m.picker.refs {
 		if r.Kind == git.RefTag {
 			m.picker.cursor = i
-			return press(m, "enter")
+			return drive.Press(m, "enter")
 		}
 	}
 	t.Fatal("no tag in the picker")
@@ -255,19 +256,19 @@ func TestFileViewFollowsRevision(t *testing.T) {
 	}
 
 	// Scroll, leave for the branch, and come back.
-	m = press(m, "j", "j", "j")
+	m = drive.Press(m, "j", "j", "j")
 	if m.fileVP.YOffset() != 3 {
 		t.Fatalf("could not scroll the file: YOffset %d", m.fileVP.YOffset())
 	}
-	m = press(m, "b")
+	m = drive.Press(m, "b")
 	m.picker.cursor = 0 // the branch
-	m = press(m, "enter")
+	m = drive.Press(m, "enter")
 	if m.file.lines[0] != "changed" {
 		t.Fatalf("back on the branch: lines %q", m.file.lines)
 	}
 
-	m = press(m, "esc") // closes the file
-	m = press(m, "esc") // goes back to the tag
+	m = drive.Press(m, "esc") // closes the file
+	m = drive.Press(m, "esc") // goes back to the tag
 	if m.ref.Kind != git.RefTag || m.file.path != "kept.txt" || !m.fileLoaded() {
 		t.Fatalf("after going back: ref %+v file %q loaded %v", m.ref, m.file.path, m.fileLoaded())
 	}
@@ -283,9 +284,9 @@ func TestFileViewMissingAtRevision(t *testing.T) {
 	m = jumpToTag(t, m)
 	m = openPath(t, m, "gone/deep/old.txt")
 
-	m = press(m, "b")
+	m = drive.Press(m, "b")
 	m.picker.cursor = 0 // the branch
-	m = press(m, "enter")
+	m = drive.Press(m, "enter")
 	if m.ref.Kind != git.RefBranch {
 		t.Fatalf("ref %+v, want the branch", m.ref)
 	}
@@ -309,13 +310,13 @@ func TestFileViewHints(t *testing.T) {
 			t.Errorf("Markdown source hints %q lack %q", footer, want)
 		}
 	}
-	m = press(m, "r")
+	m = drive.Press(m, "r")
 	footer = lineWith(m, "esc/q close")
 	if strings.Contains(footer, "pan") || strings.Contains(footer, "wrap") || !strings.Contains(footer, "r source") {
 		t.Errorf("rendered hints = %q", footer)
 	}
 
-	m = openPath(t, press(m, "esc", "h"), "image.bin")
+	m = openPath(t, drive.Press(m, "esc", "h"), "image.bin")
 	footer = lineWith(m, "esc/q close")
 	if strings.Contains(footer, "pan") || strings.Contains(footer, "wrap") || strings.Contains(footer, " r ") {
 		t.Errorf("binary hints = %q", footer)
@@ -369,7 +370,7 @@ func TestFileViewRecolorsOnThemeChange(t *testing.T) {
 		t.Fatalf("on the new background: colored changed %v, highlighting %+v; want the old colors kept while light ones are painted",
 			m.file.colored[0] != dark, m.highlighting)
 	}
-	m = run(m, cmd)
+	m = drive.Run(m, cmd)
 	light := m.file.colored[0]
 	if light == dark {
 		t.Error("light background did not recolor the file")
@@ -382,21 +383,31 @@ func TestFileViewRecolorsOnThemeChange(t *testing.T) {
 	}
 }
 
-// TestFileViewHighlightDropsStaleReply checks a highlight reply for a file or
-// background other than the open one is ignored.
+// TestFileViewHighlightDropsStaleReply checks a highlight arriving for a
+// background, or a file, no longer shown is ignored.
 func TestFileViewHighlightDropsStaleReply(t *testing.T) {
 	m := openPath(t, newFileKindsModel(t), "src/main.go")
-	before := m.file.colored
+	dark := m.file.colored[0]
 
-	for _, key := range []renderKey{
-		{id: "some/other/file@deadbeef", dark: true},
-		{id: m.file.key, dark: false},
-	} {
-		m.req.rev.highlight = 42
-		m, _ = m.Update(fileHighlightedMsg{id: 42, key: key, lines: []string{"stale"}})
-		if m.file.colored == nil || &m.file.colored[0] != &before[0] {
-			t.Errorf("a reply for %+v changed the open file", key)
-		}
+	m, cmd := m.Update(tea.BackgroundColorMsg{Color: color.White})
+	late := drive.Replies(cmd)
+	if len(late) == 0 {
+		t.Fatal("no highlight started for the light background")
+	}
+	back := drive.Send(m, tea.BackgroundColorMsg{Color: color.Black})
+	for _, msg := range late {
+		back = drive.Send(back, msg)
+	}
+	if back.file.colored[0] != dark {
+		t.Error("colors for the light background arrived after it turned dark again, and were shown")
+	}
+
+	other := drive.Press(cursorOn(t, drive.Press(m, "esc"), "src/long.txt"), "enter")
+	for _, msg := range late {
+		other = drive.Send(other, msg)
+	}
+	if other.file.path != "src/long.txt" || strings.Contains(plainView(other), "package main") {
+		t.Errorf("main.go's colors were shown over %s:\n%s", other.file.path, plainView(other))
 	}
 }
 
@@ -411,7 +422,7 @@ func TestFileViewHighlightFailureStaysPlain(t *testing.T) {
 	if m.file.colored != nil || next != nil {
 		t.Fatalf("after a failure: colored %v, next cmd %v; want plain and nothing started", m.file.colored != nil, next != nil)
 	}
-	if m, next = m.Update(keyPress("j")); next != nil || m.highlighting != (renderKey{}) {
+	if m, next = m.Update(drive.Key("j")); next != nil || m.highlighting != (renderKey{}) {
 		t.Error("the failed highlight was started again")
 	}
 }
@@ -420,7 +431,7 @@ func TestFileViewHighlightFailureStaysPlain(t *testing.T) {
 // way of leaving the file cancels it, while one left alone completes.
 func TestFileViewHighlightCancelled(t *testing.T) {
 	leave := map[string]func(Model) Model{
-		"esc closes the file": func(m Model) Model { return press(m, "esc") },
+		"esc closes the file": func(m Model) Model { return drive.Press(m, "esc") },
 		"q closes the file": func(m Model) Model {
 			m, _ = m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
 			return m
@@ -470,7 +481,7 @@ func TestFooterFitsAndExpands(t *testing.T) {
 	}
 
 	contentH := m.contentH
-	m = press(m, "?")
+	m = drive.Press(m, "?")
 	plain := plainView(m)
 	for _, want := range []string{"g/G top/bottom", "c copy remote", "esc/q close", "? less"} {
 		if !strings.Contains(plain, want) {
@@ -480,7 +491,7 @@ func TestFooterFitsAndExpands(t *testing.T) {
 	if strings.Contains(plain, "? more") || m.contentH >= contentH {
 		t.Errorf("expanded help: content height %d (was %d):\n%s", m.contentH, contentH, plain)
 	}
-	if m = press(m, "?"); m.contentH != contentH || !strings.Contains(plainView(m), "? more") {
+	if m = drive.Press(m, "?"); m.contentH != contentH || !strings.Contains(plainView(m), "? more") {
 		t.Errorf("second ? did not fold the help back")
 	}
 
@@ -493,7 +504,7 @@ func TestFooterFitsAndExpands(t *testing.T) {
 
 // TestHelpKeyTypedInHashBox checks ? is text while a commit hash is typed.
 func TestHelpKeyTypedInHashBox(t *testing.T) {
-	m := press(newFileKindsModel(t), "b", ":", "?")
+	m := drive.Press(newFileKindsModel(t), "b", ":", "?")
 	if m.helpOpen || m.hashInput.Value() != "?" {
 		t.Errorf("help open %v, input %q; want ? typed into the box", m.helpOpen, m.hashInput.Value())
 	}
@@ -510,7 +521,7 @@ func TestFileViewPanReachesLineEnd(t *testing.T) {
 // panRight pans the file view far enough right to reach long.txt's end.
 func panRight(m Model) Model {
 	for range 60 {
-		m = press(m, "l")
+		m = drive.Press(m, "l")
 	}
 	return m
 }

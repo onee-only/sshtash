@@ -19,6 +19,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
@@ -47,7 +48,7 @@ func TestReadmeRendersInBackground(t *testing.T) {
 	if m, _ = m.Update(stale); m.readmeKey == stale.key || strings.Contains(m.readmeView(), "stale") {
 		t.Error("a rendering at another width was shown")
 	}
-	if m = run(m, cmd); m.readmeKey != m.readmeWant() || m.readmeView() != shown {
+	if m = drive.Run(m, cmd); m.readmeKey != m.readmeWant() || m.readmeView() != shown {
 		t.Error("the rendering did not arrive")
 	}
 }
@@ -66,7 +67,7 @@ func TestReadmeKeepsScrollOnResize(t *testing.T) {
 
 	top := plainView(m)
 	for range 50 {
-		m = press(m, "j")
+		m = drive.Press(m, "j")
 	}
 	if m.readme.YOffset() == 0 {
 		t.Fatal("README did not scroll")
@@ -78,7 +79,7 @@ func TestReadmeKeepsScrollOnResize(t *testing.T) {
 	if !strings.Contains(plainView(m), "paragraph") {
 		t.Errorf("the README was not kept on screen while it re-renders:\n%s", plainView(m))
 	}
-	if m = run(m, cmd); m.readmeKey.width != 88 {
+	if m = drive.Run(m, cmd); m.readmeKey.width != 88 {
 		t.Errorf("README rendered at width %d, want 88", m.readmeKey.width)
 	}
 	if m.readme.YOffset() == 0 {
@@ -92,7 +93,7 @@ func TestBackgroundChangeRestyles(t *testing.T) {
 	m := newFileTreeModel(t)
 	dark := m.readmeView()
 	m, cmd := m.Update(tea.BackgroundColorMsg{Color: color.White})
-	if m = run(m, cmd); m.readmeKey.dark || m.readmeView() == dark {
+	if m = drive.Run(m, cmd); m.readmeKey.dark || m.readmeView() == dark {
 		t.Errorf("README not re-rendered for a light background (key %+v)", m.readmeKey)
 	}
 	if ansi.Strip(m.readmeView()) != ansi.Strip(dark) {
@@ -105,7 +106,7 @@ func TestBackgroundChangeRestyles(t *testing.T) {
 // re-renders it.
 func TestFileMarkdownRendersInBackground(t *testing.T) {
 	m := openPath(t, newFileKindsModel(t), "docs/guide.md")
-	m, cmd := m.Update(keyPress("r"))
+	m, cmd := m.Update(drive.Key("r"))
 	if !strings.Contains(plainView(m), "Rendering…") || cmd == nil {
 		t.Fatalf("r: no note or no render started:\n%s", plainView(m))
 	}
@@ -118,7 +119,7 @@ func TestFileMarkdownRendersInBackground(t *testing.T) {
 	if m, _ = m.Update(stale); m.file.md == "stale" {
 		t.Error("a rendering at another width was shown")
 	}
-	if m = run(m, cmd); strings.Contains(plainView(m), "Rendering…") || strings.Contains(plainView(m), "*emphasis*") {
+	if m = drive.Run(m, cmd); strings.Contains(plainView(m), "Rendering…") || strings.Contains(plainView(m), "*emphasis*") {
 		t.Fatalf("the rendering did not arrive:\n%s", plainView(m))
 	}
 
@@ -126,7 +127,7 @@ func TestFileMarkdownRendersInBackground(t *testing.T) {
 	if strings.Contains(plainView(m), "Rendering…") || cmd == nil {
 		t.Errorf("resize: the last rendering was not kept, or no render started:\n%s", plainView(m))
 	}
-	if m = run(m, cmd); m.file.mdKey.width != 68 {
+	if m = drive.Run(m, cmd); m.file.mdKey.width != 68 {
 		t.Errorf("rendered at width %d, want 68", m.file.mdKey.width)
 	}
 }
@@ -238,14 +239,14 @@ func TestViewFillsScreen(t *testing.T) {
 		}
 	}
 	for _, size := range []tea.WindowSizeMsg{{Width: 100, Height: 30}, {Width: 60, Height: 24}, {Width: 140, Height: 40}} {
-		m = run(m.Update(size))
+		m = drive.Run(m.Update(size))
 		check("README", m)
 		check("History", switchTo(m, tabHistory))
-		check("History, a body expanded", press(switchTo(m, tabHistory), "j"))
+		check("History, a body expanded", drive.Press(switchTo(m, tabHistory), "j"))
 		check("Code", switchTo(m, tabCode))
 		check("file", openPath(t, m, "CHANGELOG.md"))
-		check("picker", press(m, "b"))
-		check("picker, hash box", press(m, "b", ":"))
+		check("picker", drive.Press(m, "b"))
+		check("picker, hash box", drive.Press(m, "b", ":"))
 	}
 }
 
@@ -273,7 +274,7 @@ func TestRowsInViewMatchFullList(t *testing.T) {
 			if m.histCursor == len(m.commits)-1 {
 				key = "k"
 			}
-			m = press(m, key)
+			m = drive.Press(m, key)
 		}
 	})
 
@@ -285,10 +286,10 @@ func TestRowsInViewMatchFullList(t *testing.T) {
 			}
 			return b.Err()
 		}, metadata.Repo{Name: "tags", Path: "repo"})
-		m = press(m, "b")
+		m = drive.Press(m, "b")
 		rows, _ := m.picker.rows()
 		for range len(m.picker.refs) {
-			m = press(m, "j")
+			m = drive.Press(m, "j")
 			var full []string
 			for _, r := range rows {
 				full = append(full, m.picker.renderRow(m.styles, r))
@@ -313,7 +314,7 @@ func TestRowsInViewMatchFullList(t *testing.T) {
 		}, metadata.Repo{Name: "many", Path: "repo"})
 		m = switchTo(m, tabCode)
 		for range len(m.codeEntries) {
-			m = press(m, "j")
+			m = drive.Press(m, "j")
 			if !strings.Contains(plainView(m), "> "+m.codeEntries[m.codeCursor].Name) {
 				t.Fatalf("cursor row %d not in view:\n%s", m.codeCursor, plainView(m))
 			}

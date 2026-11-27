@@ -49,7 +49,7 @@ func openRepo(b *testing.B, build func(billy.Filesystem, string) *git_util.Build
 		Repos:   metadata.NewService(oneRepo{repo}),
 		Open:    func(r metadata.Repo) (detail.Git, error) { return git.Open(fs, r.Path) },
 	})
-	tm := drive.Run(m, m.Init())
+	tm := drive.Run(tea.Model(m), m.Init())
 	tm = drive.Send(tm, tea.WindowSizeMsg{Width: benchWidth, Height: benchHeight})
 	return drive.Press(tm, "enter", "enter") // past the hello screen, then open the repository
 }

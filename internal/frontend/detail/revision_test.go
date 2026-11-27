@@ -14,12 +14,13 @@ import (
 
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
 // leaves reports whether pressing key asks the parent to go back to the list.
 func leaves(m Model, key string) bool {
-	_, cmd := m.Update(keyPress(key))
+	_, cmd := m.Update(drive.Key(key))
 	if cmd == nil {
 		return false
 	}
@@ -42,11 +43,11 @@ func historyCursorOn(t *testing.T, m Model, subject string) Model {
 
 // typeHash opens the picker's hash input, types s and presses enter.
 func typeHash(m Model, s string) Model {
-	m = press(m, "b", ":")
+	m = drive.Press(m, "b", ":")
 	for _, r := range s {
-		m = press(m, string(r))
+		m = drive.Press(m, string(r))
 	}
-	return press(m, "enter")
+	return drive.Press(m, "enter")
 }
 
 func newLinearModel(t *testing.T, configure ...func(*Model)) Model {
@@ -62,7 +63,7 @@ func TestHistoryOpensCommit(t *testing.T) {
 		m = historyCursorOn(t, m, "initial commit")
 		want := m.commits[m.histCursor].Hash
 
-		m = press(m, key)
+		m = drive.Press(m, key)
 		if m.ref.Kind != git.RefCommit || m.rev != want {
 			t.Fatalf("%s: ref %+v pinned to %s, want the commit %s", key, m.ref, m.rev, want)
 		}
@@ -88,7 +89,7 @@ func TestHistoryOpensCommit(t *testing.T) {
 func TestHistoryOpenShownCommit(t *testing.T) {
 	m := switchTo(newLinearModel(t), tabHistory)
 	ref := m.ref
-	m = press(m, "enter")
+	m = drive.Press(m, "enter")
 	if m.ref != ref || m.tab != tabHistory || len(m.back) != 0 {
 		t.Errorf("enter on the tip commit moved: ref %+v, tab %d, back %d", m.ref, m.tab, len(m.back))
 	}
@@ -100,9 +101,9 @@ func TestBackRestoresRevision(t *testing.T) {
 	m := switchTo(newLinearModel(t, func(m *Model) { m.pageSize = 2 }), tabHistory)
 	branch, pinned := m.ref, m.rev
 
-	m = press(m, "l")
+	m = drive.Press(m, "l")
 	m = historyCursorOn(t, m, "initial commit")
-	m = press(m, "enter")
+	m = drive.Press(m, "enter")
 	// Browse the opened commit's history too, so going back has to reload
 	// the branch's page rather than find it still in place.
 	m = switchTo(m, tabHistory)
@@ -110,7 +111,7 @@ func TestBackRestoresRevision(t *testing.T) {
 		t.Errorf("footer does not offer going back; got:\n%s", plainView(m))
 	}
 
-	m = press(m, "esc")
+	m = drive.Press(m, "esc")
 	if m.ref != branch || m.rev != pinned {
 		t.Fatalf("esc returned to %+v at %s, want %+v at %s", m.ref, m.rev, branch, pinned)
 	}
@@ -136,12 +137,12 @@ func TestBackKeepsPinnedCommit(t *testing.T) {
 	pinned := m.rev
 
 	m = switchTo(m, tabHistory)
-	m = press(historyCursorOn(t, m, "add main"), "enter")
+	m = drive.Press(historyCursorOn(t, m, "add main"), "enter")
 	if err := b.Write("late.txt", "late\n").Commit("pushed meanwhile").Err(); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
 
-	m = press(m, "esc")
+	m = drive.Press(m, "esc")
 	if m.rev != pinned || m.tipCommit.Subject != "print greeting" {
 		t.Errorf("went back to %s (%q), want the commit it was left at", m.rev, m.tipCommit.Subject)
 	}
@@ -152,18 +153,18 @@ func TestBackStack(t *testing.T) {
 	m := switchTo(newLinearModel(t), tabHistory)
 	tip := m.rev
 
-	m = press(historyCursorOn(t, m, "expand readme"), "enter")
+	m = drive.Press(historyCursorOn(t, m, "expand readme"), "enter")
 	middle := m.rev
 	m = switchTo(m, tabHistory)
-	m = press(historyCursorOn(t, m, "initial commit"), "enter")
+	m = drive.Press(historyCursorOn(t, m, "initial commit"), "enter")
 	if len(m.back) != 2 {
 		t.Fatalf("back stack holds %d revisions, want 2", len(m.back))
 	}
 
-	if m = press(m, "esc"); m.rev != middle || m.tab != tabHistory {
+	if m = drive.Press(m, "esc"); m.rev != middle || m.tab != tabHistory {
 		t.Errorf("first esc: rev %s tab %d, want %s in History", m.rev, m.tab, middle)
 	}
-	if m = press(m, "esc"); m.rev != tip || m.ref.Kind != git.RefBranch {
+	if m = drive.Press(m, "esc"); m.rev != tip || m.ref.Kind != git.RefBranch {
 		t.Errorf("second esc: ref %+v at %s, want the branch at %s", m.ref, m.rev, tip)
 	}
 	if !leaves(m, "esc") {
@@ -177,7 +178,7 @@ func TestBackLimit(t *testing.T) {
 	m := switchTo(newLinearModel(t), tabHistory)
 	hashes := []string{m.commits[1].Hash, m.commits[2].Hash}
 	for i := range backLimit + 5 {
-		m = run(m.jumpTo(git.CommitRef(hashes[i%2])))
+		m = drive.Run(m.jumpTo(git.CommitRef(hashes[i%2])))
 	}
 	if len(m.back) != backLimit {
 		t.Errorf("back stack holds %d revisions, want %d", len(m.back), backLimit)
@@ -195,22 +196,22 @@ func TestPickerSelectionGoesOnStack(t *testing.T) {
 	}, metadata.Repo{Name: "tagged", Path: "repo"})
 	branch := m.ref
 
-	m = press(m, "b")
+	m = drive.Press(m, "b")
 	for i, r := range m.picker.refs {
 		if r.Kind == git.RefTag {
 			m.picker.cursor = i
 		}
 	}
-	m = press(m, "space")
+	m = drive.Press(m, "space")
 	if m.ref.Full != "refs/tags/v1" || len(m.back) != 1 {
 		t.Fatalf("ref %+v, back %d; want the tag with the branch on the stack", m.ref, len(m.back))
 	}
-	if m = press(m, "esc"); m.ref != branch {
+	if m = drive.Press(m, "esc"); m.ref != branch {
 		t.Errorf("esc returned to %+v, want %+v", m.ref, branch)
 	}
 
 	// Re-selecting the ref already shown does not add to the stack.
-	m = press(m, "b", "enter")
+	m = drive.Press(m, "b", "enter")
 	if len(m.back) != 0 {
 		t.Errorf("re-selecting the current ref pushed it (%d entries)", len(m.back))
 	}
@@ -238,7 +239,7 @@ func TestBackRestoresCodeDirectory(t *testing.T) {
 		t.Fatalf("hash jump: rev %s tab %d dir %q; want %s in Code at the root", m.rev, m.tab, m.codePath, parent)
 	}
 
-	m = press(m, "esc")
+	m = drive.Press(m, "esc")
 	got, _ := m.currentEntry()
 	if m.tab != tabCode || m.codePath != "docs" || got.Path != want.Path {
 		t.Errorf("Code not restored: tab %d dir %q cursor %q; want docs, cursor %q", m.tab, m.codePath, got.Path, want.Path)
@@ -256,14 +257,14 @@ func TestPickerHashInput(t *testing.T) {
 	if !m.pickerOpen || !m.hashTyping || !strings.Contains(plainView(m), "not a commit hash") {
 		t.Fatalf("bad hash not reported in the open picker; got:\n%s", plainView(m))
 	}
-	m = typeHash(press(m, "esc", "esc"), "0000000")
+	m = typeHash(drive.Press(m, "esc", "esc"), "0000000")
 	if !strings.Contains(plainView(m), "no commit matches") {
 		t.Errorf("unknown hash not reported; got:\n%s", plainView(m))
 	}
 
 	// While typing, picker and screen keys are text: "b" does not close
 	// the picker and "q" does not leave.
-	m = press(m, "b")
+	m = drive.Press(m, "b")
 	if !m.pickerOpen || m.hashInput.Value() != "0000000b" {
 		t.Errorf("b while typing: picker open %v, input %q", m.pickerOpen, m.hashInput.Value())
 	}
@@ -272,10 +273,10 @@ func TestPickerHashInput(t *testing.T) {
 	}
 
 	// esc leaves the input, then the picker.
-	if m = press(m, "esc"); !m.pickerOpen || m.hashTyping {
+	if m = drive.Press(m, "esc"); !m.pickerOpen || m.hashTyping {
 		t.Fatalf("esc: picker open %v, typing %v; want the ref list", m.pickerOpen, m.hashTyping)
 	}
-	if m = press(m, "esc"); m.pickerOpen {
+	if m = drive.Press(m, "esc"); m.pickerOpen {
 		t.Fatal("second esc did not close the picker")
 	}
 
@@ -294,11 +295,11 @@ func TestStaleHashReplyIgnored(t *testing.T) {
 	m := switchTo(newLinearModel(t), tabHistory)
 	initial := m.commits[len(m.commits)-1].Hash
 
-	m = press(m, "b", ":")
+	m = drive.Press(m, "b", ":")
 	m.hashInput.SetValue(initial[:8])
-	m, cmd := m.Update(keyPress("enter"))
+	m, cmd := m.Update(drive.Key("enter"))
 	reply := cmd()
-	m = press(m, "esc", "esc")
+	m = drive.Press(m, "esc", "esc")
 	m, _ = m.Update(reply)
 	if m.ref.Kind == git.RefCommit || len(m.back) != 0 {
 		t.Errorf("a cancelled lookup moved the screen to %+v", m.ref)
@@ -310,14 +311,14 @@ func TestStaleHashReplyIgnored(t *testing.T) {
 func TestQGoesBack(t *testing.T) {
 	m := switchTo(newLinearModel(t), tabHistory)
 	tip := m.rev
-	m = press(historyCursorOn(t, m, "add main"), "enter")
-	if m = press(m, "b", "q"); m.pickerOpen || m.closed || len(m.back) != 1 {
+	m = drive.Press(historyCursorOn(t, m, "add main"), "enter")
+	if m = drive.Press(m, "b", "q"); m.pickerOpen || m.closed || len(m.back) != 1 {
 		t.Fatalf("q in the picker: open %v, closed %v, back %d; want only the picker closed", m.pickerOpen, m.closed, len(m.back))
 	}
 	if leaves(m, "q") {
 		t.Fatal("q with a revision to go back to left the screen")
 	}
-	if m = press(m, "q"); m.rev != tip || len(m.back) != 0 {
+	if m = drive.Press(m, "q"); m.rev != tip || len(m.back) != 0 {
 		t.Errorf("q went back to %s with %d left, want the tip", m.rev, len(m.back))
 	}
 	if !leaves(m, "q") {
@@ -339,7 +340,7 @@ func TestControlRowNotesRefKind(t *testing.T) {
 // of the ref list, its title on the row of the Branches header and the input
 // below it.
 func TestHashBoxBesideRefList(t *testing.T) {
-	m := press(newLinearModel(t), "b", ":", "a", "b", "c")
+	m := drive.Press(newLinearModel(t), "b", ":", "a", "b", "c")
 	lines := strings.Split(plainView(m), "\n")
 	for i, l := range lines {
 		if !strings.Contains(l, "Branches") {
@@ -399,6 +400,6 @@ func TestHistoryPageIndicator(t *testing.T) {
 		if !strings.HasPrefix(raw[i], step.left.Render("<")) || !strings.Contains(raw[i], step.right.Render(">")) {
 			t.Errorf("%s: arrows styled wrong: %q", step.page, raw[i])
 		}
-		m = press(m, "l")
+		m = drive.Press(m, "l")
 	}
 }

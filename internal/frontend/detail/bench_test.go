@@ -12,6 +12,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
@@ -45,7 +46,7 @@ func BenchmarkKeypress(b *testing.B) {
 		{"Code", many, tabCode},
 	} {
 		m := switchTo(benchModel(b, c.build), c.tab)
-		key := keyPress("j")
+		key := drive.Key("j")
 		b.Run(c.name+"/update", func(b *testing.B) {
 			for b.Loop() {
 				m, _ = m.Update(key)

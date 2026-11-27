@@ -10,6 +10,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
@@ -21,7 +22,7 @@ func newChangeKindsModel(t *testing.T) Model {
 // diffFromHistory opens the diff of the newest commit from the History tab.
 func diffFromHistory(t *testing.T, m Model) Model {
 	t.Helper()
-	m = press(switchTo(m, tabHistory), "d")
+	m = drive.Press(switchTo(m, tabHistory), "d")
 	if !m.diff.listed || m.diff.err != nil {
 		t.Fatalf("diff not listed (err %v):\n%s", m.diff.err, plainView(m))
 	}
@@ -66,7 +67,7 @@ func TestDiffList(t *testing.T) {
 	if footer := lineWith(m, "esc/q close"); !strings.Contains(footer, "enter diff") {
 		t.Errorf("hints = %q", footer)
 	}
-	if m = press(m, "esc"); m.diff.commit != "" || m.tab != tabHistory {
+	if m = drive.Press(m, "esc"); m.diff.commit != "" || m.tab != tabHistory {
 		t.Errorf("esc left the diff open (%q) or the tab %d", m.diff.commit, m.tab)
 	}
 }
@@ -75,7 +76,7 @@ func TestDiffList(t *testing.T) {
 // and numbered on their side, n/N through the files and esc back to the list.
 func TestDiffFile(t *testing.T) {
 	m := diffFromHistory(t, newChangeKindsModel(t))
-	m = press(diffCursorOn(t, m, "poem.txt"), "enter")
+	m = drive.Press(diffCursorOn(t, m, "poem.txt"), "enter")
 	view := plainView(m)
 	for _, want := range []string{"@@ -7,7 +7,7 @@", "10    │ -line 10", "   10 │ +line 10 edited", " 9  9 │  line 9", "@@ -22,7 +22,7 @@"} {
 		if !strings.Contains(view, want) {
@@ -89,19 +90,19 @@ func TestDiffFile(t *testing.T) {
 		t.Errorf("diff bar = %q, want what is compared above the file", bar)
 	}
 
-	if m = press(m, "n"); !strings.Contains(plainView(m), "Subproject commit "+git_util.ChangeKindsSubmoduleAfter) {
+	if m = drive.Press(m, "n"); !strings.Contains(plainView(m), "Subproject commit "+git_util.ChangeKindsSubmoduleAfter) {
 		t.Errorf("n did not show the next file:\n%s", plainView(m))
 	}
-	if m = press(m, "n"); m.diff.changes[m.diff.cursor].Path() != "vendor/lib" {
+	if m = drive.Press(m, "n"); m.diff.changes[m.diff.cursor].Path() != "vendor/lib" {
 		t.Error("n moved past the last file")
 	}
-	if m = press(m, "N", "N"); !strings.Contains(plainView(m), "Renamed without changes.") {
+	if m = drive.Press(m, "N", "N"); !strings.Contains(plainView(m), "Renamed without changes.") {
 		t.Errorf("N N did not reach the rename:\n%s", plainView(m))
 	}
-	if m = press(m, "N"); !strings.Contains(plainView(m), "Binary file not shown.") {
+	if m = drive.Press(m, "N"); !strings.Contains(plainView(m), "Binary file not shown.") {
 		t.Errorf("binary file:\n%s", plainView(m))
 	}
-	if m = press(m, "esc"); m.diff.open || !strings.Contains(plainView(m), "M  poem.txt") {
+	if m = drive.Press(m, "esc"); m.diff.open || !strings.Contains(plainView(m), "M  poem.txt") {
 		t.Errorf("esc did not return to the list:\n%s", plainView(m))
 	}
 	if footer := lineWith(m, "esc/q close"); footer == "" {
@@ -112,9 +113,9 @@ func TestDiffFile(t *testing.T) {
 // TestDiffFromBlame checks d on a blamed line opens that commit's diff on the
 // file.
 func TestDiffFromBlame(t *testing.T) {
-	m := press(openPath(t, newChangeKindsModel(t), "poem.txt"), "a")
-	m = press(m, strings.Split(strings.Repeat("j", 9), "")...)
-	m = press(m, "d")
+	m := drive.Press(openPath(t, newChangeKindsModel(t), "poem.txt"), "a")
+	m = drive.Press(m, strings.Split(strings.Repeat("j", 9), "")...)
+	m = drive.Press(m, "d")
 	if m.diff.commit != m.rev || !m.diff.open || m.diff.changes[m.diff.cursor].Path() != "poem.txt" {
 		t.Fatalf("diff %s open %v; want poem.txt in the newest commit's diff", git.ShortHash(m.diff.commit), m.diff.open)
 	}
@@ -122,7 +123,7 @@ func TestDiffFromBlame(t *testing.T) {
 		t.Errorf("diff not shown:\n%s", plainView(m))
 	}
 	// Back through the diff to the blamed file, as it was.
-	if m = press(m, "esc", "esc"); m.diff.commit != "" || !m.blameShown() || m.file.line != 9 {
+	if m = drive.Press(m, "esc", "esc"); m.diff.commit != "" || !m.blameShown() || m.file.line != 9 {
 		t.Errorf("after esc esc: diff %q, blame %v, cursor %d", m.diff.commit, m.blameShown(), m.file.line)
 	}
 }
@@ -131,7 +132,7 @@ func TestDiffFromBlame(t *testing.T) {
 // the commit's files with a note.
 func TestDiffFocusUnchanged(t *testing.T) {
 	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "linear", Path: "repo"})
-	m = press(openPath(t, m, "README.md"), "d")
+	m = drive.Press(openPath(t, m, "README.md"), "d")
 	if m.diff.open || !m.diff.listed {
 		t.Fatalf("open %v listed %v, want the list", m.diff.open, m.diff.listed)
 	}
@@ -140,16 +141,26 @@ func TestDiffFocusUnchanged(t *testing.T) {
 	}
 }
 
-// TestDiffStaleAndCancelled checks a reply for a diff no longer open is
+// TestDiffStaleAndCancelled checks replies for a diff no longer open are
 // dropped, and leaving the screen cancels the diff's job.
 func TestDiffStaleAndCancelled(t *testing.T) {
 	m := diffFromHistory(t, newChangeKindsModel(t))
-	m = press(m, "esc")
-	if m, _ = m.Update(fileDiffedMsg{id: 0, index: 0}); m.diff.commit != "" {
-		t.Error("a stale reply reopened the diff")
+	m = drive.Press(m, "esc")
+
+	closed, cmd := m.Update(drive.Key("d"))
+	late := drive.Replies(cmd)
+	if len(late) == 0 {
+		t.Fatal("d started nothing")
+	}
+	closed = drive.Press(closed, "esc")
+	for _, msg := range late {
+		closed = drive.Send(closed, msg)
+	}
+	if closed.diff.commit != "" || closed.diff.listed {
+		t.Errorf("a late reply reopened the diff:\n%s", plainView(closed))
 	}
 
-	m, cmd := m.openDiff(m.rev, "")
+	m, cmd = m.openDiff(m.rev, "")
 	if cmd == nil || m.diffStop == nil {
 		t.Fatal("no list job started")
 	}
@@ -172,7 +183,7 @@ func pickOther(t *testing.T, m Model, ref string) Model {
 	for i, r := range m.picker.refs {
 		if r.Kind == git.RefBranch && r.Name != ref {
 			m.picker.cursor = i
-			return press(m, "enter")
+			return drive.Press(m, "enter")
 		}
 	}
 	t.Fatalf("no branch but %s", ref)
@@ -192,11 +203,11 @@ func rowsOf(m Model) string {
 // from their merge base, . compares the trees directly, and esc goes back to
 // the commit's own diff, then closes it.
 func TestDiffCompare(t *testing.T) {
-	m := press(newBranchedModel(t), "d") // HEAD is the feature branch
+	m := drive.Press(newBranchedModel(t), "d") // HEAD is the feature branch
 	if !strings.Contains(lineWith(m, "esc/q close"), "b compare") {
 		t.Errorf("hints = %q, want b compare", lineWith(m, "esc/q close"))
 	}
-	m = press(m, "b")
+	m = drive.Press(m, "b")
 	if !m.pickerOpen || !strings.Contains(plainView(m), "Compare "+git.ShortHash(m.diff.commit)+" against") {
 		t.Fatalf("b did not open the picker to compare:\n%s", plainView(m))
 	}
@@ -216,7 +227,7 @@ func TestDiffCompare(t *testing.T) {
 		t.Errorf("hints = %q", footer)
 	}
 
-	m = press(m, ".")
+	m = drive.Press(m, ".")
 	if !m.diff.twoDot || rowsOf(m) != "M app.txt, A widget.txt" || !strings.HasPrefix(lineWith(m, "→"), main+" "+git.ShortHash(m.diff.cmp.Base)+" → feature/widget") {
 		t.Errorf("direct: rows %q:\n%s", rowsOf(m), plainView(m))
 	}
@@ -225,15 +236,15 @@ func TestDiffCompare(t *testing.T) {
 	}
 
 	// The open file stays open across a change of base.
-	m = press(diffCursorOn(t, m, "widget.txt"), "enter", ".")
+	m = drive.Press(diffCursorOn(t, m, "widget.txt"), "enter", ".")
 	if !m.diff.open || m.diff.changes[m.diff.cursor].Path() != "widget.txt" || m.diff.twoDot {
 		t.Errorf("after . on a file: open %v on %q, two dots %v", m.diff.open, m.diff.changes[m.diff.cursor].Path(), m.diff.twoDot)
 	}
 
-	if m = press(m, "esc", "esc"); m.diff.base.Full != "" || m.diff.commit == "" || rowsOf(m) != "A widget.txt" {
+	if m = drive.Press(m, "esc", "esc"); m.diff.base.Full != "" || m.diff.commit == "" || rowsOf(m) != "A widget.txt" {
 		t.Errorf("esc esc: base %q, rows %q; want the commit's own diff", m.diff.base.Name, rowsOf(m))
 	}
-	if m = press(m, "esc"); m.diff.commit != "" {
+	if m = drive.Press(m, "esc"); m.diff.commit != "" {
 		t.Error("third esc left the diff open")
 	}
 }
@@ -241,7 +252,7 @@ func TestDiffCompare(t *testing.T) {
 // TestDiffCompareHash checks a commit typed in the compare picker becomes
 // the base, and a base the commit descends from offers no toggle.
 func TestDiffCompareHash(t *testing.T) {
-	m := press(newBranchedModel(t), "d")
+	m := drive.Press(newBranchedModel(t), "d")
 	base := hashOf(t, m, "base commit")
 	m = typeHash(m, base)
 	if m.pickerOpen || m.diff.base.Name != base || rowsOf(m) != "A widget.txt" {
@@ -253,17 +264,17 @@ func TestDiffCompareHash(t *testing.T) {
 	if footer := lineWith(m, "esc/q commit"); strings.Contains(footer, ". ") {
 		t.Errorf("hints offer a toggle for an ancestor: %q", footer)
 	}
-	if m = press(m, "."); m.diff.twoDot {
+	if m = drive.Press(m, "."); m.diff.twoDot {
 		t.Error(". toggled a comparison where both ways are the same")
 	}
-	if m = press(m, "b", "esc"); m.pickerOpen || m.diff.base.Name != base {
+	if m = drive.Press(m, "b", "esc"); m.pickerOpen || m.diff.base.Name != base {
 		t.Errorf("esc in the picker: open %v, base %q; want the comparison kept", m.pickerOpen, m.diff.base.Name)
 	}
 }
 
 // TestDiffBarRoot checks a root commit's diff is shown as from an empty tree.
 func TestDiffBarRoot(t *testing.T) {
-	m := press(switchTo(newChangeKindsModel(t), tabHistory), "j", "d")
+	m := drive.Press(switchTo(newChangeKindsModel(t), tabHistory), "j", "d")
 	if bar := strings.TrimRight(lineWith(m, "→"), " "); bar != "empty tree → "+git.ShortHash(m.diff.commit) {
 		t.Errorf("diff bar = %q, want from an empty tree", bar)
 	}

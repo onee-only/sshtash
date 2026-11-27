@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/go-git/go-billy/v6"
 	"github.com/go-git/go-billy/v6/memfs"
@@ -19,6 +18,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
@@ -51,7 +51,7 @@ func newModelIn(t *testing.T, ctx context.Context, build fixture, repo metadata.
 	for _, c := range configure {
 		c(&m)
 	}
-	return run(m, m.Init()) //nolint:contextcheck // the screen keeps ctx, as a tea.Model has to
+	return drive.Run(m, m.Init()) //nolint:contextcheck // the screen keeps ctx, as a tea.Model has to
 }
 
 func newFileTreeModel(t *testing.T) Model {
@@ -61,27 +61,6 @@ func newFileTreeModel(t *testing.T) Model {
 		Path:        "repo",
 		Description: "a nested directory layout fixture",
 	})
-	return m
-}
-
-// run executes cmd, feeding every resulting message (flattening batches) back
-// into the model, and returns the updated model. A nil cmd is a no-op.
-func run(m Model, cmd tea.Cmd) Model {
-	if cmd == nil {
-		return m
-	}
-	switch msg := cmd().(type) {
-	case tea.BatchMsg:
-		for _, c := range msg {
-			m = run(m, c)
-		}
-	case nil:
-		// no message
-	default:
-		var next tea.Cmd
-		m, next = m.Update(msg)
-		m = run(m, next)
-	}
 	return m
 }
 
@@ -105,48 +84,15 @@ func enterPath(t *testing.T, m Model, p string) Model {
 	}
 	parts := strings.Split(p, "/")
 	for i := range parts {
-		m = press(cursorOn(t, m, strings.Join(parts[:i+1], "/")), "enter")
+		m = drive.Press(cursorOn(t, m, strings.Join(parts[:i+1], "/")), "enter")
 	}
 	return m
-}
-
-// press routes a key through Update and runs whatever it starts.
-func press(m Model, names ...string) Model {
-	for _, name := range names {
-		var cmd tea.Cmd
-		m, cmd = m.Update(keyPress(name))
-		m = run(m, cmd)
-	}
-	return m
-}
-
-// keyPress builds a KeyPressMsg for a key name used in the tests.
-func keyPress(name string) tea.KeyPressMsg {
-	switch name {
-	case "enter":
-		return tea.KeyPressMsg{Code: tea.KeyEnter}
-	case "tab":
-		return tea.KeyPressMsg{Code: tea.KeyTab}
-	case "shift+tab":
-		return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
-	case "left":
-		return tea.KeyPressMsg{Code: tea.KeyLeft}
-	case "right":
-		return tea.KeyPressMsg{Code: tea.KeyRight}
-	case "esc":
-		return tea.KeyPressMsg{Code: tea.KeyEscape}
-	case "space":
-		return tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
-	default:
-		r := []rune(name)[0]
-		return tea.KeyPressMsg{Code: r, Text: name}
-	}
 }
 
 // switchTo makes t the active tab and runs its load.
 func switchTo(m Model, t tab) Model {
 	m, cmd := m.switchTab(t)
-	return run(m, cmd)
+	return drive.Run(m, cmd)
 }
 
 func plainView(m Model) string { return ansi.Strip(m.View()) }
@@ -202,13 +148,13 @@ func TestOpenFailureIsReported(t *testing.T) {
 	open := func(metadata.Repo) (Git, error) { return nil, errors.New("disk on fire") }
 	m := New(context.Background(), metadata.Repo{Name: "broken", Path: "repo"}, open, "", true)
 	m.SetSize(100, 30)
-	m = run(m, m.Init())
+	m = drive.Run(m, m.Init())
 	plain := plainView(m)
 	if !strings.Contains(plain, "Failed to open repository") || !strings.Contains(plain, "disk on fire") {
 		t.Errorf("open failure not shown; got:\n%s", plain)
 	}
 	// Only esc does anything until the repository is open.
-	if m = press(m, "tab", "b"); m.pickerOpen || m.tab != tabReadme {
+	if m = drive.Press(m, "tab", "b"); m.pickerOpen || m.tab != tabReadme {
 		t.Errorf("keys acted on an unopened repository: tab=%d picker=%v", m.tab, m.pickerOpen)
 	}
 }
@@ -226,7 +172,7 @@ func TestEmptyRepository(t *testing.T) {
 			t.Errorf("uninitialized view still shows the %s tab:\n%s", tab, plain)
 		}
 	}
-	if m = press(m, "tab", "b"); m.pickerOpen || m.tab != tabReadme {
+	if m = drive.Press(m, "tab", "b"); m.pickerOpen || m.tab != tabReadme {
 		t.Errorf("keys acted on an uninitialized repository: tab=%d picker=%v", m.tab, m.pickerOpen)
 	}
 }
@@ -250,7 +196,7 @@ func TestHeadFailureIsReported(t *testing.T) {
 	}
 	m := New(context.Background(), metadata.Repo{Name: "linear", Path: "repo"}, open, "", true)
 	m.SetSize(100, 30)
-	m = run(m, m.Init())
+	m = drive.Run(m, m.Init())
 
 	plain := plainView(m)
 	if !strings.Contains(plain, "Failed to read HEAD") || !strings.Contains(plain, "bad sector") {
@@ -290,7 +236,7 @@ func TestEnterAndLeaveDirectory(t *testing.T) {
 	m.codeCursor = idx
 
 	for _, key := range []string{"enter", "space", "l", "right"} {
-		in := press(m, key)
+		in := drive.Press(m, key)
 		if in.tab != tabCode || in.codePath != "internal" {
 			t.Fatalf("%s: tab = %d, codePath = %q; want Code tab in internal", key, in.tab, in.codePath)
 		}
@@ -299,9 +245,9 @@ func TestEnterAndLeaveDirectory(t *testing.T) {
 		}
 	}
 
-	in := press(m, "l")
+	in := drive.Press(m, "l")
 	for _, key := range []string{"h", "left", "backspace", "-"} {
-		out := press(in, key)
+		out := drive.Press(in, key)
 		if out.tab != tabCode || out.codePath != "" {
 			t.Fatalf("%s: tab = %d, codePath = %q; want Code tab at root", key, out.tab, out.codePath)
 		}
@@ -339,7 +285,7 @@ func TestHistoryExpandsActiveCommitBody(t *testing.T) {
 
 	// Moving onto the next (single-line) commit collapses the body, which now
 	// shows the "…" marker.
-	m = press(m, "j")
+	m = drive.Press(m, "j")
 	plain = plainView(m)
 	if strings.Contains(plain, "Configuration will grow into flags") {
 		t.Errorf("body still shown after moving off the commit; got:\n%s", plain)
@@ -359,7 +305,7 @@ func TestHistoryKeepsExpandedBodyInView(t *testing.T) {
 
 	// Commits: config struct (body), startup line, server entry point
 	// (body), initial commit. Move to the third.
-	m = press(m, "j", "j")
+	m = drive.Press(m, "j", "j")
 	plain := plainView(m)
 	if !strings.Contains(plain, "add the server entry point") {
 		t.Fatalf("active commit row not shown; got:\n%s", plain)
@@ -370,7 +316,7 @@ func TestHistoryKeepsExpandedBodyInView(t *testing.T) {
 
 	// Moving back up one row does not jump the window: the previous row
 	// is just above, so it scrolls by as little as needed.
-	m = press(m, "k")
+	m = drive.Press(m, "k")
 	if !strings.Contains(plainView(m), "log a startup line") {
 		t.Errorf("cursor row out of view after moving up; got:\n%s", plainView(m))
 	}
@@ -388,7 +334,7 @@ func TestHistoryPaginates(t *testing.T) {
 		t.Errorf("page 0 missing its commits; got:\n%s", plainView(m))
 	}
 
-	m = press(m, "l")
+	m = drive.Press(m, "l")
 	if m.tab != tabHistory || m.histPage != 1 || m.histHasNext {
 		t.Fatalf("after l: tab %d, page %d, hasNext %v; want History, 1, false", m.tab, m.histPage, m.histHasNext)
 	}
@@ -400,16 +346,16 @@ func TestHistoryPaginates(t *testing.T) {
 		t.Errorf("page indicator missing; got:\n%s", plain)
 	}
 
-	if m = press(m, "right"); m.histPage != 1 {
+	if m = drive.Press(m, "right"); m.histPage != 1 {
 		t.Errorf("paged past the end: page %d", m.histPage)
 	}
-	if m = press(m, "h"); m.tab != tabHistory || m.histPage != 0 {
+	if m = drive.Press(m, "h"); m.tab != tabHistory || m.histPage != 0 {
 		t.Fatalf("after h: tab %d, page %d; want History, 0", m.tab, m.histPage)
 	}
-	if m = press(m, "right"); m.histPage != 1 {
+	if m = drive.Press(m, "right"); m.histPage != 1 {
 		t.Fatalf("after →: page %d, want 1", m.histPage)
 	}
-	if m = press(m, "left"); m.histPage != 0 {
+	if m = drive.Press(m, "left"); m.histPage != 0 {
 		t.Fatalf("after ←: page %d, want 0", m.histPage)
 	}
 	if !strings.Contains(plainView(m), "expand readme") {
@@ -417,20 +363,22 @@ func TestHistoryPaginates(t *testing.T) {
 	}
 }
 
-// TestStaleRepliesIgnored delivers two History replies out of order and
-// checks that only the latest request's reply is applied.
+// TestStaleRepliesIgnored pages forward and then back before either page has
+// arrived: in whichever order the replies come, the page asked for last is
+// the one shown.
 func TestStaleRepliesIgnored(t *testing.T) {
-	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "linear", Path: "repo"},
-		func(m *Model) { m.pageSize = 2 })
-	m = switchTo(m, tabHistory)
-
-	older := m.loadLogCmd(1) // e.g. "l" ...
-	newer := m.loadLogCmd(0) // ... then "h" before the first reply arrived
-	newMsg, oldMsg := newer(), older()
-	m, _ = m.Update(newMsg)
-	m, _ = m.Update(oldMsg)
-	if m.histPage != 0 {
-		t.Errorf("late reply for page 1 overwrote the newer page 0; page = %d", m.histPage)
+	for _, order := range drive.Orders(2) {
+		m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "linear", Path: "repo"},
+			func(m *Model) { m.pageSize = 1 })
+		h := drive.Hold(drive.Press(switchTo(m, tabHistory), "l"), nil)
+		h.Press("l", "h") // to page 2, then back to page 0 before page 2 arrived
+		if h.Len() != 2 {
+			t.Fatalf("%d pages loading, want 2", h.Len())
+		}
+		h.Deliver(order...)
+		if m := h.Settle(); m.histPage != 0 || m.commits[0].Subject != "print greeting" {
+			t.Errorf("replies in order %v: page %d, newest %q; want page 0", order, m.histPage, m.commits[0].Subject)
+		}
 	}
 }
 
@@ -455,7 +403,7 @@ func TestRevisionPinnedUntilReselected(t *testing.T) {
 	}
 
 	m, cmd := m.selectRef(m.ref)
-	m = run(m, cmd)
+	m = drive.Run(m, cmd)
 	if m.rev == pinned || m.tipCommit.Subject != "pushed after opening" {
 		t.Errorf("re-selecting the ref did not pick up its new tip: tip %q", m.tipCommit.Subject)
 	}
@@ -474,13 +422,13 @@ func TestPickerDistinguishesBranchAndTag(t *testing.T) {
 		return b.Branch("same").Write("f.txt", "2\n").Commit("branch commit").Checkout(def).Err()
 	}, metadata.Repo{Name: "same", Path: "repo"})
 
-	m = press(m, "b")
+	m = drive.Press(m, "b")
 	for i, r := range m.picker.refs {
 		if r.Kind == git.RefTag && r.Name == "same" {
 			m.picker.cursor = i
 		}
 	}
-	m = press(m, "enter")
+	m = drive.Press(m, "enter")
 	if m.ref.Full != "refs/tags/same" || m.tipCommit == nil || m.tipCommit.Subject != "tagged commit" {
 		t.Fatalf("selected tag resolved to %q (tip %+v), want refs/tags/same at tagged commit", m.ref.Full, m.tipCommit)
 	}
@@ -489,7 +437,7 @@ func TestPickerDistinguishesBranchAndTag(t *testing.T) {
 	}
 
 	// Reopening the picker puts the cursor on the tag, not the branch.
-	m = press(m, "b")
+	m = drive.Press(m, "b")
 	if r, _ := m.picker.selected(); r.Full != "refs/tags/same" {
 		t.Errorf("picker cursor on %q, want refs/tags/same", r.Full)
 	}
@@ -507,15 +455,15 @@ func TestPickerScrollsToCursor(t *testing.T) {
 		return b.Checkout(def).Err()
 	}, metadata.Repo{Name: "many", Path: "repo"})
 
-	m = press(m, "b")
+	m = drive.Press(m, "b")
 	for range 40 {
-		m = press(m, "k")
+		m = drive.Press(m, "k")
 	}
 	if !strings.Contains(plainView(m), "> b00") {
 		t.Errorf("cursor at the top ref not visible; got:\n%s", plainView(m))
 	}
 	for range 20 {
-		m = press(m, "j")
+		m = drive.Press(m, "j")
 	}
 	if !strings.Contains(plainView(m), "> b20") {
 		t.Errorf("cursor ref b20 not visible; got:\n%s", plainView(m))
@@ -527,14 +475,14 @@ func TestOnlyTabKeysSwitchTabs(t *testing.T) {
 	start := m.tab
 
 	for _, k := range []string{"h", "l"} {
-		if m = press(m, k); m.tab != start {
+		if m = drive.Press(m, k); m.tab != start {
 			t.Fatalf("%q switched tabs: %d -> %d", k, start, m.tab)
 		}
 	}
-	if m = press(m, "tab"); m.tab == start {
+	if m = drive.Press(m, "tab"); m.tab == start {
 		t.Fatal("tab did not switch tabs")
 	}
-	if m = press(m, "shift+tab"); m.tab != start {
+	if m = drive.Press(m, "shift+tab"); m.tab != start {
 		t.Fatalf("shift+tab did not return to the start tab; tab = %d", m.tab)
 	}
 }
@@ -553,7 +501,7 @@ func TestReadmeTabHiddenWhenAbsent(t *testing.T) {
 }
 
 func TestRefPickerOpens(t *testing.T) {
-	m := press(newFileTreeModel(t), "b")
+	m := drive.Press(newFileTreeModel(t), "b")
 	if !m.pickerOpen {
 		t.Fatal("picker did not open")
 	}
@@ -564,7 +512,7 @@ func TestRefPickerOpens(t *testing.T) {
 
 func TestCopyRemote(t *testing.T) {
 	m := newFileTreeModel(t)
-	if _, cmd := m.Update(keyPress("c")); cmd == nil {
+	if _, cmd := m.Update(drive.Key("c")); cmd == nil {
 		t.Fatal("c returned no command (expected a clipboard write)")
 	}
 	if !strings.Contains(plainView(m), "c copy remote") {
@@ -572,7 +520,7 @@ func TestCopyRemote(t *testing.T) {
 	}
 
 	m.remoteAddr = ""
-	if _, cmd := m.Update(keyPress("c")); cmd != nil {
+	if _, cmd := m.Update(drive.Key("c")); cmd != nil {
 		t.Error("c without a remote address still produced a command")
 	}
 	if strings.Contains(plainView(m), "copy remote") {
