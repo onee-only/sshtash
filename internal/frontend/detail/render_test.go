@@ -5,7 +5,6 @@ package detail
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"image/color"
 	"strings"
@@ -16,87 +15,147 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/go-git/go-billy/v6"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/readme"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
-// TestReadmeRendersInBackground checks the README is rendered by a command,
-// with a note in its place until the rendering arrives, and that a rendering
-// no longer wanted is dropped.
-func TestReadmeRendersInBackground(t *testing.T) {
-	m := newFileTreeModel(t)
-	shown := m.readmeView()
-	m.readmeKey, m.readmeDoing = renderKey{}, renderKey{} // as if just loaded
-
-	if !strings.Contains(plainView(m), "Rendering…") {
-		t.Errorf("no note while the README renders:\n%s", plainView(m))
-	}
-	m, cmd := m.Update(nil)
-	if cmd == nil || m.readmeDoing != m.readmeWant() {
-		t.Fatalf("no render started: cmd %v, doing %+v", cmd != nil, m.readmeDoing)
-	}
-	if _, again := m.Update(nil); again != nil {
-		t.Error("a second render started while the first runs")
-	}
-
-	stale := cmd().(readmeRenderedMsg)
-	stale.key.width++
-	stale.out = "stale"
-	if m, _ = m.Update(stale); m.readmeKey == stale.key || strings.Contains(m.readmeView(), "stale") {
-		t.Error("a rendering at another width was shown")
-	}
-	if m = drive.Run(m, cmd); m.readmeKey != m.readmeWant() || m.readmeView() != shown {
-		t.Error("the rendering did not arrive")
+// readmes has a README in its first commit, none in the second, and
+// another in the third, its tip. first and second are the first two
+// commits.
+func readmes(first, second *string) fixture {
+	return func(fs billy.Filesystem) error {
+		b := git_util.NewBareRepo(fs, "repo").Write("README.md", "# first readme\n").Write("a.txt", "a\n").Commit("first")
+		*first = b.Head().String()
+		b.Remove("README.md").Commit("no readme")
+		*second = b.Head().String()
+		return b.Write("README.md", "# third readme\n").Commit("third").Err()
 	}
 }
 
-// TestReadmeKeepsScrollOnResize scrolls a long README and checks that a
-// resize re-wraps it at the new width without jumping back to the top.
-func TestReadmeKeepsScrollOnResize(t *testing.T) {
+// TestReadmeFollowsRevision moves between revisions and checks the README
+// shown is the pinned revision's, and the tab is left for Code on one
+// without a README.
+func TestReadmeFollowsRevision(t *testing.T) {
+	var first, second string
+	m := newModel(t, readmes(&first, &second), metadata.Repo{Name: "readmes", Path: "repo"})
+	if !strings.Contains(plainView(m), "third readme") {
+		t.Fatalf("the tip's README is not shown:\n%s", plainView(m))
+	}
+	if m = typeHash(m, first[:8]); m.tab != tabReadme || !strings.Contains(plainView(m), "first readme") {
+		t.Errorf("at the first commit:\n%s", plainView(m))
+	}
+	if m = drive.Press(m, "esc"); !strings.Contains(plainView(m), "third readme") {
+		t.Errorf("back at the tip:\n%s", plainView(m))
+	}
+	if m = typeHash(m, second[:8]); m.tab != tabCode || m.showReadme() {
+		t.Errorf("without a README: tab %d, README offered %v", m.tab, m.showReadme())
+	}
+	// From the Code tab too, which does not show the README.
+	m = drive.Press(m, "esc")
+	if m = typeHash(switchTo(m, tabCode), second[:8]); m.showReadme() {
+		t.Error("without a README, from the Code tab: README offered")
+	}
+}
+
+// TestReadmeOfferedWhileResolving checks the README tab is offered while
+// a branch resolves, even when the revision left had no README.
+func TestReadmeOfferedWhileResolving(t *testing.T) {
+	var first, second string
+	m := newModel(t, readmes(&first, &second), metadata.Repo{Name: "readmes", Path: "repo"})
+	m = typeHash(m, second[:8])
+	m, cmd := pickWhere(t, drive.Press(m, "b"), isBranch).Update(drive.Key("enter"))
+	picked := drive.Replies(cmd) // the pick, not the resolution it starts
+	if len(picked) != 1 {
+		t.Fatalf("enter in the picker yielded %v", picked)
+	}
+	if m, _ = m.Update(picked[0]); m.rev != "" || !m.showReadme() {
+		t.Errorf("resolving %q: README offered %v", m.rev, m.showReadme())
+	}
+}
+
+// TestStaleReadmeAbsence checks that a revision's lack of a README, told
+// after another revision is pinned, does not move that one off its README.
+func TestStaleReadmeAbsence(t *testing.T) {
+	var first, second string
+	m := newModel(t, readmes(&first, &second), metadata.Repo{Name: "readmes", Path: "repo"})
+	m = typeHash(m, first[:8])
+	for _, r := range "b:" + second[:8] {
+		m = drive.Press(m, string(r))
+	}
+	m, cmd := m.Update(drive.Key("enter"))
+	var absent []tea.Msg
+	for queue := drive.Replies(cmd); len(queue) > 0; queue = queue[1:] {
+		if _, ok := queue[0].(readme.AbsentMsg); ok {
+			absent = append(absent, queue[0])
+			continue
+		}
+		var next tea.Cmd
+		m, next = m.Update(queue[0])
+		queue = append(queue, drive.Replies(next)...)
+	}
+	if len(absent) != 1 || m.showReadme() {
+		t.Fatalf("at the second commit: told %v, README offered %v", absent, m.showReadme())
+	}
+	m = drive.Press(m, "esc") // back to the first commit, on its README
+	if m = drive.Send(m, absent[0]); m.tab != tabReadme || !strings.Contains(plainView(m), "first readme") {
+		t.Errorf("the second commit's absence moved the first off its README: tab %d\n%s", m.tab, plainView(m))
+	}
+}
+
+// TestReadmeFollowsScreen checks the README is rendered at the screen's
+// width, kept in place while it re-renders after a resize, and scrolled by
+// keys.
+func TestReadmeFollowsScreen(t *testing.T) {
 	var long strings.Builder
-	long.WriteString("# long\n\n")
+	long.WriteString("# long\n\n" + strings.Repeat("word ", 60) + "\n\n")
 	for i := range 200 {
 		fmt.Fprintf(&long, "paragraph %d\n\n", i)
 	}
 	m := newModel(t, func(fs billy.Filesystem) error {
 		return git_util.NewBareRepo(fs, "repo").Write("README.md", long.String()).Commit("docs").Err()
 	}, metadata.Repo{Name: "long", Path: "repo"})
-
-	top := plainView(m)
-	for range 50 {
-		m = drive.Press(m, "j")
+	if widest(m.readme.View()) <= 60 {
+		t.Fatalf("at 100 columns the README is at most 60 wide:\n%s", plainView(m))
 	}
-	if m.readme.YOffset() == 0 {
-		t.Fatal("README did not scroll")
+	m = drive.Press(m, "j", "j", "j", "j", "j", "j", "j", "j", "j", "j")
+	if strings.Contains(plainView(m), "word") {
+		t.Fatalf("the README did not scroll:\n%s", plainView(m))
 	}
-	if want := strings.TrimSpace(ansi.Strip(m.readmeLines[m.readme.YOffset()])); plainView(m) == top || !strings.Contains(plainView(m), want) {
-		t.Fatalf("the view did not follow the scroll to %q:\n%s", want, plainView(m))
-	}
-	m, cmd := m.Update(tea.WindowSizeMsg{Width: 90, Height: 30})
+	m, cmd := m.Update(tea.WindowSizeMsg{Width: 60, Height: 30})
 	if !strings.Contains(plainView(m), "paragraph") {
 		t.Errorf("the README was not kept on screen while it re-renders:\n%s", plainView(m))
 	}
-	if m = drive.Run(m, cmd); m.readmeKey.width != 88 {
-		t.Errorf("README rendered at width %d, want 88", m.readmeKey.width)
+	if m = drive.Run(m, cmd); strings.Contains(plainView(m), "word") {
+		t.Errorf("the resize scrolled back to the top:\n%s", plainView(m))
 	}
-	if m.readme.YOffset() == 0 {
-		t.Error("resize scrolled the README back to the top")
+	for range 30 {
+		m = drive.Press(m, "k")
 	}
+	if !strings.Contains(plainView(m), "word") || widest(m.readme.View()) > 60 {
+		t.Errorf("not at 60 columns:\n%s", plainView(m))
+	}
+}
+
+// widest is the width of the widest line of s.
+func widest(s string) int {
+	w := 0
+	for _, l := range strings.Split(s, "\n") {
+		w = max(w, ansi.StringWidth(strings.TrimRight(ansi.Strip(l), " ")))
+	}
+	return w
 }
 
 // TestBackgroundChangeRestyles checks a newly reported background re-renders
 // the README in the matching style.
 func TestBackgroundChangeRestyles(t *testing.T) {
 	m := newFileTreeModel(t)
-	dark := m.readmeView()
+	dark := m.readme.View()
 	m, cmd := m.Update(tea.BackgroundColorMsg{Color: color.White})
-	if m = drive.Run(m, cmd); m.readmeKey.dark || m.readmeView() == dark {
-		t.Errorf("README not re-rendered for a light background (key %+v)", m.readmeKey)
-	}
-	if ansi.Strip(m.readmeView()) != ansi.Strip(dark) {
-		t.Error("the light rendering has different text")
+	if m = drive.Run(m, cmd); m.readme.View() == dark || ansi.Strip(m.readme.View()) != ansi.Strip(dark) {
+		t.Error("README not re-rendered for a light background, or with other text")
 	}
 }
 
@@ -110,12 +169,14 @@ func TestLoadsStopWithTheScreen(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			session, endSession := context.WithCancel(t.Context())
 			defer endSession()
-			m := newModelIn(t, session, builder(git_util.FileTree), metadata.Repo{Name: "file-tree", Path: "repo"})
-			load := m.loadReadmeCmd()
+			var first, second string
+			m := newModelIn(t, session, readmes(&first, &second), metadata.Repo{Name: "readmes", Path: "repo"})
+			var load tea.Cmd
+			m.readme, load = m.readme.Load(m.git, first)
 
 			end(&m, endSession)
-			if msg := load().(readmeLoadedMsg); !errors.Is(msg.err, context.Canceled) {
-				t.Errorf("the README load found %v, %v; want context.Canceled", msg.found, msg.err)
+			if m.readme, _ = m.readme.Update(load()); !strings.Contains(ansi.Strip(m.readme.View()), context.Canceled.Error()) {
+				t.Errorf("the README load did not give up:\n%s", ansi.Strip(m.readme.View()))
 			}
 		})
 	}

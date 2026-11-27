@@ -11,6 +11,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/file"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/history"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/picker"
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/readme"
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
@@ -48,6 +49,7 @@ type styles struct {
 
 	history history.Styles
 	code    code.Styles
+	readme  readme.Styles
 
 	keys keyhint.Styles // the key hints line
 	dim  lipgloss.Style // muted helper text (empty states, errors)
@@ -137,6 +139,7 @@ func defaultStyles() styles {
 		FindQuery: lipgloss.NewStyle().
 			Foreground(palette.Bright),
 	}
+	s.readme = readme.Styles{Note: s.dim}
 	s.code = code.Styles{Note: s.dim, Cursor: s.cursor, Dir: s.entryDir, File: s.entryFile}
 	s.history = history.Styles{
 		Note: s.dim, Cursor: s.cursor, Hash: s.hash, Subject: s.subject, Date: s.entryDate,

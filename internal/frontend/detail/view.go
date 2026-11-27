@@ -159,16 +159,7 @@ func (m Model) contentView(height int) string {
 	case tabHistory:
 		return text.Fit(m.history.View(), height)
 	default:
-		if m.readmeRev != m.rev {
-			return text.Fit(m.styles.dim.Render("Loading…"), height)
-		}
-		if note, ok := m.readmeNote(); ok {
-			return text.Fit(note, height)
-		}
-		if m.readmeKey.id != m.rev {
-			return text.Fit(m.styles.dim.Render("Rendering…"), height)
-		}
-		return text.Fit(m.readmeView(), height)
+		return text.Fit(m.readme.View(), height)
 	}
 }
 

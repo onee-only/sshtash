@@ -8,7 +8,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/git"
 )
 
@@ -31,17 +30,10 @@ func track(slot *uint64) uint64 {
 // requests holds the id of the latest request of each kind.
 type requests struct {
 	open, head, refs, commit uint64
-	rev                      revRequests
 }
 
-// revRequests are the loads for the pinned revision, forgotten together when
-// another revision is pinned.
-type revRequests struct {
-	readme uint64
-}
-
-// Loaded-data messages. Each carries its request id, plus the revision (and
-// directory) it was produced for so the reply can be cached under it.
+// Loaded-data messages. Each carries its request id, so a reply to a request
+// made since is dropped.
 type (
 	openedMsg struct {
 		id  uint64
@@ -63,14 +55,6 @@ type (
 		id     uint64
 		commit *git.Commit
 		err    error
-	}
-	readmeLoadedMsg struct {
-		id    uint64
-		rev   string
-		found bool
-		name  string
-		raw   string
-		err   error
 	}
 )
 
@@ -119,15 +103,5 @@ func (m *Model) resolveCmd(full string) tea.Cmd {
 	return func() tea.Msg {
 		c, err := g.Commit(ctx, full)
 		return commitLoadedMsg{id: id, commit: c, err: err}
-	}
-}
-
-// loadReadmeCmd finds and loads the revision's README markdown, if any.
-func (m *Model) loadReadmeCmd() tea.Cmd {
-	id := track(&m.req.rev.readme)
-	ctx, g, rev := m.ctx, m.git, m.rev
-	return func() tea.Msg {
-		readme, err := browse.ReadReadme(ctx, g, rev)
-		return readmeLoadedMsg{id: id, rev: rev, found: readme.Name != "", name: readme.Name, raw: readme.Raw, err: err}
 	}
 }

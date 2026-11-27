@@ -150,14 +150,8 @@ func TestHeaderShowsNameAndDescription(t *testing.T) {
 
 func TestReadmeRendered(t *testing.T) {
 	m := newFileTreeModel(t)
-	if m.rev == "" || m.readmeRev != m.rev {
-		t.Fatalf("README not loaded for the pinned revision %q (loaded for %q)", m.rev, m.readmeRev)
-	}
-	if !m.readmeFound {
-		t.Fatal("README not found for FileTree fixture, which has README.md")
-	}
-	if plain := ansi.Strip(m.readmeView()); !strings.Contains(plain, "tree fixture") {
-		t.Errorf("rendered README missing heading text; got:\n%s", plain)
+	if plain := plainView(m); m.tab != tabReadme || !strings.Contains(plain, "tree fixture") || strings.Contains(plain, "# ") {
+		t.Errorf("README not shown rendered; got:\n%s", plain)
 	}
 }
 

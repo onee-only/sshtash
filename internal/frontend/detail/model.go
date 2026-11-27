@@ -29,7 +29,6 @@ import (
 	"context"
 	"errors"
 
-	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
@@ -38,6 +37,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/file"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/history"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/picker"
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/readme"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
@@ -129,17 +129,8 @@ type Model struct {
 	// Previous revisions, most recent last (see revState).
 	back []revState
 
-	// README tab: raw Markdown, rendered in the background (see markdown.go)
-	// into readmeLines. The viewport holds the same lines, for scrolling.
-	readme      viewport.Model
-	readmeLines []string
-	readmeRaw   string
-	readmeName  string
-	readmeRev   string // rev the README was loaded for ("" = not loaded)
-	readmeFound bool
-	readmeErr   error
-	readmeKey   renderKey // what the viewport shows
-	readmeDoing renderKey // the render in flight
+	// README tab: the revision's README, rendered.
+	readme readme.Model
 
 	// Code tab: a directory of the pinned revision's tree.
 	code code.Model
@@ -176,7 +167,7 @@ func New(ctx context.Context, repo metadata.Repo, open Opener, remoteAddr string
 		remoteAddr: remoteAddr,
 		dark:       dark,
 		styles:     defaultStyles(),
-		readme:     viewport.New(),
+		readme:     readme.New(ctx, defaultStyles().readme).SetDark(dark),
 		file:       file.New(ctx, defaultStyles().file).SetDark(dark),
 		diff:       diff.New(ctx, defaultStyles().diff),
 		picker:     picker.New(ctx, defaultStyles().picker),
@@ -222,6 +213,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	case tea.BackgroundColorMsg:
 		m.dark = msg.IsDark()
 		m.file = m.file.SetDark(m.dark)
+		m.readme = m.readme.SetDark(m.dark)
 		return m, nil
 
 	case openedMsg:
@@ -274,14 +266,10 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.rev = msg.commit.Hash
 		return m, m.loadPinned()
 
-	case readmeLoadedMsg:
-		if msg.id != m.req.rev.readme {
-			return m, nil
-		}
-		m.applyReadme(msg)
-		// If this revision has no README, its tab disappears; leave it
-		// for the Code tab if it was active.
-		if !m.readmeFound && m.tab == tabReadme {
+	case readme.AbsentMsg:
+		// The revision has no README, so its tab disappears; leave it for
+		// the Code tab if it was active.
+		if msg.Rev == m.rev && m.tab == tabReadme {
 			return m.switchTab(tabCode)
 		}
 		return m, nil
@@ -326,10 +314,6 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.fileNotice = msg.Text
 		return m, nil
 
-	case readmeRenderedMsg:
-		m.applyReadmeRender(msg)
-		return m, nil
-
 	case history.OpenMsg:
 		m, cmd := m.jumpTo(git.CommitRef(msg.Commit))
 		m.tab = tabCode
@@ -354,13 +338,14 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	// The rest is the components': pastes into the picker's hash box or
 	// the file's find, and the replies to their jobs.
-	var pick, dif, fil, hist, cod tea.Cmd
+	var pick, dif, fil, hist, cod, rdm tea.Cmd
+	m.readme, rdm = m.readme.Update(msg)
 	m.picker, pick = m.picker.Update(msg)
 	m.diff, dif = m.diff.Update(msg)
 	m.file, fil = m.file.Update(msg)
 	m.history, hist = m.history.Update(msg)
 	m.code, cod = m.code.Update(msg)
-	return m, tea.Batch(pick, dif, fil, hist, cod)
+	return m, tea.Batch(rdm, pick, dif, fil, hist, cod)
 }
 
 // fallbackRef selects the first branch (or, without branches, the first tag)
@@ -590,25 +575,21 @@ func (m Model) pin(ref git.Ref, rev string) (Model, tea.Cmd) {
 		m.code = m.code.Show(dir, "")
 	}
 	m.code = m.code.Reset()
+	m.readme = m.readme.Reset()
 	m.file = m.file.Unload()
 	m.history = m.history.Reset()
 	m.ref = ref
 	m.rev = ""
 	m.tipCommit, m.tipErr = nil, nil
-	// Replies still in flight were requested for the previous revision.
-	m.req.rev = revRequests{}
 	return m, m.resolveCmd(rev)
 }
 
 // loadPinned starts the loads for a freshly pinned revision: the README (so
 // the tab bar knows whether to offer it) and the active tab's content.
 func (m *Model) loadPinned() tea.Cmd {
-	var cmds []tea.Cmd
-	if m.tab != tabReadme && m.readmeRev != m.rev {
-		cmds = append(cmds, m.loadReadmeCmd())
-	}
-	cmds = append(cmds, m.ensureTabLoaded())
-	return tea.Batch(cmds...)
+	var cmd tea.Cmd
+	m.readme, cmd = m.readme.Load(m.git, m.rev)
+	return tea.Batch(cmd, m.ensureTabLoaded())
 }
 
 // cycleTab moves to the next (delta +1) or previous (delta -1) visible tab,
@@ -637,7 +618,7 @@ func (m Model) switchTab(t tab) (Model, tea.Cmd) {
 // a load has confirmed the pinned revision has no README, so the default
 // README tab does not flicker away while it loads.
 func (m Model) showReadme() bool {
-	return m.readmeRev != m.rev || m.rev == "" || m.readmeFound
+	return !m.readme.Absent()
 }
 
 // visibleTabs is the ordered list of tabs to show. README is dropped when the
@@ -691,9 +672,9 @@ func (m *Model) ensureTabLoaded() tea.Cmd {
 	}
 	switch m.tab {
 	case tabReadme:
-		if m.readmeRev != m.rev {
-			return m.loadReadmeCmd()
-		}
+		var cmd tea.Cmd
+		m.readme, cmd = m.readme.Load(m.git, m.rev)
+		return cmd
 	case tabCode:
 		var cmd tea.Cmd
 		m.code, cmd = m.code.Load(m.git, m.rev)
@@ -719,8 +700,7 @@ func (m *Model) layout() {
 	top := lipgloss.Height(m.header) + 2 + lipgloss.Height(m.controlRow()) + lipgloss.Height(m.tabBarOrFile())
 	// One blank line above and below the content, and the footer.
 	m.contentH = max(m.height-top-lipgloss.Height(m.footerView())-2, 1)
-	m.readme.SetWidth(m.width)
-	m.readme.SetHeight(m.contentH)
+	m.readme = m.readme.SetSize(m.width, m.contentH)
 	m.file = m.file.SetSize(m.maxWidth(), m.contentH)
 	m.diff = m.diff.SetSize(m.maxWidth(), m.contentH)
 	m.history = m.history.SetSize(m.maxWidth(), m.contentH)
