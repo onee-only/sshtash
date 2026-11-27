@@ -10,13 +10,11 @@ package hello
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
@@ -28,29 +26,13 @@ type DoneMsg struct{}
 
 // Model is the TTY diagnostics screen.
 type Model struct {
-	term   string
 	width  int
 	height int
 
-	// background, colorProfile and version are filled in asynchronously once
-	// the terminal answers the queries issued in Init.
-	background   string
-	colorProfile string
-	version      string
-
-	// Capability probes, resolved asynchronously. graphics/keyboard are
-	// decided when the primary device attributes report arrives (the sentinel
-	// that follows the capability queries); sync is decided by the mode report.
-	// Empty means still pending. Hyperlink support has no query and is derived
-	// from the terminal name in View (see hyperlinkSupport).
-	graphics string // "OK (kitty)" | "OK (sixel)" | "NO SUPPORT"
-	keyboard string // "OK" | "NO SUPPORT"
-	sync     string // "OK" | "NO SUPPORT"
-
-	// kittyGraphics/kittyKeyboard record whether the terminal answered the
-	// respective query before the device-attributes sentinel.
-	kittyGraphics bool
-	kittyKeyboard bool
+	// probes is what the terminal has answered so far (see Init); TERM
+	// starts as the value known up front. Hyperlink support has no query
+	// and is guessed from the terminal's names (see hyperlinks).
+	probes probes
 
 	styles styles
 }
@@ -80,7 +62,7 @@ func defaultStyles() styles {
 // front (e.g. from the SSH PTY); they are refined by terminal queries and
 // resize events.
 func New(term string, width, height int) Model {
-	return Model{term: term, width: width, height: height, styles: defaultStyles()}
+	return Model{width: width, height: height, probes: probes{term: term}, styles: defaultStyles()}
 }
 
 // Init issues the terminal capability queries. Their answers arrive later as
@@ -105,53 +87,11 @@ func (m Model) Init() tea.Cmd {
 
 // Update handles terminal query answers, resizes, and the enter key.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
+	if p, ok := m.probes.observe(msg); ok {
+		m.probes = p
+		return m, nil
+	}
 	switch msg := msg.(type) {
-	case tea.ColorProfileMsg:
-		m.colorProfile = msg.String()
-	case tea.BackgroundColorMsg:
-		if msg.IsDark() {
-			m.background = "dark"
-		} else {
-			m.background = "light"
-		}
-	case tea.EnvMsg:
-		// The TERM known at construction is empty in local mode (and merely the
-		// pty-req value over SSH); the environment Bubble Tea reports at startup
-		// is the authoritative value in both transports.
-		if term := msg.Getenv("TERM"); term != "" {
-			m.term = term
-		}
-	case tea.TerminalVersionMsg:
-		m.version = msg.Name
-	case uv.KittyGraphicsEvent:
-		// The terminal answered the Kitty graphics query: it speaks the Kitty
-		// graphics protocol.
-		m.kittyGraphics = true
-	case tea.KeyboardEnhancementsMsg:
-		// The terminal answered the Kitty keyboard query.
-		m.kittyKeyboard = true
-		m.keyboard = "OK"
-	case uv.PrimaryDeviceAttributesEvent:
-		// Sentinel: every probe sent before DA1 has now had its chance to reply.
-		switch {
-		case m.kittyGraphics:
-			m.graphics = "OK (kitty)"
-		case slices.Contains(msg, 4): // DA1 attribute 4 == Sixel graphics.
-			m.graphics = "OK (sixel)"
-		default:
-			m.graphics = "NO SUPPORT"
-		}
-		if !m.kittyKeyboard {
-			m.keyboard = "NO SUPPORT"
-		}
-	case tea.ModeReportMsg:
-		if msg.Mode == ansi.ModeSynchronizedOutput {
-			if msg.Value.IsNotRecognized() {
-				m.sync = "NO SUPPORT"
-			} else {
-				m.sync = "OK"
-			}
-		}
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
@@ -168,7 +108,8 @@ const pending = "(querying…)"
 
 // View renders the diagnostics table.
 func (m Model) View() string {
-	term := m.term
+	p := m.probes
+	term := p.term
 	if term == "" {
 		term = m.styles.pending.Render("(unknown)")
 	} else {
@@ -176,25 +117,25 @@ func (m Model) View() string {
 	}
 	// The terminal's self-reported name/version rides alongside TERM as a dim,
 	// secondary detail, e.g. "xterm-ghostty (ghostty 1.3.0)".
-	if m.version != "" {
-		term += " " + m.styles.key.Render("("+m.version+")")
+	if p.version != "" {
+		term += " " + m.styles.key.Render("("+p.version+")")
 	}
 
 	lines := []string{m.styles.title.Render("TTY diagnostics"), ""}
 	lines = append(lines, m.table(
 		"Terminal", term,
 		"Size", m.styles.value.Render(fmt.Sprintf("%d×%d", m.width, m.height)),
-		"Background", m.queried(m.background),
-		"Color profile", m.queried(m.colorProfile),
+		"Background", m.queried(p.background),
+		"Color profile", m.queried(p.colorProfile),
 	)...)
 	lines = append(lines, "", "  "+m.styles.key.Render("Color Palette"))
 	lines = append(lines, m.paletteView()...)
 	lines = append(lines, "", "  "+m.styles.key.Render("Capabilities"))
 	lines = append(lines, m.table(
-		"Graphics", m.capValue(m.graphics),
-		"Keyboard", m.capValue(m.keyboard),
-		"Sync output", m.capValue(m.sync),
-		"Hyperlink", m.capValue(m.hyperlinkSupport()),
+		"Graphics", m.capValue(p.graphics),
+		"Keyboard", m.capValue(p.keyboard),
+		"Sync output", m.capValue(p.sync),
+		"Hyperlink", m.capValue(hyperlinks(p.version, p.term)),
 	)...)
 	lines = append(lines, "", m.styles.hint.Render("  Press enter or space to continue, esc or q to quit."))
 
@@ -225,35 +166,11 @@ func (m Model) capValue(v string) string {
 	switch {
 	case v == "":
 		return m.styles.pending.Render(pending)
-	case strings.HasPrefix(v, "OK"):
+	case strings.HasPrefix(v, supported):
 		return m.styles.supported.Render(v)
 	default:
 		return m.styles.key.Render(v)
 	}
-}
-
-// hyperlinkSupport guesses OSC 8 hyperlink support from the terminal name.
-// Unlike graphics, keyboard or clipboard, OSC 8 has no query sequence to probe,
-// so this is a best-effort allowlist of terminals known to render hyperlinks,
-// matched against the self-reported version string and TERM. A terminal absent
-// from the list is reported unsupported even if it actually renders them, and a
-// terminal whose name is not yet known reads as still pending.
-func (m Model) hyperlinkSupport() string {
-	name := strings.ToLower(m.version + " " + m.term)
-	if strings.TrimSpace(name) == "" {
-		return ""
-	}
-	known := []string{
-		"kitty", "ghostty", "wezterm", "iterm", "foot", "konsole",
-		"rio", "contour", "vte", "gnome", "alacritty", "hyper",
-		"mintty", "wsltty", "tabby", "rxvt-unicode",
-	}
-	for _, k := range known {
-		if strings.Contains(name, k) {
-			return "OK"
-		}
-	}
-	return "NO SUPPORT"
 }
 
 // paletteView renders the 16 ANSI colors as a fastfetch-style swatch: the eight
