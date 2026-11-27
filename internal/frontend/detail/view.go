@@ -38,13 +38,21 @@ func (m Model) View() string {
 
 // uninitializedView replaces everything below the description (the control
 // row, tabs and content) with a notice, for a repository with no commits and
-// no refs.
+// no refs. With the Manage tab offered, the tab bar stays, the notice in
+// place of the Code tab.
 func (m Model) uninitializedView() string {
 	header := m.headerView()
 	hints := m.footerView()
 	h := max(m.height-lipgloss.Height(header)-lipgloss.Height(hints)-2, 1)
 	note := m.styles.dim.Render("This repository is not initialized.")
-	return stack(header, "", text.Fit(note, h), "", hints)
+	if !m.manage.Available() {
+		return stack(header, "", text.Fit(note, h), "", hints)
+	}
+	if m.tab == tabManage {
+		note = m.manage.View()
+	}
+	h = max(h-tabBarHeight-1, 1)
+	return stack(header, "", m.tabBar(), "", text.Fit(note, h), "", hints)
 }
 
 // topView stacks the header, control row and tab bar.
@@ -174,6 +182,8 @@ func (m Model) contentView(height int) string {
 		return text.Fit(m.code.View(), height)
 	case tabHistory:
 		return text.Fit(m.history.View(), height)
+	case tabManage:
+		return text.Fit(m.manage.View(), height)
 	default:
 		return text.Fit(m.readme.View(), height)
 	}
@@ -229,14 +239,26 @@ func (m Model) hints() []keyhint.Binding {
 		}
 		return m.file.Hints(extra...)
 	}
+	if m.onManage() && m.manage.Typing() {
+		return m.manage.Hints()
+	}
 	var hints []keyhint.Binding
 	if m.uninitialized() {
+		if m.manage.Available() {
+			hints = append(hints, keyhint.Bind("tab", "switch"))
+		}
+		if m.onManage() {
+			hints = append(hints, m.manage.Hints()...)
+		}
 		if m.remoteAddr != "" {
 			hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(1))
 		}
 		return append(hints, keyhint.Bind("esc/q", "back"))
 	}
 	hints = []keyhint.Binding{keyhint.Bind("tab", "switch"), keyhint.Bind("b", "branch/tag").Dropped(3)}
+	if m.onManage() {
+		hints = append(hints, m.manage.Hints()...)
+	}
 	if m.tab == tabCode {
 		hints = append(hints, m.code.Hints()...)
 	}

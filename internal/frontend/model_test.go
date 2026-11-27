@@ -4,6 +4,8 @@
 package frontend
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -30,6 +32,13 @@ func openStub(t *testing.T) Model {
 // it returns.
 func openManaged(t *testing.T) (Model, *repos.Manager) {
 	t.Helper()
+	return openManagedWith(t, func(m *repos.Manager) Manager { return m })
+}
+
+// openManagedWith is openManaged changing the catalog through wrap's
+// Manager, around the real one.
+func openManagedWith(t *testing.T, wrap func(*repos.Manager) Manager) (Model, *repos.Manager) {
+	t.Helper()
 	fs, store, err := stub.Build()
 	if err != nil {
 		t.Fatalf("stub: %v", err)
@@ -40,7 +49,10 @@ func openManaged(t *testing.T) (Model, *repos.Manager) {
 		Context: t.Context(),
 		Repos:   svc,
 		Open:    func(r metadata.Repo) (detail.Git, error) { return git.Open(fs, r.Path) },
-		Manage:  manage,
+		Manage:  wrap(manage),
+		RemoteAddr: func(r metadata.Repo) string {
+			return "ssh://example/" + r.Name + ".git"
+		},
 	})
 	tm := drive.Run(tea.Model(m), m.Init())
 	tm = drive.Send(tm, tea.WindowSizeMsg{Width: 100, Height: 30})
@@ -144,5 +156,73 @@ func TestBackRelists(t *testing.T) {
 	}
 	if m = drive.Press(tea.Model(m), "q").(Model); !strings.Contains(plain(m), "made-meanwhile") {
 		t.Errorf("after leaving the detail screen the index is not listed again:\n%s", plain(m))
+	}
+}
+
+// createAndOpen creates the repository name on the index and opens it, on
+// its Manage tab.
+func createAndOpen(t *testing.T, name string) Model {
+	t.Helper()
+	m, _ := openManaged(t)
+	return createIn(t, m, name)
+}
+
+// createIn is createAndOpen on m.
+func createIn(t *testing.T, m Model, name string) Model {
+	t.Helper()
+	tm := drive.Press(typeText(drive.Press(tea.Model(m), "n"), name), "enter", "tab")
+	if m = tm.(Model); m.screen != screenDetail || !strings.Contains(plain(m), "Deleting a repository") {
+		t.Fatalf("screen %d, view:\n%s", m.screen, plain(m))
+	}
+	return m
+}
+
+// TestRenameFollowsAddress checks a rename on the Manage tab gives the
+// detail screen the new name's clone address, and is listed on the way
+// back.
+func TestRenameFollowsAddress(t *testing.T) {
+	tm := tea.Model(createAndOpen(t, "named"))
+	tm = drive.Press(typeText(drive.Press(tm, "e"), "-2"), "enter")
+	_, cmd := tm.Update(drive.Key("c"))
+	if cmd == nil || !strings.Contains(fmt.Sprint(cmd()), "ssh://example/named-2.git") {
+		t.Errorf("c after the rename did not copy the new address")
+	}
+	if tm = drive.Press(tm, "q", ":"); !strings.Contains(plain(drive.Press(typeText(tm, "named"), "enter")), "named-2") {
+		t.Errorf("the renamed repository is not listed:\n%s", plain(tm))
+	}
+}
+
+// TestDeleteReturnsToIndex checks a deletion on the Manage tab returns to
+// the index, which says so and no longer lists it.
+func TestDeleteReturnsToIndex(t *testing.T) {
+	tm := tea.Model(createAndOpen(t, "doomed"))
+	tm = drive.Press(typeText(drive.Press(tm, "D"), "doomed"), "enter")
+	m := tm.(Model)
+	if m.screen != screenIndex || !strings.Contains(plain(m), "Deleted doomed.") {
+		t.Fatalf("screen %d, view:\n%s", m.screen, plain(m))
+	}
+	if strings.Contains(strings.ReplaceAll(plain(m), "Deleted doomed.", ""), "doomed") {
+		t.Errorf("the deleted repository is still listed:\n%s", plain(m))
+	}
+}
+
+// leavingStorage deletes from the catalog but reports the storage left.
+type leavingStorage struct{ *repos.Manager }
+
+func (l leavingStorage) Delete(ctx context.Context, name string) error {
+	if err := l.Manager.Delete(ctx, name); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: disk", repos.ErrStorageLeft)
+}
+
+// TestDeleteStorageLeft checks the index says when a deleted repository's
+// storage stayed.
+func TestDeleteStorageLeft(t *testing.T) {
+	m, _ := openManagedWith(t, func(m *repos.Manager) Manager { return leavingStorage{m} })
+	tm := tea.Model(createIn(t, m, "stuck"))
+	tm = drive.Press(typeText(drive.Press(tm, "D"), "stuck"), "enter")
+	if m = tm.(Model); m.screen != screenIndex || !strings.Contains(plain(m), "Deleted stuck, but its storage could not be removed.") {
+		t.Errorf("screen %d, view:\n%s", m.screen, plain(m))
 	}
 }

@@ -196,7 +196,7 @@ func TestEmptyRepository(t *testing.T) {
 			t.Errorf("uninitialized view still shows the %s tab:\n%s", tab, plain)
 		}
 	}
-	if m = drive.Press(m, "tab", "b"); m.picker.IsOpen() || m.tab != tabReadme {
+	if m = drive.Press(m, "tab", "b"); m.picker.IsOpen() || m.tab != tabCode {
 		t.Errorf("keys acted on an uninitialized repository: tab=%d picker=%v", m.tab, m.picker.IsOpen())
 	}
 }

@@ -50,8 +50,9 @@ type Options struct {
 	// offered.
 	RemoteAddr func(repo metadata.Repo) string
 
-	// Manage changes the catalog: repositories are created on the index
-	// screen ("n"). When nil, the catalog is only browsed.
+	// Manage creates, updates and deletes repositories: on the index screen
+	// ("n") and on the detail screen's Manage tab. When nil, the catalog
+	// is only browsed.
 	Manage Manager
 }
 
@@ -106,6 +107,7 @@ type Model struct {
 	// disables the detail screen.
 	open       detail.Opener
 	remoteAddr func(repo metadata.Repo) string
+	manage     Manager // changes the catalog; nil when it is only browsed
 
 	// dark is the terminal background as last reported (assumed dark until
 	// the terminal answers), passed to a detail screen when it opens.
@@ -140,6 +142,7 @@ func New(opts Options) Model {
 		hello:      hello.New(opts.Term, opts.Width, opts.Height),
 		index:      index.New(loader).WithCreator(create),
 		open:       opts.Open,
+		manage:     opts.Manage,
 		remoteAddr: opts.RemoteAddr,
 		dark:       true,
 		tooSmall:   lipgloss.NewStyle().Foreground(palette.Red).Align(lipgloss.Center),
@@ -197,6 +200,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.index, cmd = m.index.Refresh()
 		return m, cmd
+
+	case detail.UpdatedMsg:
+		// Renamed perhaps: the clone address follows the name.
+		m.detail = m.detail.SetRemoteAddr(m.addrOf(msg.Repo))
+		return m, nil
+
+	case detail.DeletedMsg:
+		m.screen = screenIndex
+		m.detail = detail.Model{}
+		notice := "Deleted " + msg.Repo.Name + "."
+		if msg.Err != nil {
+			notice = "Deleted " + msg.Repo.Name + ", but its storage could not be removed."
+		}
+		var cmd tea.Cmd
+		m.index, cmd = m.index.SetNotice(notice).Refresh()
+		return m, cmd
 	}
 
 	return m.updateActive(msg)
@@ -209,14 +228,21 @@ func (m Model) openDetail(repo metadata.Repo) (tea.Model, tea.Cmd) {
 	if m.open == nil {
 		return m, nil
 	}
-	var addr string
-	if m.remoteAddr != nil {
-		addr = m.remoteAddr(repo)
+	m.detail = detail.New(m.ctx, repo, m.open, m.addrOf(repo), m.dark)
+	if m.manage != nil {
+		m.detail = m.detail.WithEditor(m.manage)
 	}
-	m.detail = detail.New(m.ctx, repo, m.open, addr, m.dark)
 	m.detail.SetSize(m.width, m.height)
 	m.screen = screenDetail
 	return m, m.detail.Init()
+}
+
+// addrOf is repo's clone address, "" when unknown.
+func (m Model) addrOf(repo metadata.Repo) string {
+	if m.remoteAddr == nil {
+		return ""
+	}
+	return m.remoteAddr(repo)
 }
 
 // handleResize records the new size and forwards it to every screen that

@@ -6,10 +6,12 @@ package detail
 import (
 	"charm.land/lipgloss/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/components/repoform"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/code"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/diff"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/file"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/history"
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/manage"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/picker"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/readme"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
@@ -49,6 +51,7 @@ type styles struct {
 
 	history history.Styles
 	code    code.Styles
+	manage  manage.Styles
 	readme  readme.Styles
 
 	keys keyhint.Styles // the key hints line
@@ -168,6 +171,18 @@ func defaultStyles() styles {
 			Foreground(palette.Bright).
 			Background(accent),
 		Note: s.dim,
+	}
+	s.manage = manage.Styles{
+		Label: s.dim, Value: lipgloss.NewStyle().Foreground(palette.Bright), Note: s.dim,
+		Heading: lipgloss.NewStyle().Foreground(palette.Green).Bold(true),
+		Danger:  lipgloss.NewStyle().Foreground(palette.Red).Bold(true),
+		Error:   lipgloss.NewStyle().Foreground(palette.Red),
+		Form: repoform.Styles{
+			Label:   s.dim,
+			Focused: lipgloss.NewStyle().Foreground(accent).Bold(true),
+			Error:   lipgloss.NewStyle().Foreground(palette.Red),
+			Note:    s.dim,
+		},
 	}
 	s.diff = diff.Styles{
 		Note: s.dim, Subject: s.subject, Hash: s.hash, Rule: s.tabRule,

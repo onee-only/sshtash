@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+// Package manage is the detail screen's Manage tab: the repository's
+// name and description, changed in a form (e), and the repository deleted
+// (D) once its name is typed to confirm.
+//
+// Changes are saved off the UI goroutine, through an Editor. The tab tells
+// the screen what was saved (UpdatedMsg) and what was deleted (DeletedMsg).
+// While a form or the confirmation takes keys (Typing) the screen sends
+// them all to the tab: esc and q are typed, or cancel.
+package manage
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"github.com/onee-only/sshtash/internal/frontend/components/repoform"
+	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
+	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/repos"
+)
+
+// Editor changes and deletes repositories; *repos.Manager is one. Its
+// methods block, and run off the UI goroutine.
+type Editor interface {
+	Update(ctx context.Context, name string, c repos.Change) (metadata.Repo, error)
+	Delete(ctx context.Context, name string) error
+}
+
+// UpdatedMsg tells the screen the repository was saved as Repo, renamed
+// perhaps.
+type UpdatedMsg struct{ Repo metadata.Repo }
+
+// DeletedMsg tells the screen the repository was deleted. Err, if not nil,
+// says what went wrong after it left the catalog (repos.ErrStorageLeft).
+type DeletedMsg struct {
+	Repo metadata.Repo
+	Err  error
+}
+
+// Styles are the tab's styles.
+type Styles struct {
+	Label   lipgloss.Style // a field's label
+	Value   lipgloss.Style // a field's value
+	Note    lipgloss.Style // dim notes
+	Heading lipgloss.Style // a section's heading
+	Danger  lipgloss.Style // the heading of the section that deletes
+	Error   lipgloss.Style // why something was not done
+	Form    repoform.Styles
+}
+
+// savedMsg is the Editor's answer to a save.
+type savedMsg struct {
+	name string // the repository saved, by the name it had
+	repo metadata.Repo
+	err  error
+}
+
+// deletedMsg is the Editor's answer to a delete.
+type deletedMsg struct {
+	repo metadata.Repo
+	err  error
+}
+
+// mode is what the tab is doing.
+type mode int
+
+const (
+	viewing  mode = iota
+	editing       // the form takes keys
+	deleting      // the confirmation takes keys
+)
+
+// Model is the Manage tab. Its zero value is not usable; build it with
+// New.
+type Model struct {
+	ctx    context.Context
+	styles Styles
+	editor Editor
+	width  int
+
+	repo    metadata.Repo
+	mode    mode
+	form    repoform.Model
+	confirm textinput.Model
+	busy    bool   // deleting: the delete is under way
+	err     string // deleting: why it was not done
+}
+
+// New builds the tab for repo, saving through editor in ctx. A nil editor
+// leaves the tab unavailable (Available).
+func New(ctx context.Context, st Styles, editor Editor, repo metadata.Repo) Model {
+	in := textinput.New()
+	in.Prompt = ""
+	in.CharLimit = metadata.MaxNameLength
+	is := in.Styles()
+	is.Cursor.Blink = false
+	in.SetStyles(is)
+	return Model{
+		ctx: ctx, styles: st, editor: editor, repo: repo,
+		form:    repoform.New(st.Form, "save"),
+		confirm: in,
+		width:   1,
+	}
+}
+
+// Available reports whether the screen offers the tab: whether it has an
+// Editor to save through.
+func (m Model) Available() bool { return m.editor != nil }
+
+// Typing reports whether the tab takes every key: a form or the
+// confirmation is shown.
+func (m Model) Typing() bool { return m.mode != viewing }
+
+// SetWidth sets how many columns the tab may take.
+func (m Model) SetWidth(width int) Model {
+	m.width = max(width, 1)
+	m.form = m.form.SetWidth(m.width)
+	m.confirm.SetWidth(max(min(m.width, metadata.MaxNameLength), 1))
+	return m
+}
+
+// Update handles the tab's keys and the answers of its Editor.
+func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case repoform.SubmitMsg: // the form submits only while editing
+		return m, m.save(msg)
+	case repoform.CancelMsg:
+		m.mode = viewing
+		return m, nil
+	case savedMsg:
+		if msg.name != m.repo.Name {
+			return m, nil
+		}
+		m.form = m.form.Done(msg.err)
+		if msg.err != nil {
+			return m, nil
+		}
+		m.repo, m.mode = msg.repo, viewing
+		repo := msg.repo
+		return m, func() tea.Msg { return UpdatedMsg{Repo: repo} }
+	case deletedMsg:
+		if msg.repo.Name != m.repo.Name || !m.busy {
+			return m, nil
+		}
+		m.busy = false
+		if msg.err != nil && !errors.Is(msg.err, repos.ErrStorageLeft) {
+			m.err = message(msg.err)
+			return m, nil
+		}
+		m.mode = viewing
+		return m, func() tea.Msg { return DeletedMsg{Repo: msg.repo, Err: msg.err} }
+	case tea.KeyPressMsg:
+		return m.key(msg)
+	}
+	return m, nil
+}
+
+// key handles a key press.
+func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	switch m.mode {
+	case editing:
+		var cmd tea.Cmd
+		m.form, cmd = m.form.Update(msg)
+		return m, cmd
+	case deleting:
+		return m.confirmKey(msg)
+	}
+	switch msg.String() {
+	case "e", "enter":
+		var cmd tea.Cmd
+		m.form, cmd = m.form.Fill(m.repo.Name, m.repo.Description).Focus()
+		m.mode = editing
+		return m, cmd
+	case "D":
+		m.mode, m.err = deleting, ""
+		m.confirm.Reset()
+		return m, m.confirm.Focus()
+	}
+	return m, nil
+}
+
+// confirmKey handles a key while the deletion waits to be confirmed: enter
+// deletes once the repository's name is typed, esc cancels.
+func (m Model) confirmKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	if m.busy {
+		return m, nil // under way: it cannot be taken back
+	}
+	switch msg.String() {
+	case "esc":
+		m.mode = viewing
+		m.confirm.Blur()
+		return m, nil
+	case "enter":
+		if m.confirm.Value() != m.repo.Name {
+			m.err = "Type the repository's name, " + m.repo.Name + ", to delete it."
+			return m, nil
+		}
+		m.busy, m.err = true, ""
+		return m, m.remove()
+	}
+	var cmd tea.Cmd
+	m.confirm, cmd = m.confirm.Update(msg)
+	return m, cmd
+}
+
+// save saves the form's name and description.
+func (m Model) save(msg repoform.SubmitMsg) tea.Cmd {
+	ctx, editor, name := m.ctx, m.editor, m.repo.Name
+	return func() tea.Msg {
+		repo, err := editor.Update(ctx, name, repos.Change{Name: msg.Name, Description: msg.Description})
+		return savedMsg{name: name, repo: repo, err: err}
+	}
+}
+
+// remove deletes the repository.
+func (m Model) remove() tea.Cmd {
+	ctx, editor, repo := m.ctx, m.editor, m.repo
+	return func() tea.Msg {
+		return deletedMsg{repo: repo, err: editor.Delete(ctx, repo.Name)}
+	}
+}
+
+// message is how err reads in the tab.
+func message(err error) string {
+	s := strings.TrimPrefix(err.Error(), "metadata: ")
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:] + "."
+}
+
+// View draws the tab: the repository's name and description (or the form
+// changing them), then the section that deletes it (or its confirmation).
+func (m Model) View() string {
+	st := m.styles
+	var b strings.Builder
+	b.WriteString(st.Heading.Render("Repository") + "\n\n")
+	if m.mode == editing {
+		b.WriteString(m.form.View())
+	} else {
+		desc := st.Value.Render(m.repo.Description)
+		if m.repo.Description == "" {
+			desc = st.Note.Render("none")
+		}
+		b.WriteString(st.Label.Render("Name") + "\n" + st.Value.Render(m.repo.Name) + "\n\n")
+		b.WriteString(st.Label.Render("Description") + "\n" + desc)
+	}
+	b.WriteString("\n\n\n" + st.Danger.Render("Delete") + "\n\n")
+	if m.mode != deleting {
+		b.WriteString(st.Note.Render("Deleting a repository removes it and all its history, for good."))
+		return b.String()
+	}
+	b.WriteString("Type " + st.Value.Render(m.repo.Name) + " to delete it, for good:\n")
+	b.WriteString(m.confirm.View())
+	switch {
+	case m.busy:
+		b.WriteString("\n\n" + st.Note.Render("Deleting…"))
+	case m.err != "":
+		b.WriteString("\n\n" + st.Error.Render(m.err))
+	}
+	return b.String()
+}
+
+// Hints are the tab's own key hints.
+func (m Model) Hints() []keyhint.Binding {
+	switch {
+	case m.mode == editing:
+		return m.form.Hints()
+	case m.mode == deleting && m.busy:
+		return nil
+	case m.mode == deleting:
+		return []keyhint.Binding{keyhint.Bind("enter", "delete"), keyhint.Bind("esc", "cancel")}
+	}
+	return []keyhint.Binding{keyhint.Bind("e", "edit"), keyhint.Bind("D", "delete").Dropped(1)}
+}

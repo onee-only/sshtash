@@ -37,6 +37,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/diff"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/file"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/history"
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/manage"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/picker"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/readme"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
@@ -52,6 +53,20 @@ const backLimit = 100
 // nothing left to go back from). The parent returns to the repository
 // index.
 type BackMsg struct{}
+
+// UpdatedMsg is emitted when the repository was saved as Repo on the
+// Manage tab, renamed perhaps. The parent may give the screen another
+// clone address (SetRemoteAddr).
+type UpdatedMsg struct{ Repo metadata.Repo }
+
+// DeletedMsg is emitted when the repository was deleted on the Manage
+// tab, and the screen left. The parent returns to the repository index. Err,
+// if not nil, says what went wrong after the repository left the catalog
+// (repos.ErrStorageLeft).
+type DeletedMsg struct {
+	Repo metadata.Repo
+	Err  error
+}
 
 // revState is a revision as the user left it, kept on the back stack: the
 // selected ref and the commit it was pinned to, the active tab, the Code
@@ -73,6 +88,7 @@ const (
 	tabReadme tab = iota
 	tabCode
 	tabHistory
+	tabManage
 )
 
 // label is the tab's display name.
@@ -82,6 +98,8 @@ func (t tab) label() string {
 		return "Code"
 	case tabHistory:
 		return "History"
+	case tabManage:
+		return "Manage"
 	default:
 		return "README"
 	}
@@ -146,6 +164,9 @@ type Model struct {
 	// Diff view, opened over the rest.
 	diff diff.Model
 
+	// Manage tab: the repository's name and description, and deleting it.
+	manage manage.Model
+
 	width     int
 	height    int
 	contentH  int    // height available to the active tab's content
@@ -174,8 +195,23 @@ func New(ctx context.Context, repo metadata.Repo, open Opener, remoteAddr string
 		picker:     picker.New(ctx, defaultStyles().picker),
 		history:    history.New(ctx, defaultStyles().history),
 		code:       code.New(ctx, defaultStyles().code),
+		manage:     manage.New(ctx, defaultStyles().manage, nil, repo),
 		footer:     footer.New(defaultStyles().keys),
 	}
+}
+
+// WithEditor offers the Manage tab, saving and deleting through editor; a
+// nil editor leaves it out.
+func (m Model) WithEditor(editor manage.Editor) Model {
+	m.manage = manage.New(m.ctx, m.styles.manage, editor, m.repo).SetWidth(m.maxWidth())
+	return m
+}
+
+// SetRemoteAddr sets the clone address the "c" binding copies, as after a
+// rename.
+func (m Model) SetRemoteAddr(addr string) Model {
+	m.remoteAddr = addr
+	return m
 }
 
 // Init opens the repository. The ref lists and HEAD are loaded once it is
@@ -334,12 +370,23 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		return m.jumpTo(msg.Ref)
 
+	case manage.UpdatedMsg:
+		m.repo, m.headerFor = msg.Repo, 0
+		repo := msg.Repo
+		return m, func() tea.Msg { return UpdatedMsg{Repo: repo} }
+
+	case manage.DeletedMsg:
+		m, _ = m.leave()
+		return m, func() tea.Msg { return DeletedMsg{Repo: msg.Repo, Err: msg.Err} }
+
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 	}
 
 	// The rest is the components': pastes into the picker's hash box or
 	// the file's find, and the replies to their jobs.
+	var set tea.Cmd
+	m.manage, set = m.manage.Update(msg)
 	var pick, dif, fil, hist, cod, rdm tea.Cmd
 	m.readme, rdm = m.readme.Update(msg)
 	m.picker, pick = m.picker.Update(msg)
@@ -347,7 +394,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	m.file, fil = m.file.Update(msg)
 	m.history, hist = m.history.Update(msg)
 	m.code, cod = m.code.Update(msg)
-	return m, tea.Batch(rdm, pick, dif, fil, hist, cod)
+	return m, tea.Batch(rdm, pick, dif, fil, hist, cod, set)
 }
 
 // fallbackRef selects the first branch (or, without branches, the first tag)
@@ -363,6 +410,9 @@ func (m Model) fallbackRef() (Model, tea.Cmd) {
 		return m.selectRef(m.branches[0])
 	case len(m.tags) > 0:
 		return m.selectRef(m.tags[0])
+	}
+	if m.uninitialized() && m.tab == tabReadme {
+		m.tab = tabCode // where the notice is
 	}
 	return m, nil
 }
@@ -389,6 +439,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	if m.file.Finding() {
 		return m.updateFile(msg)
 	}
+	if m.onManage() && m.manage.Typing() {
+		return m.updateManage(msg)
+	}
 
 	switch msg.String() {
 	case "esc", "q": // a step back, the same with either
@@ -410,8 +463,21 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.footer = m.footer.Toggle()
 		return m, nil
 	}
-	if m.git == nil || m.uninitialized() {
-		return m, nil // still opening, failed to open, or nothing to browse
+	if m.git == nil {
+		return m, nil // still opening, or failed to open
+	}
+	if m.uninitialized() {
+		// Nothing to browse, but the Manage tab, if offered.
+		switch msg.String() {
+		case "tab":
+			return m.cycleTab(1)
+		case "shift+tab":
+			return m.cycleTab(-1)
+		}
+		if m.onManage() {
+			return m.updateManage(msg)
+		}
+		return m, nil
 	}
 
 	if m.diff.IsOpen() {
@@ -434,10 +500,26 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "b":
 		return m.openPicker()
 	}
+	if m.onManage() {
+		return m.updateManage(msg)
+	}
 	if m.rev == "" {
 		return m, nil // no revision to browse yet
 	}
 	return m.handleContentKey(msg)
+}
+
+// onManage reports whether the Manage tab is shown: active, with no file
+// or diff open over it.
+func (m Model) onManage() bool {
+	return m.tab == tabManage && !m.file.IsOpen() && !m.diff.IsOpen() && !m.picker.IsOpen()
+}
+
+// updateManage hands msg to the Manage tab.
+func (m Model) updateManage(msg tea.Msg) (Model, tea.Cmd) {
+	var cmd tea.Cmd
+	m.manage, cmd = m.manage.Update(msg)
+	return m, cmd
 }
 
 // updateFile hands msg to the file view.
@@ -626,10 +708,19 @@ func (m Model) showReadme() bool {
 // visibleTabs is the ordered list of tabs to show. README is dropped when the
 // revision has no README.
 func (m Model) visibleTabs() []tab {
-	if m.showReadme() {
-		return []tab{tabReadme, tabCode, tabHistory}
+	var tabs []tab
+	switch {
+	case m.uninitialized():
+		tabs = []tab{tabCode} // in place of the notice
+	case m.showReadme():
+		tabs = []tab{tabReadme, tabCode, tabHistory}
+	default:
+		tabs = []tab{tabCode, tabHistory}
 	}
-	return []tab{tabCode, tabHistory}
+	if m.manage.Available() {
+		tabs = append(tabs, tabManage)
+	}
+	return tabs
 }
 
 // copyRemote copies the remote address to the clipboard. The action is bound to
@@ -709,4 +800,5 @@ func (m *Model) layout() {
 	m.diff = m.diff.SetSize(m.maxWidth(), m.contentH)
 	m.history = m.history.SetSize(m.maxWidth(), m.contentH)
 	m.code = m.code.SetSize(m.maxWidth(), m.contentH)
+	m.manage = m.manage.SetWidth(m.maxWidth())
 }
