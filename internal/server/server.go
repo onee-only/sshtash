@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+// Package server serves sshtash over SSH: a session with a terminal gets the
+// TUI (internal/frontend).
+//
+// Who may connect is not checked yet: every client is let in, anonymously.
+package server
+
+import (
+	"context"
+	"net"
+	"net/url"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/ssh"
+	"charm.land/wish/v2"
+	"charm.land/wish/v2/activeterm"
+	"charm.land/wish/v2/bubbletea"
+	"charm.land/wish/v2/logging"
+
+	"github.com/onee-only/sshtash/internal/frontend"
+	"github.com/onee-only/sshtash/internal/frontend/detail"
+	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/internal/metadata"
+)
+
+// Options configures a Server.
+type Options struct {
+	// Addr is the address to listen on, as host:port.
+	Addr string
+	// HostKeyPath is the server's private key, created there if missing.
+	HostKeyPath string
+	// CloneAddr is how clients reach the server, as host:port; the clone
+	// addresses offered in the TUI are built from it.
+	CloneAddr string
+
+	// Repos is the catalog, shared by every session.
+	Repos *metadata.Service
+	// Open opens a catalogued repository.
+	Open func(metadata.Repo) (*git.Repository, error)
+}
+
+// Server is an SSH server for the TUI.
+type Server struct {
+	ssh *ssh.Server
+
+	// tui is the context every TUI program runs in; endTUI ends them all.
+	tui    context.Context
+	endTUI context.CancelFunc
+}
+
+// New builds a Server. It does not listen yet; see ListenAndServe and Serve.
+func New(opts Options) (*Server, error) {
+	// The TUI's context is the server's, not a request's: it lives until
+	// Shutdown or Close ends every session.
+	tui, endTUI := context.WithCancel(context.Background())
+	s := &Server{tui: tui, endTUI: endTUI}
+
+	srv, err := wish.NewServer(
+		wish.WithAddress(opts.Addr),
+		wish.WithHostKeyPath(opts.HostKeyPath),
+		wish.WithMiddleware(
+			// Run last to first: logging sees every session, and
+			// activeterm turns away those without a terminal before the
+			// TUI.
+			bubbletea.Middleware(s.teaHandler(opts)),
+			activeterm.Middleware(),
+			logging.Middleware(),
+		),
+	)
+	if err != nil {
+		endTUI()
+		return nil, err
+	}
+	s.ssh = srv
+	return s, nil
+}
+
+// ListenAndServe listens on the configured address and serves until Shutdown
+// or Close, after which it returns ssh.ErrServerClosed.
+func (s *Server) ListenAndServe() error { return s.ssh.ListenAndServe() }
+
+// Serve serves connections accepted on l, as ListenAndServe does.
+func (s *Server) Serve(l net.Listener) error { return s.ssh.Serve(l) }
+
+// Shutdown stops listening and ends every TUI session at once: they hold
+// nothing that would be lost. Connections are left to close until ctx is
+// done; then every one still open is closed, and ctx's error returned.
+func (s *Server) Shutdown(ctx context.Context) error {
+	s.endTUI()
+	err := s.ssh.Shutdown(ctx)
+	if ctx.Err() != nil {
+		_ = s.ssh.Close()
+	}
+	return err
+}
+
+// Close closes the listeners and every connection at once.
+func (s *Server) Close() error {
+	s.endTUI()
+	return s.ssh.Close()
+}
+
+// teaHandler maps a session with a terminal to the root model. The model is
+// transport-agnostic; this only fills its Options from the PTY.
+func (s *Server) teaHandler(opts Options) bubbletea.Handler {
+	var open detail.Opener
+	if opts.Open != nil {
+		open = func(repo metadata.Repo) (detail.Git, error) {
+			r, err := opts.Open(repo)
+			if err != nil {
+				return nil, err
+			}
+			return r, nil
+		}
+	}
+	return func(sess ssh.Session) (tea.Model, []tea.ProgramOption) {
+		pty, _, _ := sess.Pty()
+		m := frontend.New(frontend.Options{
+			Term:       pty.Term,
+			Width:      pty.Window.Width,
+			Height:     pty.Window.Height,
+			Repos:      opts.Repos,
+			Open:       open,
+			RemoteAddr: cloneURL(opts.CloneAddr),
+		})
+		return m, []tea.ProgramOption{
+			tea.WithContext(s.tui),
+			// Signals are the server process's, not the session's: left
+			// on, an interrupt to the server would reach every program.
+			tea.WithoutSignalHandler(),
+		}
+	}
+}
+
+// cloneURL returns the clone address of a repository, by its path. It
+// returns nil, offering no address, when addr is empty.
+func cloneURL(addr string) func(metadata.Repo) string {
+	if addr == "" {
+		return nil
+	}
+	return func(repo metadata.Repo) string {
+		u := url.URL{Scheme: "ssh", Host: addr, Path: "/" + repo.Path + ".git"}
+		return u.String()
+	}
+}
