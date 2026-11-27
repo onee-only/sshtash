@@ -111,7 +111,9 @@ func (m *Model) renderCmds() tea.Cmd {
 	case blame != m.blaming:
 		cmds = append(cmds, m.blameCmd())
 	}
-	cmds = append(cmds, m.diffCmd())
+	var work tea.Cmd
+	m.diff, work = m.diff.Work()
+	cmds = append(cmds, work)
 	return tea.Batch(cmds...)
 }
 

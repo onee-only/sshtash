@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
@@ -109,4 +110,14 @@ func Fit(s string, height int) string {
 		lines = append(lines, "")
 	}
 	return strings.Join(lines, "\n")
+}
+
+// SGRReset ends a line painted with SGROpen.
+const SGRReset = "\x1b[m"
+
+// SGROpen is the escape sequence that opens style, to paint many lines with
+// it more cheaply than rendering each through lipgloss.
+func SGROpen(style lipgloss.Style) string {
+	open, _, _ := strings.Cut(style.Render("x"), "x")
+	return open
 }

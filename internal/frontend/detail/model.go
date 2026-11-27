@@ -35,6 +35,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/diff"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/picker"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
@@ -184,10 +185,8 @@ type Model struct {
 	blaming       string             // the file key the running blame is for
 	fileNotice    string             // a note on the path line (or the diff's) until the next key
 
-	// Diff view, opened over the rest (see diff.go).
-	diff     diffState
-	diffVP   viewport.Model
-	diffStop context.CancelFunc // cancels the diff's background job (nil = none)
+	// Diff view, opened over the rest.
+	diff diff.Model
 
 	width     int
 	height    int
@@ -213,7 +212,7 @@ func New(ctx context.Context, repo metadata.Repo, open Opener, remoteAddr string
 		styles:     defaultStyles(),
 		readme:     viewport.New(),
 		fileVP:     viewport.New(),
-		diffVP:     viewport.New(),
+		diff:       diff.New(ctx, defaultStyles().diff),
 		picker:     picker.New(ctx, defaultStyles().picker),
 		findInput:  newFindInput(),
 		pageSize:   logPageSize,
@@ -339,18 +338,11 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		return m.applyHighlight(msg)
 
-	case changesLoadedMsg:
-		if msg.id != m.req.diffList {
-			return m, nil
-		}
-		m.applyChanges(msg)
-		return m, nil
+	case diff.CompareMsg:
+		return m.openComparePicker()
 
-	case fileDiffedMsg:
-		if msg.id != m.req.diffFile {
-			return m, nil
-		}
-		m.applyFileDiff(msg)
+	case diff.NoticeMsg:
+		m.fileNotice = msg.Text
 		return m, nil
 
 	case fileBlamedMsg:
@@ -376,7 +368,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		base := m.pickerBase
 		m.pickerBase = false
 		if base {
-			return m.compareWith(msg.Ref)
+			var cmd tea.Cmd
+			m.diff, cmd = m.diff.CompareWith(msg.Ref)
+			return m, cmd
 		}
 		return m.jumpTo(msg.Ref)
 
@@ -391,11 +385,12 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 	}
 
-	// The rest is the picker's: pastes into its hash box, and the replies to
-	// its lookups.
-	var cmd tea.Cmd
-	m.picker, cmd = m.picker.Update(msg)
-	return m, cmd
+	// The rest is the components': pastes into the picker's hash box, and
+	// the replies to their jobs.
+	var pick, dif tea.Cmd
+	m.picker, pick = m.picker.Update(msg)
+	m.diff, dif = m.diff.Update(msg)
+	return m, tea.Batch(pick, dif)
 }
 
 // fallbackRef selects the first branch (or, without branches, the first tag)
@@ -440,8 +435,10 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 
 	switch msg.String() {
 	case "esc", "q": // a step back, the same with either
-		if m.diff.commit != "" {
-			return m.diffBack()
+		if m.diff.IsOpen() {
+			var cmd tea.Cmd
+			m.diff, cmd = m.diff.Update(msg)
+			return m, cmd
 		}
 		if m.file.findQuery != "" {
 			m.clearFind()
@@ -464,8 +461,10 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m, nil // still opening, failed to open, or nothing to browse
 	}
 
-	if m.diff.commit != "" {
-		return m.handleDiffKey(msg)
+	if m.diff.IsOpen() {
+		var cmd tea.Cmd
+		m.diff, cmd = m.diff.Update(msg)
+		return m, cmd
 	}
 	if m.file.path != "" {
 		if msg.String() == "b" {
@@ -493,7 +492,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 func (m Model) leave() (Model, tea.Cmd) {
 	m.stopHighlight()
 	m.stopBlame()
-	m.stopDiff()
+	m.diff = m.diff.Close()
 	m.closePager()
 	if m.stop != nil {
 		m.stop()
@@ -514,12 +513,12 @@ func (m Model) openPicker() (Model, tea.Cmd) {
 // commit is compared against, seeded on the current base, else on HEAD's
 // ref (most often the default branch).
 func (m Model) openComparePicker() (Model, tea.Cmd) {
-	seed := m.diff.base.Full
+	seed := m.diff.Base().Full
 	if seed == "" {
 		seed = m.headRef.Full
 	}
 	m.pickerBase = true
-	m.picker = m.picker.Open(m.pickerOptions(seed, "Compare "+git.ShortHash(m.diff.commit)+" against"))
+	m.picker = m.picker.Open(m.pickerOptions(seed, "Compare "+git.ShortHash(m.diff.Commit())+" against"))
 	return m, nil
 }
 
@@ -529,6 +528,17 @@ func (m Model) pickerOptions(seed, title string) picker.Options {
 		Branches: m.branches, Tags: m.tags, Loaded: m.refsLoaded, Err: m.refsErr,
 		Seed: seed, Title: title, Resolve: m.git.ResolveCommit,
 	}
+}
+
+// openDiff opens the diff of commit, on the file at focus if it changed it.
+func (m Model) openDiff(commit, focus string) (Model, tea.Cmd) {
+	tip := ""
+	if commit == m.rev && m.ref.Kind != git.RefCommit {
+		tip = m.ref.Name
+	}
+	var cmd tea.Cmd
+	m.diff, cmd = m.diff.Open(m.git, commit, focus, tip)
+	return m, cmd
 }
 
 // jumpTo moves to another revision, remembering the current one on the back
@@ -859,7 +869,7 @@ func (m *Model) layout() {
 	m.readme.SetWidth(m.width)
 	m.readme.SetHeight(m.contentH)
 	m.layoutFile(false)
-	m.layoutDiff(false)
+	m.diff = m.diff.SetSize(m.maxWidth(), m.contentH)
 }
 
 // followCursors adjusts each list's scroll offset so its cursor (and, in
@@ -874,9 +884,6 @@ func (m *Model) followCursors() {
 	if m.historyListed() {
 		start, end, total := m.historySpan()
 		m.histScroll = widget.Follow(m.histScroll, start, end, total, m.historyListHeight())
-	}
-	if d := m.diff; d.commit != "" && d.listed && !d.open {
-		m.diff.scroll = widget.Follow(d.scroll, d.cursor, d.cursor, len(d.changes), m.contentH)
 	}
 	m.picker = m.picker.SetHeight(m.contentH)
 }

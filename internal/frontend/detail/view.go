@@ -57,8 +57,8 @@ func (m Model) topView() string {
 
 // tabBarOrFile is the tab bar, or the open file's path in its place.
 func (m Model) tabBarOrFile() string {
-	if m.diff.commit != "" {
-		return m.diffBar()
+	if m.diff.IsOpen() {
+		return m.diff.Bar(m.fileNotice)
 	}
 	if m.file.path != "" {
 		return m.fileBar()
@@ -150,8 +150,8 @@ func (m Model) contentView(height int) string {
 	if m.picker.IsOpen() {
 		return text.Fit(m.picker.View(), height)
 	}
-	if m.diff.commit != "" {
-		return m.diffView(height)
+	if m.diff.IsOpen() {
+		return text.Fit(m.diff.View(), height)
 	}
 	if m.file.path != "" {
 		return m.fileView(height)
@@ -427,8 +427,8 @@ func (m Model) hints() []keyhint.Binding {
 		return []keyhint.Binding{keyhint.Bind("esc/q", "back")}
 	case m.file.finding:
 		return []keyhint.Binding{keyhint.Bind("enter", "find"), keyhint.Bind("esc", "cancel")}
-	case m.diff.commit != "":
-		return m.diffHints()
+	case m.diff.IsOpen():
+		return m.diff.Hints()
 	case m.file.path != "":
 		return m.fileHints()
 	}

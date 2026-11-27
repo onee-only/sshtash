@@ -4,11 +4,11 @@
 package detail
 
 import (
-	"strings"
-
 	"charm.land/lipgloss/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/diff"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/picker"
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/frontend/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
@@ -42,9 +42,7 @@ type styles struct {
 	diffAdd    lipgloss.Style // an added line, and the count of them
 	diffDelete lipgloss.Style // a deleted line, and the count of them
 	diffHunk   lipgloss.Style // a hunk's "@@" header
-	// The escape sequences that open diffAdd, diffDelete and diffHunk, for
-	// painting lines without lipgloss (see diffLines).
-	diffAddOpen, diffDeleteOpen, diffHunkOpen string
+	diff       diff.Styles
 
 	findHit     lipgloss.Style // a match of the file view's find
 	findCurrent lipgloss.Style // the current match
@@ -147,7 +145,7 @@ func defaultStyles() styles {
 		dim: lipgloss.NewStyle().
 			Foreground(subtle),
 	}
-	s.findHitOpen, s.findCurrentOpen = sgrOpen(s.findHit), sgrOpen(s.findCurrent)
+	s.findHitOpen, s.findCurrentOpen = text.SGROpen(s.findHit), text.SGROpen(s.findCurrent)
 	s.picker = picker.Styles{
 		Box: lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
@@ -167,12 +165,10 @@ func defaultStyles() styles {
 			Background(accent),
 		Note: s.dim,
 	}
-	s.diffAddOpen, s.diffDeleteOpen, s.diffHunkOpen = sgrOpen(s.diffAdd), sgrOpen(s.diffDelete), sgrOpen(s.diffHunk)
+	s.diff = diff.Styles{
+		Note: s.dim, Subject: s.subject, Hash: s.hash, Rule: s.tabRule,
+		Path: s.filePath, File: s.entryFile, Renamed: s.entryDir, Cursor: s.cursor,
+		Add: s.diffAdd, Delete: s.diffDelete, Hunk: s.diffHunk, LineNumber: s.lineNumber,
+	}
 	return s
-}
-
-// sgrOpen is the escape sequence style starts its text with.
-func sgrOpen(style lipgloss.Style) string {
-	open, _, _ := strings.Cut(style.Render("x"), "x")
-	return open
 }
