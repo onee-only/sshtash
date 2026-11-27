@@ -450,3 +450,27 @@ type failingReader struct{ *git.Repository }
 func (failingReader) Compare(context.Context, string, string, bool) (git.Comparison, error) {
 	return git.Comparison{}, errors.New("disk on fire")
 }
+
+// TestBarHeight checks that BarHeight is how many lines Bar renders: while
+// the files are listed, over the list, and over an open file's diff.
+func TestBarHeight(t *testing.T) {
+	r, commits := repo(t, git_util.ChangeKinds)
+	check := func(state string, m diff.Model) {
+		t.Helper()
+		for _, notice := range []string{"", "a note"} {
+			if got, want := m.BarHeight(), strings.Count(m.Bar(notice), "\n")+1; got != want {
+				t.Errorf("%s, notice %q: BarHeight = %d, Bar has %d lines", state, notice, got, want)
+			}
+		}
+	}
+	m := diff.New(t.Context(), diff.Styles{}).SetSize(100, 20)
+	check("closed", m)
+	m, cmd := m.Open(r, commits[0].Hash, "", "main")
+	check("listing", m)
+	m = work(drive.Run(m, cmd))
+	check("list", m)
+	m = press(m, "enter")
+	check("a file", m)
+	check("a file, narrow", m.SetSize(10, 20))
+	check("back to the list", press(m, "esc"))
+}

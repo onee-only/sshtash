@@ -729,6 +729,10 @@ func (m Model) Bar(notice string) string {
 	return m.pathLine(notice) + "\n" + m.styles.Rule.Render(strings.Repeat("─", m.width))
 }
 
+// BarHeight is how many lines Bar renders, without rendering it: the path
+// line and the rule.
+func (m Model) BarHeight() int { return 2 }
+
 // segment is a part of the path line after the path. drop orders which are
 // left out when the line is too narrow, the highest first; 0 is kept.
 type segment struct {

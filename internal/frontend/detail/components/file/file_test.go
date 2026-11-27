@@ -698,3 +698,25 @@ func TestHints(t *testing.T) {
 		t.Errorf("hints = %+v, want the screen's before esc/q close", hints)
 	}
 }
+
+// TestBarHeight checks that BarHeight is how many lines Bar renders, loading
+// and loaded, with a notice and a find, at any width.
+func TestBarHeight(t *testing.T) {
+	r, commits := repo(t, git_util.FileKinds)
+	h := newHost(t, r)
+	h.m = h.m.Open("crlf.txt")
+	check := func(state string, h host) {
+		t.Helper()
+		for _, notice := range []string{"", "a note"} {
+			if got, want := h.m.BarHeight(), strings.Count(h.m.Bar(notice), "\n")+1; got != want {
+				t.Errorf("%s, notice %q: BarHeight = %d, Bar has %d lines", state, notice, got, want)
+			}
+		}
+	}
+	check("loading", h)
+	h = h.load(commits[0].Hash)
+	check("loaded", h)
+	check("finding", drive.Press(h, ":", "s", "enter"))
+	h.m = h.m.SetSize(5, 30)
+	check("narrow", h)
+}

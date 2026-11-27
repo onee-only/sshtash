@@ -17,6 +17,11 @@ import (
 
 // MaxBlobSize caps how large a README or a file is read; a larger one is
 // reported (git.ErrTooLarge) instead of being read into memory.
+//
+// At this size a file's find (find.Hits, in the file view's syncFind) and a
+// diff's lines (the diff view's lines) are built on the UI goroutine, as
+// they are fast enough there; raising it means moving them into Cmds, as
+// highlighting and Markdown rendering already are.
 const MaxBlobSize = 1 << 20
 
 // Reader is the part of a repository browse reads through; *git.Repository

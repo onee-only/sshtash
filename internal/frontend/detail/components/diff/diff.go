@@ -560,10 +560,24 @@ func (m Model) Bar(notice string) string {
 	if notice != "" {
 		tail = "  " + m.styles.Note.Render(notice)
 	}
-	if !m.open || m.cursor >= len(m.changes) {
+	if !m.fileOpen() {
 		return m.compareLine(tail) + "\n" + rule
 	}
 	return m.compareLine("") + "\n" + m.fileLine(tail) + "\n" + rule
+}
+
+// BarHeight is how many lines Bar renders, without rendering it: the
+// compare line and the rule, with the open file's line between them.
+func (m Model) BarHeight() int {
+	if !m.fileOpen() {
+		return 2
+	}
+	return 3
+}
+
+// fileOpen reports whether a file's diff is open, not the list of files.
+func (m Model) fileOpen() bool {
+	return m.open && m.cursor < len(m.changes)
 }
 
 // compareLine is the bar's first line: the commit compared from, an arrow,

@@ -68,6 +68,24 @@ func TestWrap(t *testing.T) {
 	}
 }
 
+// TestRows checks that Rows counts the lines Wrap renders, and Fits whether
+// Line's one line is narrow enough.
+func TestRows(t *testing.T) {
+	bs := []Binding{Bind("a", "one"), Bind("b", "two"), Bind("c", "three"), Bind("long-key", "a long description")}
+	for _, width := range []int{1, 13, 14, 20, 40, 60, 80} {
+		want := strings.Count(DefaultStyles().Wrap(width, bs...), "\n") + 1
+		if got := Rows(width, bs...); got != want {
+			t.Errorf("Rows(%d) = %d, want %d", width, got, want)
+		}
+		if got, want := Fits(width, bs...), ansi.StringWidth(DefaultStyles().Line(bs...)) <= width; got != want {
+			t.Errorf("Fits(%d) = %v, want %v", width, got, want)
+		}
+	}
+	if got := Rows(10); got != 0 {
+		t.Errorf("Rows of no bindings = %d, want 0", got)
+	}
+}
+
 func TestColumnAlignsDescriptions(t *testing.T) {
 	out := ansi.Strip(DefaultStyles().Column(Bind("o", "sort"), Bind("enter/space", "open")))
 	lines := strings.Split(out, "\n")

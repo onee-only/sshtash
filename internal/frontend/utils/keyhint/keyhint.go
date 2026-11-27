@@ -62,7 +62,7 @@ func lineWidth(bs []Binding) int {
 // the full list) at the end. It reports whether any binding was left out.
 // Bindings that are never dropped are kept even if they overflow.
 func (s Styles) Fit(width int, more Binding, bs ...Binding) (string, bool) {
-	if lineWidth(bs) <= width {
+	if Fits(width, bs...) {
 		return s.Line(bs...), false
 	}
 	keep := slices.Clone(bs)
@@ -81,23 +81,44 @@ func (s Styles) Fit(width int, more Binding, bs ...Binding) (string, bool) {
 	return s.Line(append(keep, more)...), true
 }
 
+// Fits reports whether bindings fit on one line of at most width columns,
+// so Fit leaves none out.
+func Fits(width int, bs ...Binding) bool {
+	return lineWidth(bs) <= width
+}
+
 // Wrap renders bindings as Line does, broken onto as many lines of at most
 // width columns as they need. A binding wider than the line gets a line of
 // its own.
 func (s Styles) Wrap(width int, bs ...Binding) string {
-	var lines []string
+	rows := wrap(width, bs)
+	lines := make([]string, len(rows))
+	for i, row := range rows {
+		lines[i] = s.Line(row...)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Rows is how many lines Wrap renders bindings on, without rendering them.
+func Rows(width int, bs ...Binding) int {
+	return len(wrap(width, bs))
+}
+
+// wrap breaks bindings into the rows Wrap renders.
+func wrap(width int, bs []Binding) [][]Binding {
+	var rows [][]Binding
 	var row []Binding
 	for _, b := range bs {
 		if len(row) > 0 && lineWidth(row)+sepWidth+b.width() > width {
-			lines = append(lines, s.Line(row...))
+			rows = append(rows, row)
 			row = nil
 		}
 		row = append(row, b)
 	}
 	if len(row) > 0 {
-		lines = append(lines, s.Line(row...))
+		rows = append(rows, row)
 	}
-	return strings.Join(lines, "\n")
+	return rows
 }
 
 // Styles is how the parts of a binding are drawn.

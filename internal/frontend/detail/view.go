@@ -63,6 +63,22 @@ func (m Model) tabBarOrFile() string {
 	return m.tabBar()
 }
 
+// barHeight is how many lines tabBarOrFile renders, without rendering it.
+func (m Model) barHeight() int {
+	switch {
+	case m.diff.IsOpen():
+		return m.diff.BarHeight()
+	case m.file.IsOpen():
+		return m.file.BarHeight()
+	}
+	return tabBarHeight
+}
+
+const (
+	controlRowHeight = 1 // controlRow is one line, its subject truncated
+	tabBarHeight     = 2 // tabBar is the labels and the rule under them
+)
+
 // headerView is the repository name and its full description, wrapped to the
 // screen width: the one layout rendered for the current width, if any.
 func (m Model) headerView() string {

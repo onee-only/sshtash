@@ -224,13 +224,18 @@ func TestViewFillsScreen(t *testing.T) {
 			t.Errorf("%s at %dx%d: %d lines, want %d", state, m.width, m.height, len(lines), m.height)
 		}
 	}
-	for _, size := range []tea.WindowSizeMsg{{Width: 100, Height: 30}, {Width: 60, Height: 24}, {Width: 140, Height: 40}} {
+	for _, size := range []tea.WindowSizeMsg{{Width: 100, Height: 30}, {Width: 60, Height: 24}, {Width: 140, Height: 40}, {Width: 30, Height: 40}} {
 		m = drive.Run(m.Update(size))
 		check("README", m)
 		check("History", switchTo(m, tabHistory))
 		check("History, a body expanded", drive.Press(switchTo(m, tabHistory), "j"))
+		check("History, help expanded", drive.Press(switchTo(m, tabHistory), "?"))
 		check("Code", switchTo(m, tabCode))
 		check("file", openPath(t, m, "CHANGELOG.md"))
+		check("file, help expanded", drive.Press(openPath(t, m, "CHANGELOG.md"), "?"))
+		check("diff", drive.Press(switchTo(m, tabHistory), "d"))
+		check("diff of a file", drive.Press(switchTo(m, tabHistory), "d", "enter"))
+		check("diff of a file, help expanded", drive.Press(switchTo(m, tabHistory), "d", "enter", "?"))
 		check("picker", drive.Press(m, "b"))
 		check("picker, hash box", drive.Press(m, "b", ":"))
 	}

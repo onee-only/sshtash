@@ -48,6 +48,14 @@ func (m Model) Toggle() Model {
 // they stop fitting.
 func (m Model) Expanded() bool { return m.expanded }
 
+// Height is how many lines View renders hints on, without rendering them.
+func (m Model) Height(hints ...keyhint.Binding) int {
+	if !m.expanded || keyhint.Fits(m.width, hints...) {
+		return 1
+	}
+	return keyhint.Rows(m.width, append(hints[:len(hints):len(hints)], less)...)
+}
+
 // View renders hints: on one line, the highest Drop ranks left out behind
 // "? more" when they do not all fit, or, expanded and not fitting, all of
 // them wrapped, with "? less" at the end.

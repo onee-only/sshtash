@@ -390,7 +390,7 @@ var hints = []keyhint.Binding{
 // page-indicator line and the blank line above it, plus the search line and its
 // blank spacer when it is shown.
 func (m Model) footerHeight() int {
-	h := lipgloss.Height(m.footerView())
+	h := m.footer.Height(hints...)
 	h += 2 // blank line + page indicator
 	if m.filtering || m.query != "" {
 		h += 2 // search line + blank line

@@ -90,3 +90,16 @@ func TestNarrowWidth(t *testing.T) {
 		t.Errorf("View before SetWidth = %q, want %q", got, want)
 	}
 }
+
+// TestHeight checks that Height is how many lines View renders, collapsed and
+// expanded, at widths where the hints fit, fold and wrap.
+func TestHeight(t *testing.T) {
+	for _, width := range []int{1, 10, 20, 30, ansi.StringWidth(full) - 1, ansi.StringWidth(full), 80} {
+		m := footer.New(keyhint.DefaultStyles()).SetWidth(width)
+		for _, m := range []footer.Model{m, m.Toggle()} {
+			if got, want := m.Height(hints...), strings.Count(m.View(hints...), "\n")+1; got != want {
+				t.Errorf("width %d, expanded %v: Height = %d, View has %d lines", width, m.Expanded(), got, want)
+			}
+		}
+	}
+}

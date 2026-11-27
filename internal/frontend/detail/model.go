@@ -690,8 +690,9 @@ func (m *Model) ensureTabLoaded() tea.Cmd {
 }
 
 // layout recomputes the content region and resizes the viewports. It
-// measures the short rows above and below the content by rendering them, but
-// renders the header (whose description wraps) only when the width changes.
+// measures the rows above and below the content without rendering them, but
+// for the header (whose description wraps), rendered only when the width
+// changes.
 func (m *Model) layout() {
 	m.footer = m.footer.SetWidth(m.width)
 	if m.width <= 0 || m.height <= 0 {
@@ -700,9 +701,9 @@ func (m *Model) layout() {
 	if m.headerFor != m.width {
 		m.header, m.headerFor = m.renderHeader(), m.width
 	}
-	top := lipgloss.Height(m.header) + 2 + lipgloss.Height(m.controlRow()) + lipgloss.Height(m.tabBarOrFile())
+	top := lipgloss.Height(m.header) + 2 + controlRowHeight + m.barHeight()
 	// One blank line above and below the content, and the footer.
-	m.contentH = max(m.height-top-lipgloss.Height(m.footerView())-2, 1)
+	m.contentH = max(m.height-top-m.footer.Height(m.hints()...)-2, 1)
 	m.readme = m.readme.SetSize(m.width, m.contentH)
 	m.file = m.file.SetSize(m.maxWidth(), m.contentH)
 	m.diff = m.diff.SetSize(m.maxWidth(), m.contentH)
