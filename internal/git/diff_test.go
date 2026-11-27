@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/go-git/go-billy/v6"
+	"github.com/go-git/go-git/v6/plumbing"
+	"github.com/go-git/go-git/v6/plumbing/object"
 	"github.com/sergi/go-diff/diffmatchpatch"
 
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
@@ -218,5 +220,121 @@ func TestHunksMerge(t *testing.T) {
 	}
 	if d := hunksOf([]diffmatchpatch.Diff{{Type: diffmatchpatch.DiffEqual, Text: "x\ny"}}); len(d.Hunks) != 0 {
 		t.Errorf("unchanged text has hunks: %+v", d.Hunks)
+	}
+}
+
+// pathsOf is each change as its status letter and path.
+func pathsOf(changes []Change) string {
+	var out []string
+	for _, c := range changes {
+		out = append(out, c.Status.Letter()+" "+c.Path())
+	}
+	return strings.Join(out, ", ")
+}
+
+// mainLine is the full name of Branched's main line: the branch that is not
+// the feature.
+func mainLine(t *testing.T, r *Repository) string {
+	t.Helper()
+	branches, err := r.Branches()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range branches {
+		if b.Name != "feature/widget" {
+			return b.Full
+		}
+	}
+	t.Fatal("no main line")
+	return ""
+}
+
+// TestCompare checks two branches are compared from their merge base with
+// three dots, and directly with two.
+func TestCompare(t *testing.T) {
+	r := openBuilt(t, git_util.Branched)
+	main := mainLine(t, r)
+	ctx := context.Background()
+
+	three, err := r.Compare(ctx, main, "feature/widget", true)
+	if err != nil {
+		t.Fatalf("Compare three dots: %v", err)
+	}
+	if got := pathsOf(three.Changes); got != "A widget.txt" {
+		t.Errorf("three dots: %s, want only what the feature added", got)
+	}
+	if !three.MergeBase || three.Linear || three.Unrelated || subjectOf(t, r, three.Base) != "base commit" {
+		t.Errorf("three dots = %+v, want from the merge base", three)
+	}
+
+	two, err := r.Compare(ctx, main, "feature/widget", false)
+	if err != nil {
+		t.Fatalf("Compare two dots: %v", err)
+	}
+	if got := pathsOf(two.Changes); got != "M app.txt, A widget.txt" {
+		t.Errorf("two dots: %s, want main's advance undone too", got)
+	}
+	if two.MergeBase || subjectOf(t, r, two.Base) != "advance main" {
+		t.Errorf("two dots = %+v, want from main", two)
+	}
+
+	// From an ancestor both ways are the same.
+	linear, err := r.Compare(ctx, "feature/widget~1", "feature/widget", true)
+	if err != nil || !linear.Linear || pathsOf(linear.Changes) != "A widget.txt" {
+		t.Errorf("from an ancestor = %+v, %v; want Linear", linear, err)
+	}
+	if _, err := r.Compare(ctx, "nope", "HEAD", true); !errors.Is(err, ErrResolve) {
+		t.Errorf("Compare(nope): %v, want ErrResolve", err)
+	}
+}
+
+// TestCompareUnrelated checks commits sharing no history are compared
+// directly even when asked for three dots.
+func TestCompareUnrelated(t *testing.T) {
+	r := openBuilt(t, func(fs billy.Filesystem, rel string) *git_util.Builder {
+		b := git_util.Branched(fs, rel)
+		if b.Err() != nil {
+			return b
+		}
+		// An orphan commit holding the main line's tree.
+		gr := b.Repository()
+		tip, err := gr.ResolveRevision("feature/widget~1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mainTip, err := gr.CommitObject(*tip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		orphan := &object.Commit{Author: mainTip.Author, Committer: mainTip.Committer, Message: "orphan", TreeHash: mainTip.TreeHash}
+		obj := gr.Storer.NewEncodedObject()
+		if err := orphan.Encode(obj); err != nil {
+			t.Fatal(err)
+		}
+		h, err := gr.Storer.SetEncodedObject(obj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := gr.Storer.SetReference(plumbing.NewHashReference("refs/heads/orphan", h)); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	})
+	c, err := r.Compare(context.Background(), "orphan", "feature/widget", true)
+	if err != nil {
+		t.Fatalf("Compare: %v", err)
+	}
+	if !c.Unrelated || c.MergeBase || pathsOf(c.Changes) != "A widget.txt" {
+		t.Errorf("unrelated = %+v, want compared directly", c)
+	}
+}
+
+// TestCompareCancelled checks a done ctx stops a comparison not yet cached.
+func TestCompareCancelled(t *testing.T) {
+	r := openBuilt(t, git_util.Branched)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := r.Compare(ctx, "feature/widget~1", "feature/widget", true); !errors.Is(err, context.Canceled) {
+		t.Errorf("Compare with a done ctx: %v, want context.Canceled", err)
 	}
 }

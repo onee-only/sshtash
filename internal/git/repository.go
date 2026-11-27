@@ -19,6 +19,7 @@ import (
 
 	"github.com/go-git/go-billy/v6"
 	gogit "github.com/go-git/go-git/v6"
+	"github.com/go-git/go-git/v6/plumbing"
 	"github.com/go-git/go-git/v6/plumbing/cache"
 	"github.com/go-git/go-git/v6/plumbing/object"
 	"github.com/go-git/go-git/v6/storage/filesystem"
@@ -30,10 +31,11 @@ var ErrOpen = errors.New("git: cannot open repository")
 // Repository is an open handle to a single git repository, the entry point for
 // reading its internals.
 type Repository struct {
-	repo    *gogit.Repository
-	blames  *lru[[]BlameHunk]
-	changes *lru[[]Change]
-	diffs   *lru[FileDiff]
+	repo       *gogit.Repository
+	blames     *lru[[]BlameHunk]
+	compares   *lru[Comparison]
+	mergeBases *lru[plumbing.Hash]
+	diffs      *lru[FileDiff]
 }
 
 // Commit is the subset of commit metadata callers currently need.
@@ -87,10 +89,11 @@ func Open(fsys billy.Filesystem, rel string) (*Repository, error) {
 		return nil, errors.Join(ErrOpen, err)
 	}
 	return &Repository{
-		repo:    gr,
-		blames:  newLRU[[]BlameHunk](blameCacheSize),
-		changes: newLRU[[]Change](changesCacheSize),
-		diffs:   newLRU[FileDiff](diffCacheSize),
+		repo:       gr,
+		blames:     newLRU[[]BlameHunk](blameCacheSize),
+		compares:   newLRU[Comparison](comparesCacheSize),
+		mergeBases: newLRU[plumbing.Hash](mergeBasesCacheSize),
+		diffs:      newLRU[FileDiff](diffCacheSize),
 	}, nil
 }
 

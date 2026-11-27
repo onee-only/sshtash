@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/go-git/go-git/v6/plumbing"
 	"github.com/go-git/go-git/v6/plumbing/filemode"
 	"github.com/go-git/go-git/v6/plumbing/object"
 	"github.com/go-git/go-git/v6/utils/diff"
@@ -19,10 +21,9 @@ import (
 	"github.com/sergi/go-diff/diffmatchpatch"
 )
 
-// A commit's diff is read in two steps: Changes lists the files it changed,
-// comparing trees only, and FileDiff diffs one of them. A commit is compared
-// with its first parent, as git show --first-parent does, and a root commit
-// with an empty tree.
+// A diff is read in two steps: Compare lists the files changed between two
+// commits (a commit and its first parent, or two the user chose), comparing
+// trees only, and FileDiff diffs one of them.
 //
 // go-git's context support does not reach the expensive parts. The tree walk
 // honours ctx, but rename detection takes none and reads every added and
@@ -33,8 +34,10 @@ import (
 // results are cached; a diff already computing runs to the end.
 
 const (
-	// changesCacheSize is how many commits' change lists a Repository keeps.
-	changesCacheSize = 16
+	// comparesCacheSize is how many change lists (see Compare) a
+	// Repository keeps, and mergeBasesCacheSize how many merge bases.
+	comparesCacheSize   = 16
+	mergeBasesCacheSize = 64
 	// diffCacheSize is how many file diffs a Repository keeps.
 	diffCacheSize = 64
 	// diffContext is how many unchanged lines a hunk shows around changes,
@@ -136,58 +139,138 @@ type FileDiff struct {
 	TooLarge       bool
 }
 
-// Changes lists the files the commit rev changed, sorted by path. It returns
-// ErrResolve if rev does not name a commit. See the top of this file for how
-// ctx is honoured.
+// Changes lists the files the commit rev changed, compared with its first
+// parent, sorted by path. It is Compare with no base.
 func (r *Repository) Changes(ctx context.Context, rev string) ([]Change, error) {
-	c, err := r.commitObject(rev)
+	c, err := r.Compare(ctx, "", rev, false)
+	return c.Changes, err
+}
+
+// Comparison is what Compare found: the files changed from Base to Head.
+type Comparison struct {
+	// Base is the commit compared from, "" for an empty tree (the parent
+	// of a root commit), and Head the commit compared to.
+	Base, Head string
+	// MergeBase reports Base is the merge base of the requested base and
+	// Head (three dots).
+	MergeBase bool
+	// Linear reports the requested base is an ancestor of Head: it is its
+	// own merge base, so both ways of comparing are the same.
+	Linear bool
+	// Unrelated reports the requested base and Head share no history;
+	// they are then compared directly, even when asked for three dots.
+	Unrelated bool
+	// Changes are the changed files, sorted by path.
+	Changes []Change
+}
+
+// Compare lists the files changed between two commits. With base "" it
+// compares head with its first parent (a root commit with an empty tree), as
+// git show --first-parent does. Otherwise it compares the commit base with
+// head (git diff base..head), or with mergeBase the commit where head's
+// history left base's (git diff base...head): what head brought since. It
+// returns ErrResolve if base or head does not name a commit. See the top of
+// this file for how ctx is honoured; finding a merge base cannot be
+// cancelled either.
+func (r *Repository) Compare(ctx context.Context, base, head string, mergeBase bool) (Comparison, error) {
+	hc, err := r.commitObject(head)
 	if err != nil {
-		return nil, err
+		return Comparison{}, err
 	}
-	key := c.Hash.String()
-	if ch, ok := r.changes.get(key); ok {
-		return ch, nil
+	var bc *object.Commit
+	if base != "" {
+		if bc, err = r.commitObject(base); err != nil {
+			return Comparison{}, err
+		}
+	}
+	key := hc.Hash.String()
+	if bc != nil {
+		key += "\x00" + bc.Hash.String() + "\x00" + strconv.FormatBool(mergeBase)
+	}
+	if c, ok := r.compares.get(key); ok {
+		return c, nil
 	}
 
 	release, err := acquireWork(ctx)
 	if err != nil {
-		return nil, err
+		return Comparison{}, err
 	}
 	defer release()
 
-	tree, err := c.Tree()
-	if err != nil {
-		return nil, err
-	}
-	var parent *object.Tree // nil compares with an empty tree
-	if c.NumParents() > 0 {
-		p, err := c.Parent(0)
+	cmp := Comparison{Head: hc.Hash.String()}
+	from := bc
+	switch {
+	case bc == nil && hc.NumParents() > 0:
+		if from, err = hc.Parent(0); err != nil {
+			return Comparison{}, err
+		}
+	case bc != nil:
+		mb, err := r.mergeBase(bc, hc)
 		if err != nil {
-			return nil, err
+			return Comparison{}, err
 		}
-		if parent, err = p.Tree(); err != nil {
-			return nil, err
+		cmp.Linear, cmp.Unrelated = mb == bc.Hash, mb.IsZero()
+		if mergeBase && !mb.IsZero() {
+			if from, err = r.repo.CommitObject(mb); err != nil {
+				return Comparison{}, err
+			}
+			cmp.MergeBase = true
 		}
 	}
-	changes, err := object.DiffTreeWithOptions(ctx, parent, tree, renameOptions)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, err
+	if err := ctx.Err(); err != nil {
+		return Comparison{}, err
 	}
 
-	out := make([]Change, 0, len(changes))
+	var fromTree *object.Tree // nil compares with an empty tree
+	if from != nil {
+		cmp.Base = from.Hash.String()
+		if fromTree, err = from.Tree(); err != nil {
+			return Comparison{}, err
+		}
+	}
+	tree, err := hc.Tree()
+	if err != nil {
+		return Comparison{}, err
+	}
+	changes, err := object.DiffTreeWithOptions(ctx, fromTree, tree, renameOptions)
+	if err != nil {
+		if ctx.Err() != nil {
+			return Comparison{}, ctx.Err()
+		}
+		return Comparison{}, err
+	}
+	cmp.Changes = make([]Change, 0, len(changes))
 	for _, ch := range changes {
 		action, err := ch.Action()
 		if err != nil {
-			return nil, err
+			return Comparison{}, err
 		}
-		out = append(out, changeFrom(ch, action))
+		cmp.Changes = append(cmp.Changes, changeFrom(ch, action))
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Path() < out[j].Path() })
-	r.changes.put(key, out)
-	return out, nil
+	sort.Slice(cmp.Changes, func(i, j int) bool { return cmp.Changes[i].Path() < cmp.Changes[j].Path() })
+	r.compares.put(key, cmp)
+	return cmp, nil
+}
+
+// mergeBase is the commit where b's history and h's meet, or the zero hash
+// when they share none. Of several (criss-cross merges), it takes the first,
+// as git diff does. go-git walks both histories for it without a context;
+// the result is cached.
+func (r *Repository) mergeBase(b, h *object.Commit) (plumbing.Hash, error) {
+	key := b.Hash.String() + "\x00" + h.Hash.String()
+	if mb, ok := r.mergeBases.get(key); ok {
+		return mb, nil
+	}
+	bases, err := b.MergeBase(h)
+	if err != nil {
+		return plumbing.ZeroHash, err
+	}
+	var mb plumbing.Hash
+	if len(bases) > 0 {
+		mb = bases[0].Hash
+	}
+	r.mergeBases.put(key, mb)
+	return mb, nil
 }
 
 // changeFrom converts a go-git change. A rename is a modification whose path
