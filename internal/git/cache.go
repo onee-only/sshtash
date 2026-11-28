@@ -15,8 +15,8 @@ import (
 // otherwise take every CPU.
 var workSlots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))
 
-// packSlots bounds how many fetches are served at once (see UploadPack). They
-// have slots of their own: a fetch holds one for as long as the client takes
+// packSlots bounds how many fetches and pushes are served at once (see
+// UploadPack and ReceivePack). They have slots of their own: a fetch holds one for as long as the client takes
 // to receive its pack, which must not hold back the blames and diffs the
 // screens wait on.
 var packSlots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))

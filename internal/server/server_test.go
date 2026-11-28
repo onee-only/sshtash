@@ -554,7 +554,10 @@ func TestUploadPackRefused(t *testing.T) {
 		{"git-upload-pack /repos/team/linear.git", "sshtash: repository not found"},
 		{"git-upload-pack /../repos/team/linear.git", "sshtash: repository not found"},
 		{"git-upload-pack", "sshtash: usage: git-upload-pack <repository>"},
-		{"git-receive-pack /team/linear.git", "sshtash: repositories are read-only"},
+		{"git-receive-pack /team/linear.git", "sshtash: only the admin may push"},
+		{"git-receive-pack /hidden.git", "sshtash: repository not found"},
+		{"git-receive-pack /nope.git", "sshtash: repository not found"},
+		{"git-receive-pack", "sshtash: usage: git-receive-pack <repository>"},
 		{"git-upload-archive /team/linear.git", "sshtash: git-upload-archive is not supported"},
 		// Anything else without a terminal never reaches the TUI.
 		{"ls", "Requires an active PTY"},

@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-git/go-billy/v6"
 	"github.com/go-git/go-billy/v6/memfs"
+	"github.com/go-git/go-git/v6/plumbing"
 	"github.com/go-git/go-git/v6/plumbing/format/pktline"
 
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
@@ -31,11 +32,18 @@ type packClient struct {
 
 func startUploadPack(tb testing.TB, r *Repository, gitProtocol string) *packClient {
 	tb.Helper()
+	return startPack(tb, r.UploadPack, gitProtocol)
+}
+
+// startPack runs the exchange serve, UploadPack or ReceivePack, in the
+// background.
+func startPack(tb testing.TB, serve func(context.Context, io.Reader, io.WriteCloser, string) error, gitProtocol string) *packClient {
+	tb.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	c := &packClient{in: inW, out: bufio.NewReader(outR), done: make(chan error, 1)}
 	go func() {
-		err := r.UploadPack(context.Background(), inR, outW, gitProtocol)
+		err := serve(context.Background(), inR, outW, gitProtocol)
 		_ = outW.CloseWithError(err)
 		c.done <- err
 	}()
@@ -211,6 +219,45 @@ func TestUploadPackCanceled(t *testing.T) {
 	err := r.UploadPack(ctx, strings.NewReader(""), nopWriteCloser{&out}, "")
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("UploadPack = %v, want context.Canceled", err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("wrote %q, want nothing", out.String())
+	}
+}
+
+// TestReceivePack pushes the deletion of a tag, which needs no pack: the
+// refs are advertised, the update made and reported.
+func TestReceivePack(t *testing.T) {
+	r, b := build(t, git_util.Tagged)
+	c := startPack(t, r.ReceivePack, "")
+	refs := advertised(c.lines(t))
+	tag := refs["refs/tags/v0.1.0"]
+	if refs["refs/heads/"+b.DefaultBranch()] != b.Head().String() || tag == "" {
+		t.Fatalf("advertised %v", refs)
+	}
+
+	c.send(t, tag+" "+plumbing.ZeroHash.String()+" refs/tags/v0.1.0\x00report-status", "")
+	if got := c.lines(t); strings.Join(got, ", ") != "unpack ok, ok refs/tags/v0.1.0" {
+		t.Errorf("report = %q", got)
+	}
+	if err := <-c.done; err != nil {
+		t.Fatalf("ReceivePack = %v", err)
+	}
+	if _, err := r.repo.Reference("refs/tags/v0.1.0", false); !errors.Is(err, plumbing.ErrReferenceNotFound) {
+		t.Errorf("the tag is still there: %v", err)
+	}
+	if _, err := r.repo.Reference("refs/tags/v0.2.0", false); err != nil {
+		t.Errorf("the other tag went: %v", err)
+	}
+}
+
+func TestReceivePackCanceled(t *testing.T) {
+	r, _ := build(t, git_util.Tagged)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var out bytes.Buffer
+	if err := r.ReceivePack(ctx, strings.NewReader(""), nopWriteCloser{&out}, ""); !errors.Is(err, context.Canceled) {
+		t.Errorf("ReceivePack = %v, want context.Canceled", err)
 	}
 	if out.Len() != 0 {
 		t.Errorf("wrote %q, want nothing", out.String())

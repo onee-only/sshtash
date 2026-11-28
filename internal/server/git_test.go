@@ -4,12 +4,23 @@
 package server
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/go-git/go-billy/v6"
+	"github.com/go-git/go-billy/v6/memfs"
+
+	"github.com/onee-only/sshtash/internal/access"
+	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/repos"
 )
 
 // requireGit is the environment variable that makes a missing git or ssh
@@ -170,7 +181,263 @@ func TestGitRefused(t *testing.T) {
 	c.mustGit(t, "work", "-c", "user.name=t", "-c", "user.email=t@example.com",
 		"commit", "-q", "--allow-empty", "-m", "more")
 	out, err = c.git(t, "work", "push", "origin", "HEAD")
-	if err == nil || !strings.Contains(out, "sshtash: repositories are read-only") {
+	if err == nil || !strings.Contains(out, "sshtash: only the admin may push") {
 		t.Errorf("push: %v, %q", err, out)
 	}
+}
+
+// pushFixture is a server over a catalog that changes, holding "proj", an
+// empty public repository, and "secret", an empty private one; with the
+// admin's git client, and a client of someone else.
+type pushFixture struct {
+	*fixture
+	svc          *metadata.Service
+	fs           billy.Filesystem
+	admin, other *gitClient
+}
+
+func startPush(t *testing.T) *pushFixture {
+	t.Helper()
+	store, err := metadata.OpenBolt(filepath.Join(t.TempDir(), "sshtash.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	svc, fs := metadata.NewService(store), memfs.New()
+	manage := repos.New(svc, fs)
+	for _, c := range []repos.Change{{Name: "proj"}, {Name: "secret", Private: true}} {
+		if _, err := manage.Create(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := newClientKey(t)
+	policy, err := access.New([]string{key.line}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := serve(t, Options{
+		Access: policy,
+		Repos:  svc,
+		Open:   func(repo metadata.Repo) (*git.Repository, error) { return git.Open(fs, repo.Path) },
+	})
+	p := &pushFixture{fixture: f, svc: svc, fs: fs, admin: newGitClientWith(t, f, key), other: newGitClient(t, f)}
+	p.admin.mustGit(t, "", "init", "-q", "-b", "main", "work")
+	return p
+}
+
+// commit commits a change in the admin's work tree, and returns its hash.
+func (p *pushFixture) commit(t *testing.T, msg string) string {
+	t.Helper()
+	path := filepath.Join(p.admin.dir, "work", "file")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(msg + "\n")
+	_ = f.Close()
+	p.admin.mustGit(t, "work", "add", "file")
+	p.admin.mustGit(t, "work", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", msg)
+	return p.admin.mustGit(t, "work", "rev-parse", "HEAD")
+}
+
+// head is what the server's repository name has at ref.
+func (p *pushFixture) head(t *testing.T, name, ref string) string {
+	t.Helper()
+	out := p.admin.mustGit(t, "", "ls-remote", p.admin.url(name), ref)
+	hash, _, _ := strings.Cut(out, "\t")
+	return hash
+}
+
+// TestGitPush checks the admin pushes, over each protocol version, and that
+// what was pushed is served to others and recorded as the repository's last
+// update.
+func TestGitPush(t *testing.T) {
+	p := startPush(t)
+	before, err := p.svc.Get(t.Context(), "proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.admin.mustGit(t, "work", "remote", "add", "origin", p.admin.url("proj"))
+
+	for _, version := range []string{"0", "1", "2"} {
+		want := p.commit(t, "over version "+version)
+		p.admin.mustGit(t, "work", "-c", "protocol.version="+version, "push", "-q", "origin", "main")
+		if got := p.head(t, "proj", "refs/heads/main"); got != want {
+			t.Errorf("version %s: main = %s, want %s", version, got, want)
+		}
+	}
+
+	// Others clone what was pushed, HEAD and all.
+	p.other.mustGit(t, "", "clone", "-q", p.other.url("proj"), "proj")
+	if got, want := p.other.mustGit(t, "proj", "rev-parse", "HEAD"), p.admin.mustGit(t, "work", "rev-parse", "HEAD"); got != want {
+		t.Errorf("cloned HEAD = %s, want %s", got, want)
+	}
+	p.other.mustGit(t, "proj", "fsck", "--strict")
+	after, err := p.svc.Get(t.Context(), "proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.LastUpdate.After(before.LastUpdate) {
+		t.Errorf("LastUpdate %v, not after %v", after.LastUpdate, before.LastUpdate)
+	}
+	r, err := git.Open(p.fs, after.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head := r.Head(); head == nil || head.Subject != "over version 2" {
+		t.Errorf("the repository's HEAD is %+v", head)
+	}
+}
+
+// TestGitPushRefs checks the admin's pushes of tags and branches, forced
+// ones and deletions, and to a private repository.
+func TestGitPushRefs(t *testing.T) {
+	p := startPush(t)
+	p.admin.mustGit(t, "work", "remote", "add", "origin", p.admin.url("proj"))
+	first := p.commit(t, "first")
+	p.admin.mustGit(t, "work", "tag", "v1")
+	p.admin.mustGit(t, "work", "push", "-q", "origin", "main", "v1", "main:feature")
+	if p.head(t, "proj", "refs/tags/v1") != first || p.head(t, "proj", "refs/heads/feature") != first {
+		t.Errorf("the tag and the branch were not pushed")
+	}
+
+	// Rewritten, main is refused unless forced.
+	p.admin.mustGit(t, "work", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--amend", "-m", "rewritten")
+	rewritten := p.admin.mustGit(t, "work", "rev-parse", "HEAD")
+	if out, err := p.admin.git(t, "work", "push", "origin", "main"); err == nil {
+		t.Errorf("a non-fast-forward push went through: %s", out)
+	}
+	p.admin.mustGit(t, "work", "push", "-q", "--force", "origin", "main")
+	if got := p.head(t, "proj", "refs/heads/main"); got != rewritten {
+		t.Errorf("forced: main = %s, want %s", got, rewritten)
+	}
+
+	p.admin.mustGit(t, "work", "push", "-q", "origin", ":feature")
+	if got := p.head(t, "proj", "refs/heads/feature"); got != "" {
+		t.Errorf("deleted, feature is at %s", got)
+	}
+
+	p.admin.mustGit(t, "work", "push", "-q", p.admin.url("secret"), "main")
+	if got := p.head(t, "secret", "refs/heads/main"); got != rewritten {
+		t.Errorf("secret: main = %s, want %s", got, rewritten)
+	}
+}
+
+// TestGitPushRefused checks no one but the admin pushes: to a public
+// repository they are told so, and a private one does not exist for them.
+func TestGitPushRefused(t *testing.T) {
+	p := startPush(t)
+	p.commit(t, "mine")
+	// The other client pushes the admin's work.
+	work := filepath.Join(p.admin.dir, "work")
+	for name, says := range map[string]string{
+		"proj":   "sshtash: only the admin may push",
+		"secret": "sshtash: repository not found",
+		"nope":   "sshtash: repository not found",
+	} {
+		out, err := p.other.git(t, "", "-C", work, "push", p.other.url(name), "main")
+		if err == nil || !strings.Contains(out, says) {
+			t.Errorf("push to %s: %v, %q; want %q", name, err, out, says)
+		}
+	}
+	if got := p.head(t, "proj", "refs/heads/main"); got != "" {
+		t.Errorf("proj has main at %s", got)
+	}
+}
+
+// TestGitPushConcurrently checks pushes to one repository at once all land.
+func TestGitPushConcurrently(t *testing.T) {
+	p := startPush(t)
+	want := p.commit(t, "base")
+	var wg sync.WaitGroup
+	errs := make(chan string, 4)
+	for i := range 4 {
+		wg.Go(func() {
+			branch := fmt.Sprintf("main:b%d", i)
+			if out, err := p.admin.git(t, "work", "push", "-q", p.admin.url("proj"), branch); err != nil {
+				errs <- branch + ": " + out
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		t.Error(e)
+	}
+	for i := range 4 {
+		if got := p.head(t, "proj", fmt.Sprintf("refs/heads/b%d", i)); got != want {
+			t.Errorf("b%d = %q, want %s", i, got, want)
+		}
+	}
+}
+
+// TestGitPushWaits checks a push to a repository waits while another is
+// pushed to it, and fetches do not.
+func TestGitPushWaits(t *testing.T) {
+	p := startPush(t)
+	want := p.commit(t, "waited")
+	repo, err := p.svc.Get(t.Context(), "proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As a push under way would.
+	held, _ := p.srv.git.pushes.LoadOrStore(repo.Path, new(sync.Mutex))
+	held.(*sync.Mutex).Lock()
+	unlocked := false
+	unlock := func() {
+		if !unlocked {
+			unlocked = true
+			held.(*sync.Mutex).Unlock()
+		}
+	}
+	defer unlock()
+
+	done := make(chan string, 1)
+	go func() {
+		out, err := p.admin.git(t, "work", "push", "-q", p.admin.url("proj"), "main")
+		if err != nil {
+			out = "failed: " + out
+		}
+		done <- out
+	}()
+	select {
+	case out := <-done:
+		t.Fatalf("the push did not wait: %q", out)
+	case <-time.After(500 * time.Millisecond):
+	}
+	// Fetching goes on meanwhile.
+	p.other.mustGit(t, "", "ls-remote", p.other.url("proj"))
+
+	unlock()
+	select {
+	case out := <-done:
+		if strings.HasPrefix(out, "failed") {
+			t.Fatal(out)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the push did not go on once the other was done")
+	}
+	if got := p.head(t, "proj", "refs/heads/main"); got != want {
+		t.Errorf("main = %s, want %s", got, want)
+	}
+}
+
+// TestGitPushShownInTUI checks what is pushed shows in the TUI: in a
+// repository opened before the push, once it is opened again.
+func TestGitPushShownInTUI(t *testing.T) {
+	p := startPush(t)
+	_, _, term := p.openTUI(t)
+	term.waitFor(t, shows("TTY diagnostics"), "(querying…)")
+	term.press(t, "\r")
+	term.waitFor(t, shows("Repositories", "proj"))
+	term.press(t, "\r")
+	term.waitFor(t, shows("This repository is not initialized."))
+
+	p.commit(t, "shown in the TUI")
+	p.admin.mustGit(t, "work", "push", "-q", p.admin.url("proj"), "main")
+
+	term.press(t, "q")
+	term.waitFor(t, shows("Repositories"), "not initialized")
+	term.press(t, "\r")
+	term.waitFor(t, shows("shown in the TUI"), "not initialized")
 }

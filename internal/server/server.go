@@ -2,13 +2,14 @@
 // Copyright (C) 2026 oneee
 
 // Package server serves sshtash over SSH. A session with a terminal gets the
-// TUI (internal/frontend); a git client's git-upload-pack command gets the
-// repository it names, so the clone addresses the TUI shows work. Nothing is
-// written: pushes are refused.
+// TUI (internal/frontend); a git client's commands, git-upload-pack and
+// git-receive-pack, get the repository they name, so the clone addresses the
+// TUI shows work.
 //
 // Every client is let in. Whoever authenticates with one of the admin's keys,
 // or connects from one of the admin's addresses (Options.Access), is the
-// admin; everyone else is anonymous.
+// admin, who may push, change the catalog, and see the private repositories;
+// everyone else is anonymous, and may only read the public ones.
 package server
 
 import (
@@ -69,6 +70,7 @@ type Options struct {
 // Server is an SSH server for the TUI and git fetches.
 type Server struct {
 	ssh *ssh.Server
+	git *gitServer // serves git commands
 
 	// tui is the context every TUI program runs in; endTUI ends them all.
 	tui    context.Context
@@ -80,7 +82,7 @@ func New(opts Options) (*Server, error) {
 	// The TUI's context is the server's, not a request's: it lives until
 	// Shutdown or Close ends every session.
 	tui, endTUI := context.WithCancel(context.Background())
-	s := &Server{tui: tui, endTUI: endTUI}
+	s := &Server{tui: tui, endTUI: endTUI, git: &gitServer{repos: opts.Repos, open: opts.Open}}
 
 	srv, err := wish.NewServer(
 		wish.WithAddress(opts.Addr),
@@ -103,7 +105,7 @@ func New(opts Options) (*Server, error) {
 			bubbletea.Middleware(s.teaHandler(opts)),
 			idleNotice(opts.IdleTimeout),
 			activeterm.Middleware(),
-			uploadPack(opts.Repos, opts.Open),
+			gitCommands(s.git),
 			identify(opts.Access),
 			logging.Middleware(),
 		),

@@ -4,10 +4,13 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path"
 	"strings"
+	"sync"
+	"time"
 
 	"charm.land/log/v2"
 	"charm.land/ssh"
@@ -17,10 +20,11 @@ import (
 	"github.com/onee-only/sshtash/internal/metadata"
 )
 
-// uploadPack serves the git commands a client runs over SSH: git-upload-pack,
-// for clone, fetch and ls-remote, against the repository its argument names.
-// The other git services are refused, and any other session goes on to next.
-func uploadPack(repos *metadata.Service, open func(metadata.Repo) (*git.Repository, error)) wish.Middleware {
+// gitCommands serves the git commands a client runs over SSH, against the
+// repository their argument names: git-upload-pack, for clone, fetch and
+// ls-remote, and git-receive-pack, for push, the admin's alone. The other git
+// services are refused, and any other session goes on to next.
+func gitCommands(g *gitServer) wish.Middleware {
 	return func(next ssh.Handler) ssh.Handler {
 		return func(sess ssh.Session) {
 			cmd := sess.Command()
@@ -28,7 +32,7 @@ func uploadPack(repos *metadata.Service, open func(metadata.Repo) (*git.Reposito
 				next(sess)
 				return
 			}
-			if err := serveGit(sess, cmd, repos, open); err != nil {
+			if err := g.serve(sess, cmd); err != nil {
 				wish.Errorln(sess, "sshtash: "+err.Error())
 				_ = sess.Exit(1)
 				return
@@ -38,26 +42,38 @@ func uploadPack(repos *metadata.Service, open func(metadata.Repo) (*git.Reposito
 	}
 }
 
+// gitServer serves git commands.
+type gitServer struct {
+	repos *metadata.Service
+	open  func(metadata.Repo) (*git.Repository, error)
+	// pushes holds a *sync.Mutex for each repository pushed to, by its
+	// Path, so that two pushes to it do not run at once.
+	pushes sync.Map
+}
+
 // errNotFound is what a client is told of a repository it cannot have, so it
-// cannot tell one that is not catalogued from one that failed to open.
+// cannot tell one that is not catalogued from one that failed to open, or
+// from one that is private.
 var errNotFound = errors.New("repository not found")
 
-// serveGit runs the git command cmd. Its error is what the client is told.
-func serveGit(sess ssh.Session, cmd []string, repos *metadata.Service, open func(metadata.Repo) (*git.Repository, error)) error {
+// serve runs the git command cmd. Its error is what the client is told.
+func (g *gitServer) serve(sess ssh.Session, cmd []string) error {
+	var push bool
 	switch cmd[0] {
 	case "git-upload-pack":
 	case "git-receive-pack":
-		return errors.New("repositories are read-only")
+		push = true
 	default:
 		return fmt.Errorf("%s is not supported", cmd[0])
 	}
 	if len(cmd) != 2 {
-		return errors.New("usage: git-upload-pack <repository>")
+		return fmt.Errorf("usage: %s <repository>", cmd[0])
 	}
 
 	ctx := sess.Context()
+	admin := isAdmin(ctx)
 	name := repoName(cmd[1])
-	repo, err := repos.Get(ctx, name)
+	repo, err := g.repos.Get(ctx, name)
 	if err != nil {
 		if !errors.Is(err, metadata.ErrNotFound) {
 			log.Error("looking up repository", "name", name, "error", err)
@@ -65,22 +81,55 @@ func serveGit(sess ssh.Session, cmd []string, repos *metadata.Service, open func
 		return errNotFound
 	}
 	// To anyone but the admin, a private repository does not exist.
-	if repo.Private && !isAdmin(ctx) {
+	if repo.Private && !admin {
 		return errNotFound
 	}
-	r, err := open(repo)
+	if push && !admin {
+		return errors.New("only the admin may push")
+	}
+	r, err := g.open(repo)
 	if err != nil {
 		log.Error("opening repository", "name", name, "error", err)
 		return errNotFound
 	}
 
-	if err := r.UploadPack(ctx, sess, stdout{sess}, gitProtocol(sess.Environ())); err != nil {
-		// The client may be halfway through a pack, so it is told only
-		// that the fetch failed; why goes to the log.
-		log.Error("serving upload-pack", "name", name, "error", err)
-		return errors.New("fetch failed")
+	proto := gitProtocol(sess.Environ())
+	if !push {
+		if err := r.UploadPack(ctx, sess, stdout{sess}, proto); err != nil {
+			// The client may be halfway through a pack, so it is told only
+			// that the fetch failed; why goes to the log.
+			log.Error("serving upload-pack", "name", name, "error", err)
+			return errors.New("fetch failed")
+		}
+		return nil
 	}
+
+	lock, _ := g.pushes.LoadOrStore(repo.Path, new(sync.Mutex))
+	lock.(*sync.Mutex).Lock()
+	defer lock.(*sync.Mutex).Unlock()
+	if err := r.ReceivePack(ctx, sess, stdout{sess}, proto); err != nil {
+		// The client was told what became of each ref it pushed, if it
+		// got that far; why the push failed goes to the log.
+		log.Error("serving receive-pack", "name", name, "error", err)
+		return errors.New("push failed")
+	}
+	g.touch(ctx, name)
 	return nil
+}
+
+// touch records that the repository named name was pushed to, now. The
+// catalog is changed even if the client has gone already: the push has
+// happened.
+func (g *gitServer) touch(ctx context.Context, name string) {
+	ctx = context.WithoutCancel(ctx)
+	repo, err := g.repos.Get(ctx, name)
+	if err == nil {
+		repo.LastUpdate = time.Now()
+		err = g.repos.Update(ctx, name, repo)
+	}
+	if err != nil {
+		log.Error("recording a push", "name", name, "error", err)
+	}
 }
 
 // repoName is the catalog name a client's repository argument stands for:
