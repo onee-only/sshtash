@@ -9,6 +9,7 @@
 //	host_key = "keys/host_ed25519"
 //	public_addr = "git.example.com:22"
 //	shutdown_timeout = "30s"
+//	handshake_timeout = "10s"
 //
 //	[storage]
 //	data = "/var/lib/sshtash"
@@ -57,6 +58,9 @@ type Server struct {
 	// ShutdownTimeout is how long sessions are given to end on shutdown,
 	// before they are cut.
 	ShutdownTimeout Duration `toml:"shutdown_timeout"`
+	// HandshakeTimeout is how long a client is given to connect: to finish
+	// the SSH handshake and authenticate. One that takes longer is cut.
+	HandshakeTimeout Duration `toml:"handshake_timeout"`
 }
 
 // Storage configures where repositories are kept, for "sshtash serve" and
@@ -86,10 +90,11 @@ func (d *Duration) UnmarshalText(text []byte) error {
 func Default() Config {
 	return Config{
 		Server: Server{
-			Host:            "localhost",
-			Port:            23234,
-			HostKey:         ".ssh/id_ed25519",
-			ShutdownTimeout: Duration(30 * time.Second),
+			Host:             "localhost",
+			Port:             23234,
+			HostKey:          ".ssh/id_ed25519",
+			ShutdownTimeout:  Duration(30 * time.Second),
+			HandshakeTimeout: Duration(10 * time.Second),
 		},
 	}
 }
@@ -159,6 +164,9 @@ func (c Config) withDefaults() Config {
 	if c.Server.ShutdownTimeout == 0 {
 		c.Server.ShutdownTimeout = d.Server.ShutdownTimeout
 	}
+	if c.Server.HandshakeTimeout == 0 {
+		c.Server.HandshakeTimeout = d.Server.HandshakeTimeout
+	}
 	return c
 }
 
@@ -172,6 +180,8 @@ func (c Config) Validate() error {
 		return errors.New("config: server.host_key is required")
 	case s.ShutdownTimeout <= 0:
 		return fmt.Errorf("config: server.shutdown_timeout %v is not positive", time.Duration(s.ShutdownTimeout))
+	case s.HandshakeTimeout <= 0:
+		return fmt.Errorf("config: server.handshake_timeout %v is not positive", time.Duration(s.HandshakeTimeout))
 	}
 	if s.PublicAddr != "" {
 		host, port, err := net.SplitHostPort(s.PublicAddr)

@@ -98,6 +98,8 @@ func run(ctx context.Context, cfg config.Config) error {
 		CloneAddr:   cfg.Server.CloneAddr(),
 		Repos:       svc,
 		Open:        open,
+
+		HandshakeTimeout: time.Duration(cfg.Server.HandshakeTimeout),
 		// Every session may change the catalog: there is no access
 		// control yet.
 		Manage: repos.New(svc, fs),

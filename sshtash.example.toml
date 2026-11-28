@@ -18,6 +18,9 @@ host_key = ".ssh/id_ed25519"
 # How long sessions are given to end on shutdown.
 shutdown_timeout = "30s"
 
+# How long a client is given to connect and authenticate before it is cut.
+handshake_timeout = "10s"
+
 [storage]
 # Where the catalog (sshtash.db) and the repositories (repos/) are kept.
 # Left out, fixture repositories are served from memory and every change

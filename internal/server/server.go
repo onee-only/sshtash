@@ -13,8 +13,10 @@ import (
 	"context"
 	"net"
 	"net/url"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/log/v2"
 	"charm.land/ssh"
 	"charm.land/wish/v2"
 	"charm.land/wish/v2/activeterm"
@@ -36,6 +38,9 @@ type Options struct {
 	// CloneAddr is how clients reach the server, as host:port; the clone
 	// addresses offered in the TUI are built from it.
 	CloneAddr string
+	// HandshakeTimeout is how long a client is given to finish the SSH
+	// handshake; zero gives it forever.
+	HandshakeTimeout time.Duration
 
 	// Repos is the catalog, shared by every session. A repository is
 	// reachable only under its catalog Name.
@@ -66,10 +71,16 @@ func New(opts Options) (*Server, error) {
 	srv, err := wish.NewServer(
 		wish.WithAddress(opts.Addr),
 		wish.WithHostKeyPath(opts.HostKeyPath),
+		func(srv *ssh.Server) error {
+			srv.HandshakeTimeout = opts.HandshakeTimeout
+			srv.ConnectionFailedCallback = connectionFailed
+			return nil
+		},
 		wish.WithMiddleware(
 			// Run last to first: logging sees every session, git commands
 			// are served before activeterm turns away sessions without a
-			// terminal, and what is left of them is the TUI.
+			// terminal, and what is left of them is the TUI. (A session that
+			// panics is ended by the ssh package, with exit status 1.)
 			bubbletea.Middleware(s.teaHandler(opts)),
 			activeterm.Middleware(),
 			uploadPack(opts.Repos, opts.Open),
@@ -144,6 +155,12 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 			tea.WithoutSignalHandler(),
 		}
 	}
+}
+
+// connectionFailed logs a connection that never became a session: one that
+// did not finish the handshake in time, or spoke something else than SSH.
+func connectionFailed(conn net.Conn, err error) {
+	log.Info("connection failed", "remote", conn.RemoteAddr(), "error", err)
 }
 
 // cloneURL returns the clone address of a repository, by its catalog name:
