@@ -16,6 +16,7 @@ package history
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -97,11 +98,26 @@ type Model struct {
 	hasNext bool
 	cursor  int
 	scroll  int
+
+	// bodies keeps the last body laid out: it is asked for on every key and
+	// every frame, and wrapping a long one each time would cost each.
+	bodies *bodyCache
 }
+
+// bodyCache is a commit's body as laid out at a width.
+type bodyCache struct {
+	hash  string
+	width int
+	lines []string
+}
+
+// maxBody is how much of a commit's body is shown: the rest is cut, and
+// said to be.
+const maxBody = 16 << 10
 
 // New builds the tab, whose loads run in ctx.
 func New(ctx context.Context, st Styles) Model {
-	return Model{ctx: ctx, styles: st, pageSize: PageSize, width: 1, height: 1}
+	return Model{ctx: ctx, styles: st, pageSize: PageSize, width: 1, height: 1, bodies: new(bodyCache)}
 }
 
 // WithPageSize sets how many commits a page holds.
@@ -371,16 +387,31 @@ func (m Model) row(c git.Commit, active bool) string {
 
 // body renders a commit's message body as indented lines, or nil when the
 // message is a single line. The lines are wrapped to the width so long
-// paragraphs do not overflow.
+// paragraphs do not overflow; a body over maxBody is cut. The last body laid
+// out is kept.
 func (m Model) body(c git.Commit) []string {
 	if !hasBody(c) {
 		return nil
 	}
+	if b := m.bodies; b != nil && b.hash == c.Hash && b.width == m.width {
+		return b.lines
+	}
 	const indent = "      " // aligns under the subject, past "> " + hash
-	wrapped := m.styles.Body.Width(max(m.width-len(indent), 1)).Render(c.Body)
+	body, cut := c.Body, ""
+	if len(body) > maxBody {
+		body = strings.ToValidUTF8(body[:maxBody], "")
+		cut = m.styles.More.Render("(cut: " + strconv.Itoa(len(c.Body)-len(body)) + " more bytes)")
+	}
+	wrapped := m.styles.Body.Width(max(m.width-len(indent), 1)).Render(body)
 	lines := strings.Split(wrapped, "\n")
+	if cut != "" {
+		lines = append(lines, cut)
+	}
 	for i, l := range lines {
 		lines[i] = indent + l
+	}
+	if m.bodies != nil {
+		*m.bodies = bodyCache{hash: c.Hash, width: m.width, lines: lines}
 	}
 	return lines
 }

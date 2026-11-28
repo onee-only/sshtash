@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -43,6 +44,28 @@ func TestHits(t *testing.T) {
 	hits, more := Hits([]string{strings.Repeat("x", Limit+5)}, "x")
 	if len(hits) != Limit || !more {
 		t.Errorf("%d matches, more %v; want the first %d and more", len(hits), more, Limit)
+	}
+}
+
+// TestHitsLongLine checks matches on a long line that is not ASCII are
+// measured as the line from its start would be, and without measuring it
+// again for each: a megabyte line of them is searched at once.
+func TestHitsLongLine(t *testing.T) {
+	line := "é한" + strings.Repeat(strings.Repeat("a", 97)+"x", 10000)
+	start := time.Now()
+	hits, _ := Hits([]string{line}, "x")
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("took %v", d)
+	}
+	if len(hits) != 10000 {
+		t.Fatalf("%d hits", len(hits))
+	}
+	for _, i := range []int{0, 1, 4999, 9999} {
+		at := strings.Index(line, strings.Repeat("a", 97)+"x") + i*98 + 97
+		want := ansi.StringWidth(line[:at])
+		if h := hits[i]; h.Col != want || h.End != want+1 {
+			t.Errorf("hit %d at %d–%d, want %d", i, h.Col, h.End, want)
+		}
 	}
 }
 

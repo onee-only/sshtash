@@ -10,6 +10,8 @@ import (
 
 	"charm.land/bubbles/v2/viewport"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 )
 
 // HorizontalStep is how many columns one sideways scroll moves.
@@ -24,6 +26,84 @@ func SidePad(vp *viewport.Model, wrap bool) string {
 		return ""
 	}
 	return strings.Repeat(" ", ansi.StringWidth(vp.LeftGutterFunc(viewport.GutterContext{})))
+}
+
+// Rows is where the lines SetLines gave the viewport are: Starts holds the
+// row each line starts on, and Total how many rows there are. Without
+// wrapping, a line is its row.
+type Rows struct {
+	Starts []int
+	Total  int
+	lineOf []int32 // each row's line, when wrapped
+	lines  int
+}
+
+// Row is the row line i starts on.
+func (r Rows) Row(i int) int {
+	if r.Starts == nil {
+		return i
+	}
+	return r.Starts[i]
+}
+
+// Height is how many rows line i takes.
+func (r Rows) Height(i int) int {
+	switch {
+	case r.Starts == nil:
+		return 1
+	case i+1 < len(r.Starts):
+		return r.Starts[i+1] - r.Starts[i]
+	}
+	return r.Total - r.Starts[i]
+}
+
+// Gutter is gutter, a gutter of lines, as one of the rows: it is asked about
+// the line a row is of, a continuation row Soft. Set it as the viewport's
+// gutter in place of gutter, which SetLines does.
+func (r Rows) Gutter(gutter viewport.GutterFunc) viewport.GutterFunc {
+	if r.Starts == nil || gutter == nil {
+		return gutter
+	}
+	return func(c viewport.GutterContext) string {
+		if c.Index >= 0 && c.Index < len(r.lineOf) {
+			line := int(r.lineOf[c.Index])
+			c.Soft = c.Index > r.Starts[line]
+			c.Index = line
+		}
+		c.TotalLines = r.lines
+		return gutter(c)
+	}
+}
+
+// SetLines sets vp's content to lines, cut into rows that fit beside the
+// gutter when wrap is set. The viewport's own wrapping cuts each long line
+// anew, from its start, for every row of it, every time it is drawn; these
+// are cut once (see text.Rows). The gutter, set before, is still asked about
+// lines (see Rows.Gutter).
+func SetLines(vp *viewport.Model, lines []string, wrap bool) Rows {
+	vp.SoftWrap = false
+	if !wrap {
+		vp.SetContentLines(lines)
+		return Rows{Total: len(lines)}
+	}
+	gutter := vp.LeftGutterFunc
+	if gutter == nil {
+		gutter = viewport.NoGutter
+	}
+	width := max(vp.Width()-ansi.StringWidth(gutter(viewport.GutterContext{})), 1)
+	r := Rows{Starts: make([]int, len(lines)), lines: len(lines)}
+	var rows []string
+	for i, l := range lines {
+		r.Starts[i] = len(rows)
+		for _, row := range text.Rows(l, width) {
+			rows = append(rows, row)
+			r.lineOf = append(r.lineOf, int32(i)) //nolint:gosec // as many lines as a file has
+		}
+	}
+	r.Total = len(rows)
+	vp.LeftGutterFunc = r.Gutter(gutter)
+	vp.SetContentLines(rows)
+	return r
 }
 
 // ScrollKey scrolls vp for the scrolling keys the file and diff views share,

@@ -5,15 +5,26 @@ package highlight
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
-// cancelCheckEvery is how many tokens are consumed between context checks, so
-// cancelling a long highlight is responsive without checking on every token.
-const cancelCheckEvery = 2048
+// MaxBytes and MaxLineBytes bound what is highlighted: text larger, or with
+// a longer line, is left plain (ErrTooLarge). Chroma's lexers are regular
+// expressions, some of which take time out of all proportion on long runs
+// of the same text (a minified bundle, a line of dashes), and a match under
+// way cannot be stopped.
+const (
+	MaxBytes     = 256 << 10
+	MaxLineBytes = 4 << 10
+)
+
+// ErrTooLarge is returned by Highlight for text it leaves plain for its
+// size (see MaxBytes).
+var ErrTooLarge = errors.New("highlight: too large to highlight")
 
 // Highlight paints lines with the lexer's tokens in the palette for the
 // background, returning exactly one string per line. It drives the lexer's
@@ -22,17 +33,29 @@ const cancelCheckEvery = 2048
 // moves to another file can be cancelled (Chroma has no context support of its
 // own). A line whose tokens do not spell out its text is returned plain. An
 // error means the caller should keep the plain text.
+//
+// Text over MaxBytes, or with a line over MaxLineBytes, is ErrTooLarge,
+// without being lexed. ctx is checked between tokens: a single one may take
+// as long as Chroma takes to match it.
 func Highlight(ctx context.Context, lexer chroma.Lexer, lines []string, dark bool) ([]string, error) {
+	size := 0
+	for _, l := range lines {
+		if len(l) > MaxLineBytes {
+			return nil, ErrTooLarge
+		}
+		size += len(l) + 1
+	}
+	if size > MaxBytes {
+		return nil, ErrTooLarge
+	}
 	it, err := chroma.Coalesce(lexer).Tokenise(nil, strings.Join(lines, "\n"))
 	if err != nil {
 		return nil, err
 	}
 	p := painter{theme: themeFor(dark), lines: lines, out: make([]string, 0, len(lines))}
-	for i, t := 0, it(); t != chroma.EOF && !p.done(); i, t = i+1, it() {
-		if i%cancelCheckEvery == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
+	for t := it(); t != chroma.EOF && !p.done(); t = it() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		p.token(t)
 	}

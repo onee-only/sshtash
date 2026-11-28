@@ -215,14 +215,7 @@ func (m Model) rowStarts() []int {
 	if !m.wrap {
 		return nil
 	}
-	cw := m.contentWidth()
-	starts := make([]int, len(m.lines))
-	row := 0
-	for i, l := range m.lines {
-		starts[i] = row
-		row += max(1, (ansi.StringWidth(l)+cw-1)/cw)
-	}
-	return starts
+	return m.rows.Starts
 }
 
 // hitRow is the viewport row a match starts on, which with wrapping may be a

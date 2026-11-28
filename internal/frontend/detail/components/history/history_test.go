@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -223,6 +224,30 @@ func TestExpandsActiveBody(t *testing.T) {
 	}
 	if h = drive.Press(h, "k", "k"); !strings.Contains(view(h), "Configuration will grow into flags") {
 		t.Error("k past the top moved the cursor off the newest commit")
+	}
+}
+
+// TestLongBody checks a commit with a body of a megabyte is browsed at once,
+// its body cut and said to be.
+func TestLongBody(t *testing.T) {
+	body := strings.Repeat("a long paragraph of the message, wrapped at the width. ", (1<<20)/56)
+	h, _ := show(t, func(fs billy.Filesystem, rel string) *git_util.Builder {
+		return git_util.NewBareRepo(fs, rel).Write("a", "1").Commit("first").Write("a", "2").Commit("long\n\n" + body)
+	}, 0)
+	start := time.Now()
+	for range 10 {
+		h = drive.Press(h, "j", "k")
+		_ = view(h)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("browsing took %v", d)
+	}
+	if v := view(h); !strings.Contains(v, "a long paragraph") {
+		t.Errorf("the body is not shown:\n%s", v)
+	}
+	h.m = h.m.SetSize(100, 20000)
+	if v := view(h); !strings.Contains(v, "(cut: ") {
+		t.Errorf("the cut is not said")
 	}
 }
 

@@ -292,6 +292,29 @@ func TestScrolls(t *testing.T) {
 	}
 }
 
+// TestWrapsLongLineAtOnce checks a line of near a megabyte, minified code,
+// wraps and is drawn at once, and scrolled through wrapped.
+func TestWrapsLongLineAtOnce(t *testing.T) {
+	long := strings.Repeat("function(a,b){return a+b};é", (900<<10)/28)
+	h := openText(t, "start\n"+long+"\nend\n")
+	start := time.Now()
+	h = drive.Press(h, "w")
+	for range 5 {
+		h = drive.Press(h, "j")
+		_ = view(h)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("wrapping and drawing took %v", d)
+	}
+	if v := view(h); !strings.Contains(v, "function(a,b)") || strings.Contains(v, "1 │ start") {
+		t.Errorf("not scrolled through the wrapped line:\n%s", v)
+	}
+	h = drive.Press(h, "G")
+	if v := view(h); !strings.Contains(v, "3 │ end") {
+		t.Errorf("the end is not after the wrapped line:\n%s", v)
+	}
+}
+
 // TestPansAndWraps checks a long line scrolls sideways, and wraps instead
 // with w.
 func TestPansAndWraps(t *testing.T) {
@@ -368,8 +391,8 @@ func TestRendersMarkdown(t *testing.T) {
 }
 
 // TestMarkdownRendersInBackground checks a Markdown file shown rendered
-// waits for its rendering, drops one for another width, and keeps the last
-// one on screen while a resize renders it again.
+// waits for its rendering, renders at one width at a time, and keeps the
+// last one on screen while a resize renders it again.
 func TestMarkdownRendersInBackground(t *testing.T) {
 	h := open(t, git_util.FileKinds, "docs/guide.md")
 	h, cmd := h.Update(drive.Key("r"))
@@ -379,13 +402,12 @@ func TestMarkdownRendersInBackground(t *testing.T) {
 	if _, again := h.m.Work(); again != nil {
 		t.Error("a second render started while the first runs")
 	}
-	_, late := h.m.SetSize(120, 30).Work() // a render at another width
+	// A render at another width waits for the one under way.
+	if _, late := h.m.SetSize(120, 30).Work(); late != nil {
+		t.Error("a render at another width started while the first runs")
+	}
 	if h = drive.Run(h, cmd); strings.Contains(view(h), "Rendering…") || strings.Contains(view(h), "*emphasis*") {
 		t.Fatalf("the rendering did not arrive:\n%s", view(h))
-	}
-	shown := view(h)
-	if h = drive.Run(h, late); view(h) != shown {
-		t.Error("a rendering at another width was shown")
 	}
 
 	h.m = h.m.SetSize(70, 30)

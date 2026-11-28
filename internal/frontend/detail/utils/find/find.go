@@ -38,6 +38,10 @@ func Hits(lines []string, q string) ([]Hit, bool) {
 	var hits []Hit
 	for i, l := range lines {
 		ascii := printableASCII(l)
+		// The cells up to measured, for a line that is not ASCII: each match
+		// is measured from the one before, so a long line is measured once,
+		// not again for every match.
+		measured, cells := 0, 0
 		for off := 0; off < len(l); {
 			start, end := indexIn(l[off:], q, fold)
 			if start < 0 {
@@ -46,7 +50,10 @@ func Hits(lines []string, q string) ([]Hit, bool) {
 			start, end = start+off, end+off
 			col, w := start, end-start // a byte is a cell
 			if !ascii {
-				col, w = ansi.StringWidth(l[:start]), ansi.StringWidth(l[start:end])
+				cells += ansi.StringWidth(l[measured:start])
+				w = ansi.StringWidth(l[start:end])
+				col, measured = cells, end
+				cells += w
 			}
 			if w > 0 {
 				if len(hits) == Limit {

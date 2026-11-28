@@ -14,6 +14,10 @@
 package drive
 
 import (
+	"reflect"
+	"strconv"
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -23,21 +27,40 @@ type Model[M any] interface {
 }
 
 // Run executes cmd and feeds every message it yields back into m, flattening
-// batches, until no command is left. It returns the final model.
+// batches and sequences, until no command is left. It returns the final
+// model.
 func Run[M Model[M]](m M, cmd tea.Cmd) M {
 	if cmd == nil {
 		return m
 	}
-	switch msg := cmd().(type) {
-	case nil:
-	case tea.BatchMsg:
-		for _, c := range msg {
+	msg := cmd()
+	if cmds, ok := commands(msg); ok {
+		for _, c := range cmds {
 			m = Run(m, c)
 		}
-	default:
-		return Send(m, msg)
+		return m
 	}
-	return m
+	if msg == nil {
+		return m
+	}
+	return Send(m, msg)
+}
+
+// cmdsType is the type of a list of commands: what tea.Batch and
+// tea.Sequence yield, as types of their own.
+var cmdsType = reflect.TypeFor[[]tea.Cmd]()
+
+// commands are the commands msg holds, if it is a batch or a sequence. They
+// run one after the other either way: drive runs commands synchronously.
+func commands(msg tea.Msg) ([]tea.Cmd, bool) {
+	if msg == nil {
+		return nil, false
+	}
+	v := reflect.ValueOf(msg)
+	if v.Kind() != reflect.Slice || !v.Type().ConvertibleTo(cmdsType) {
+		return nil, false
+	}
+	return v.Convert(cmdsType).Interface().([]tea.Cmd), true
 }
 
 // Send delivers msg to m and runs whatever it starts.
@@ -55,25 +78,25 @@ func Press[M Model[M]](m M, keys ...string) M {
 	return m
 }
 
-// Replies runs cmd, and the commands of any batch it yields, returning the
-// messages they yield in order without delivering them: replies a test
-// holds back, to deliver late with Send.
+// Replies runs cmd, and the commands of any batch or sequence it yields,
+// returning the messages they yield in order without delivering them:
+// replies a test holds back, to deliver late with Send.
 func Replies(cmd tea.Cmd) []tea.Msg {
 	if cmd == nil {
 		return nil
 	}
-	switch msg := cmd().(type) {
-	case nil:
-		return nil
-	case tea.BatchMsg:
+	msg := cmd()
+	if cmds, ok := commands(msg); ok {
 		var msgs []tea.Msg
-		for _, c := range msg {
+		for _, c := range cmds {
 			msgs = append(msgs, Replies(c)...)
 		}
 		return msgs
-	default:
-		return []tea.Msg{msg}
 	}
+	if msg == nil {
+		return nil
+	}
+	return []tea.Msg{msg}
 }
 
 // Held drives a model whose replies wait to be delivered. The commands the
@@ -161,30 +184,58 @@ func Orders(n int) [][]int {
 	return orders
 }
 
-// Key is the key press with the given name.
+// Key is the key press with the given name, as tea.KeyPressMsg.String
+// writes it: "enter", "j", "ctrl+c", "shift+tab", "alt+enter". It panics on
+// a name it does not know.
 func Key(name string) tea.KeyPressMsg {
-	switch name {
-	case "enter":
-		return tea.KeyPressMsg{Code: tea.KeyEnter}
-	case "esc":
-		return tea.KeyPressMsg{Code: tea.KeyEscape}
-	case "tab":
-		return tea.KeyPressMsg{Code: tea.KeyTab}
-	case "shift+tab":
-		return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
-	case "up":
-		return tea.KeyPressMsg{Code: tea.KeyUp}
-	case "down":
-		return tea.KeyPressMsg{Code: tea.KeyDown}
-	case "left":
-		return tea.KeyPressMsg{Code: tea.KeyLeft}
-	case "right":
-		return tea.KeyPressMsg{Code: tea.KeyRight}
-	case "space":
-		return tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
-	case "backspace":
-		return tea.KeyPressMsg{Code: tea.KeyBackspace}
+	var mod tea.KeyMod
+	rest := name
+	for {
+		prefix, after, ok := strings.Cut(rest, "+")
+		if !ok || after == "" {
+			break
+		}
+		switch prefix {
+		case "ctrl":
+			mod |= tea.ModCtrl
+		case "alt":
+			mod |= tea.ModAlt
+		case "shift":
+			mod |= tea.ModShift
+		default:
+			panic("drive: no key named " + strconv.Quote(name))
+		}
+		rest = after
 	}
-	r := []rune(name)
-	return tea.KeyPressMsg{Code: r[0], Text: name}
+	k, ok := named[rest]
+	if !ok {
+		r := []rune(rest)
+		if len(r) != 1 {
+			panic("drive: no key named " + strconv.Quote(name))
+		}
+		k = tea.KeyPressMsg{Code: r[0], Text: rest}
+	}
+	if mod != 0 {
+		// A key pressed with a modifier types nothing.
+		k.Mod, k.Text = mod, ""
+	}
+	return k
+}
+
+// named are the keys that are not a character, by name.
+var named = map[string]tea.KeyPressMsg{
+	"enter":     {Code: tea.KeyEnter},
+	"esc":       {Code: tea.KeyEscape},
+	"tab":       {Code: tea.KeyTab},
+	"up":        {Code: tea.KeyUp},
+	"down":      {Code: tea.KeyDown},
+	"left":      {Code: tea.KeyLeft},
+	"right":     {Code: tea.KeyRight},
+	"home":      {Code: tea.KeyHome},
+	"end":       {Code: tea.KeyEnd},
+	"pgup":      {Code: tea.KeyPgUp},
+	"pgdown":    {Code: tea.KeyPgDown},
+	"space":     {Code: tea.KeySpace, Text: " "},
+	"backspace": {Code: tea.KeyBackspace},
+	"delete":    {Code: tea.KeyDelete},
 }

@@ -6,6 +6,7 @@ package diff_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -370,6 +371,43 @@ func TestWorkOrder(t *testing.T) {
 	work(m)
 	if len(s.diffed) != 6 {
 		t.Errorf("diffed %v, want every file once", s.diffed)
+	}
+}
+
+// TestWorkOnScreen checks only the files on screen are diffed, those
+// scrolled to as they are, and a file far off screen keeps its counts but
+// is diffed again to be opened.
+func TestWorkOnScreen(t *testing.T) {
+	r, commits := repo(t, func(fs billy.Filesystem, rel string) *git_util.Builder {
+		b := git_util.NewBareRepo(fs, rel)
+		for i := range 40 {
+			b = b.Write(fmt.Sprintf("f%02d.txt", i), "x\n")
+		}
+		return b.Commit("many")
+	})
+	s := &slowReader{Repository: r, release: make(chan struct{})}
+	close(s.release)
+	m := diff.New(t.Context(), diff.Styles{}).SetSize(100, 5)
+	m, cmd := m.Open(s, commits[0].Hash, "", "")
+	m = work(drive.Run(m, cmd))
+	if n := len(s.diffed); n == 0 || n > 5 {
+		t.Fatalf("diffed %v, want the files on screen", s.diffed)
+	}
+	m = press(m, "G")
+	if last := s.diffed[len(s.diffed)-1]; last < "f35" || len(s.diffed) > 12 {
+		t.Errorf("diffed %v, want the end of the list once there, not what was passed", s.diffed)
+	}
+	if !strings.Contains(lineWith(m, "f39.txt"), "+1") {
+		t.Errorf("the last file's counts: %q", lineWith(m, "f39.txt"))
+	}
+	m = press(m, "g")
+	if !strings.Contains(lineWith(m, "f00.txt"), "+1") {
+		t.Errorf("the first file lost its counts: %q", lineWith(m, "f00.txt"))
+	}
+	before := len(s.diffed)
+	m = press(m, "enter")
+	if !strings.Contains(view(m), "+x") || len(s.diffed) != before+1 || s.diffed[before] != "f00.txt" {
+		t.Errorf("opening a file far from where the list was: diffed %v:\n%s", s.diffed[before:], view(m))
 	}
 }
 

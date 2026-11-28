@@ -145,8 +145,9 @@ type Model struct {
 	from    git.TreeEntry
 	fromRev string
 
-	wrap     bool // soft-wrap long lines instead of scrolling sideways
-	rendered bool // show Markdown rendered rather than as source
+	wrap     bool      // soft-wrap long lines instead of scrolling sideways
+	rows     pane.Rows // where the text's lines are in the viewport
+	rendered bool      // show Markdown rendered rather than as source
 	// blame is whether the blame column is on (see blame.go), and line the
 	// line its cursor is on.
 	blame   bool
@@ -407,6 +408,9 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		m.applyPaint(msg)
 	case renderedMsg:
+		if msg.key == m.mdDoing {
+			m.mdDoing = key{}
+		}
 		m.applyRender(msg)
 	case blamedMsg:
 		if msg.job != m.blameJob || m.blameJob == 0 {
@@ -451,7 +455,8 @@ func (m Model) applyLoad(msg loadedMsg) (Model, tea.Cmd) {
 // needs.
 func (m Model) Work() (Model, tea.Cmd) {
 	var cmds []tea.Cmd
-	if want := m.renderWant(); want != (key{}) && want != m.mdKey && want != m.mdDoing {
+	// One render at a time, as the README's (see readme.Model.Work).
+	if want := m.renderWant(); want != (key{}) && want != m.mdKey && m.mdDoing == (key{}) {
 		m.mdDoing = want
 		raw := m.raw
 		cmds = append(cmds, func() tea.Msg {
@@ -571,6 +576,7 @@ func (m *Model) layout(reset bool) {
 
 	vp := &m.vp
 	y := vp.YOffset()
+	m.rows = pane.Rows{}
 	vp.LeftGutterFunc = viewport.NoGutter
 	vp.SoftWrap = false
 	vp.SetHorizontalStep(0)
@@ -588,7 +594,6 @@ func (m *Model) layout(reset bool) {
 	case m.kind == browse.Text:
 		m.narrow = m.blameNarrow()
 		vp.LeftGutterFunc = m.gutter()
-		vp.SoftWrap = m.wrap
 		if !m.wrap {
 			vp.SetHorizontalStep(pane.HorizontalStep)
 		}
@@ -602,7 +607,7 @@ func (m *Model) layout(reset bool) {
 			lines = slices.Clone(lines)
 			lines[m.widest] += m.pad
 		}
-		vp.SetContentLines(lines)
+		m.rows = pane.SetLines(vp, lines, m.wrap)
 	default:
 		vp.SetContent(m.styles.Note.Render(kindNote(m.kind, m.target)))
 	}

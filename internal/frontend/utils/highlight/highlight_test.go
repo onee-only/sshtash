@@ -7,8 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alecthomas/chroma/v2"
 	chromastyles "github.com/alecthomas/chroma/v2/styles"
@@ -223,12 +225,41 @@ func TestThemeColors(t *testing.T) {
 func TestHighlightCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	big := make([]string, 50000)
+	big := make([]string, 5000)
 	for i := range big {
 		big[i] = "func f() { x := 1 + 2 } // comment"
 	}
 	if _, err := Highlight(ctx, Detect("main.go", ""), big, true); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+// TestHighlightTooLarge checks text over the limits is left plain, without
+// being lexed; and that text under them that some lexers take seconds over
+// stops soon once it is no longer wanted.
+func TestHighlightTooLarge(t *testing.T) {
+	lexer := Detect("main.go", "")
+	for name, lines := range map[string][]string{
+		"a long line":  {"x := 1", strings.Repeat("a", MaxLineBytes+1)},
+		"a large file": slices.Repeat([]string{strings.Repeat("a", 1000)}, MaxBytes/1000+1),
+	} {
+		if _, err := Highlight(context.Background(), lexer, lines, true); !errors.Is(err, ErrTooLarge) {
+			t.Errorf("%s: %v, want ErrTooLarge", name, err)
+		}
+	}
+	under := MaxBytes/MaxLineBytes - 1
+	for path, line := range map[string]string{
+		"s.sql": strings.Repeat("--", MaxLineBytes/2),
+		"z.md":  strings.Repeat("*", MaxLineBytes),
+		"w.py":  `"""` + strings.Repeat(`x"`, MaxLineBytes/2-2),
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		start := time.Now()
+		_, err := Highlight(ctx, Detect(path, ""), slices.Repeat([]string{line}, under), true)
+		cancel()
+		if d := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || d > time.Second {
+			t.Errorf("%s: %v after %v, want it stopped soon after 100ms", path, err, d)
+		}
 	}
 }
 

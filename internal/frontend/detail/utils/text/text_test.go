@@ -4,8 +4,12 @@
 package text
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestTruncateLeft(t *testing.T) {
@@ -79,5 +83,38 @@ func TestWindowAndFit(t *testing.T) {
 	}
 	if got := Fit("a", 3); got != "a\n\n" {
 		t.Errorf("Fit padded = %q", got)
+	}
+}
+
+// TestRows checks a line is cut at the width, a wide character that would
+// cross it moved to the next row, and its styles carried over.
+func TestRows(t *testing.T) {
+	red, bold := "\x1b[31m", "\x1b[1m"
+	for _, c := range []struct {
+		name, line string
+		width      int
+		want       []string
+	}{
+		{"fits", "abc", 3, []string{"abc"}},
+		{"cut", "abcdefg", 3, []string{"abc", "def", "g"}},
+		{"wide", "ab한c", 3, []string{"ab", "한c"}},
+		{"styles", red + "abcd" + SGRReset + "ef", 3, []string{red + "abc" + SGRReset, red + "d" + SGRReset + "ef"}},
+		{"reset", red + "ab" + SGRReset + bold + "cdef", 3, []string{red + "ab" + SGRReset + bold + "c" + SGRReset, bold + "def"}},
+		{"no width", "abcdef", 0, []string{"abcdef"}},
+	} {
+		got := Rows(c.line, c.width)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+	// The text and the cells are kept, however long the line.
+	long := strings.Repeat(red+"x"+SGRReset+"é", 300000)
+	start := time.Now()
+	rows := Rows(long, 80)
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("a long line took %v", d)
+	}
+	if ansi.Strip(strings.Join(rows, "")) != ansi.Strip(long) || len(rows) != 600000/80 {
+		t.Errorf("%d rows", len(rows))
 	}
 }

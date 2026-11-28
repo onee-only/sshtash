@@ -158,6 +158,9 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, func() tea.Msg { return AbsentMsg{Rev: rev} }
 		}
 	case renderedMsg:
+		if msg.key == m.doing {
+			m.doing = key{}
+		}
 		m.apply(msg)
 	case tea.KeyPressMsg:
 		var cmd tea.Cmd
@@ -167,10 +170,14 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// Work starts the rendering the tab is missing, if any.
+// Work starts the rendering the tab is missing, if any, unless one is
+// under way.
 func (m Model) Work() (Model, tea.Cmd) {
 	want := m.want()
-	if want == (key{}) || want == m.shown || want == m.doing {
+	// One at a time: a resize asks for a render at every width it passes
+	// through, and a render cannot be stopped. Once the one in flight is
+	// done, the width wanted then is rendered.
+	if want == (key{}) || want == m.shown || m.doing != (key{}) {
 		return m, nil
 	}
 	m.doing = want
@@ -202,7 +209,12 @@ func (m *Model) apply(msg renderedMsg) {
 		frac = float64(m.vp.YOffset()) / float64(total)
 	}
 	out := msg.out
-	if msg.err != nil {
+	switch {
+	case errors.Is(msg.err, markdown.ErrTooLarge):
+		// Shown as the text it is.
+		out = m.styles.Note.Render(m.readme.Name+" is "+msg.err.Error()+"; shown as text.") + "\n\n" +
+			strings.Join(text.Lines(m.readme.Raw), "\n")
+	case msg.err != nil:
 		out = m.styles.Note.Render("Failed to render Markdown:\n" + msg.err.Error())
 	}
 	m.lines = strings.Split(out, "\n")

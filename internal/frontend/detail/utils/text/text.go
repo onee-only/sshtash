@@ -124,3 +124,55 @@ func SGROpen(style lipgloss.Style) string {
 	open, _, _ := strings.Cut(style.Render("x"), "x")
 	return open
 }
+
+// Rows cuts line into rows of width cells at most, as a terminal wraps it:
+// a character that would cross the edge starts the next row. Its styles
+// carry over: each row opens the ones in effect where it starts, and closes
+// them where it ends. It takes one walk over the line, however long. A line
+// that fits, or a width below 1, is the one row.
+func Rows(line string, width int) []string {
+	if width < 1 || ansi.StringWidth(line) <= width {
+		return []string{line}
+	}
+	var (
+		rows   []string
+		row    strings.Builder
+		styles string // the SGR sequences in effect, since the last reset
+		cells  int
+		state  byte
+	)
+	row.Grow(width)
+	for s := line; len(s) > 0; {
+		seq, w, n, next := ansi.DecodeSequence(s, state, nil)
+		state = next
+		s = s[n:]
+		if w == 0 {
+			row.WriteString(seq)
+			if isSGR(seq) {
+				if seq == SGRReset || seq == "\x1b[0m" {
+					styles = ""
+				} else {
+					styles += seq
+				}
+			}
+			continue
+		}
+		if cells+w > width && cells > 0 {
+			if styles != "" {
+				row.WriteString(SGRReset)
+			}
+			rows = append(rows, row.String())
+			row.Reset()
+			row.WriteString(styles)
+			cells = 0
+		}
+		row.WriteString(seq)
+		cells += w
+	}
+	return append(rows, row.String())
+}
+
+// isSGR reports whether seq is an SGR (style) escape sequence.
+func isSGR(seq string) bool {
+	return len(seq) >= 3 && seq[0] == ansi.ESC && seq[1] == '[' && seq[len(seq)-1] == 'm'
+}

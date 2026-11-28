@@ -4,6 +4,7 @@
 package drive
 
 import (
+	"fmt"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -39,10 +40,43 @@ func TestPressRunsCommands(t *testing.T) {
 }
 
 func TestKeyNames(t *testing.T) {
-	for _, name := range []string{"enter", "esc", "tab", "shift+tab", "up", "down", "left", "right", "space", "j", "q", ":"} {
+	for _, name := range []string{
+		"enter", "esc", "tab", "shift+tab", "up", "down", "left", "right", "space", "j", "q", ":", "+",
+		"home", "end", "pgup", "pgdown", "backspace", "delete", "ctrl+c", "alt+enter", "ctrl+shift+left",
+	} {
 		if got := Key(name).String(); got != name {
 			t.Errorf("Key(%q).String() = %q", name, got)
 		}
+	}
+	if k := Key("ctrl+c"); k.Text != "" || k.Code != 'c' || k.Mod != tea.ModCtrl {
+		t.Errorf("ctrl+c = %+v, typing %q", k, k.Text)
+	}
+	for _, name := range []string{"", "ctrl+", "hyper+a", "nope"} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("Key(%q) did not panic", name)
+				}
+			}()
+			Key(name)
+		}()
+	}
+}
+
+// TestSequences checks the commands of a sequence are run, in order, as
+// those of a batch are; and held as replies.
+func TestSequences(t *testing.T) {
+	var ran []int
+	step := func(i int) tea.Cmd {
+		return func() tea.Msg { ran = append(ran, i); return ping{} }
+	}
+	cmd := tea.Sequence(step(1), tea.Batch(step(2), step(3)), tea.Sequence(step(4)))
+	m := Run(tea.Model(counter{}), cmd).(counter)
+	if m.msgs != 4 || fmt.Sprint(ran) != "[1 2 3 4]" {
+		t.Errorf("%d messages, ran %v; want 4, [1 2 3 4]", m.msgs, ran)
+	}
+	if msgs := Replies(cmd); len(msgs) != 4 {
+		t.Errorf("replies %v, want 4", msgs)
 	}
 }
 

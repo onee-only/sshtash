@@ -16,13 +16,13 @@ func goSource(size int) []string {
 	return strings.Split(strings.TrimSuffix(src, "\n"), "\n")
 }
 
-// BenchmarkHighlight highlights a source file near the file view's 1 MiB cap,
+// BenchmarkHighlight highlights a source file near the cap (MaxBytes),
 // reporting how much the painted lines weigh against the source.
 func BenchmarkHighlight(b *testing.B) {
 	for _, size := range []struct {
 		name  string
 		bytes int
-	}{{"64KiB", 64 << 10}, {"900KiB", 900 << 10}} {
+	}{{"64KiB", 64 << 10}, {"250KiB", 250 << 10}} {
 		lines := goSource(size.bytes)
 		lexer := Detect("main.go", "")
 		src := 0

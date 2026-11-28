@@ -124,11 +124,15 @@ type Model struct {
 	shown        int
 }
 
-// result is one change's diff, once computed.
+// result is one change's diff, once computed. A diff far off screen keeps
+// only its counts (trimmed): what it holds of the file's lines is let go,
+// and diffed again, from the repository's cache likely, should the file be
+// opened.
 type result struct {
-	done bool
-	diff git.FileDiff
-	err  error
+	done    bool
+	trimmed bool
+	diff    git.FileDiff
+	err     error
 }
 
 // listedMsg carries the files the diff changed.
@@ -295,7 +299,8 @@ func (m Model) applyList(msg listedMsg) (Model, tea.Cmd) {
 
 // Work starts diffing the next file in the background, if there is one and
 // nothing else is running: the open file, else the first on screen not yet
-// diffed, else the first anywhere.
+// diffed. Files off screen are diffed once scrolled to: a comparison may
+// change every file there is.
 func (m Model) Work() (Model, tea.Cmd) {
 	i := m.want()
 	if i < 0 || m.stop != nil {
@@ -314,15 +319,33 @@ func (m Model) want() int {
 	if m.commit == "" || !m.listed {
 		return -1
 	}
-	if m.open && m.cursor < len(m.files) && !m.files[m.cursor].done {
+	if m.open && m.cursor < len(m.files) && (!m.files[m.cursor].done || m.files[m.cursor].trimmed) {
 		return m.cursor
 	}
-	start := max(min(m.scroll, len(m.files)), 0)
-	end := min(start+m.height, len(m.files))
+	start, end := m.onScreen()
 	if i := slices.IndexFunc(m.files[start:end], func(f result) bool { return !f.done }); i >= 0 {
 		return start + i
 	}
-	return slices.IndexFunc(m.files, func(f result) bool { return !f.done })
+	return -1
+}
+
+// onScreen is the files the list shows, [start, end).
+func (m Model) onScreen() (start, end int) {
+	start = max(min(m.scroll, len(m.files)), 0)
+	return start, min(start+m.height, len(m.files))
+}
+
+// trim lets go of the lines of the diffs far off screen, keeping those a
+// screen above and below it, and the cursor's.
+func (m *Model) trim() {
+	start, end := m.onScreen()
+	for i := range m.files {
+		f := &m.files[i]
+		if i == m.cursor || (i >= start-m.height && i < end+m.height) || f.diff.Hunks == nil {
+			continue
+		}
+		f.diff.Hunks, f.trimmed = nil, true
+	}
 }
 
 // applyFile stores a file's diff, showing it if it is the open file.
@@ -334,6 +357,7 @@ func (m *Model) applyFile(msg diffedMsg) {
 	// The slice is shared with older copies of the Model; they are not
 	// used again.
 	m.files[msg.index] = result{done: true, diff: msg.diff, err: msg.err}
+	m.trim()
 	if m.open && m.cursor == msg.index {
 		m.layout(true)
 	}
@@ -448,14 +472,13 @@ func (m *Model) layout(reset bool) {
 
 	lines := m.lines(f.diff)
 	vp.LeftGutterFunc = m.gutter()
-	vp.SoftWrap = m.wrap
 	if !m.wrap {
 		vp.SetHorizontalStep(pane.HorizontalStep)
 		if pad := pane.SidePad(vp, false); pad != "" {
 			lines[text.Widest(lines)] += pad
 		}
 	}
-	vp.SetContentLines(lines)
+	pane.SetLines(vp, lines, m.wrap)
 	vp.SetYOffset(y)
 }
 
@@ -463,7 +486,7 @@ func (m *Model) layout(reset bool) {
 // hunks to show.
 func fileNote(c git.Change, f result) string {
 	switch {
-	case !f.done:
+	case !f.done || f.trimmed:
 		return "Diffing…"
 	case f.err != nil:
 		return "Failed to diff:\n" + f.err.Error()

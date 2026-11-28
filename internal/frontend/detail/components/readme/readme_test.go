@@ -17,6 +17,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/readme"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/markdown"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
@@ -198,6 +199,48 @@ func TestDropsStaleRenders(t *testing.T) {
 	h.m, _ = h.m.Update(load())
 	if h.m, _ = h.m.Update(old()); !strings.HasPrefix(view(h), "Rendering…") {
 		t.Errorf("the last revision's rendering was shown for the next:\n%s", view(h))
+	}
+}
+
+// TestRendersOneAtATime checks a resize renders at one width at a time,
+// and, once it is done, at the width the tab is then, skipping those it
+// passed through.
+func TestRendersOneAtATime(t *testing.T) {
+	r, commits := repo(t, git_util.FileTree)
+	h := show(t, r, commits[0].Hash)
+	var first tea.Cmd
+	h.m, first = h.m.SetSize(90, 20).Work()
+	if first == nil {
+		t.Fatal("no render for the new width")
+	}
+	for _, w := range []int{80, 70, 60} {
+		var again tea.Cmd
+		if h.m, again = h.m.SetSize(w, 20).Work(); again != nil {
+			t.Fatalf("at %d, a render started while one runs", w)
+		}
+	}
+	// The one at 90 is done: dropped, and 60, where the tab is, starts.
+	var next tea.Cmd
+	h.m, _ = h.m.Update(first())
+	if h.m, next = h.m.Work(); next == nil {
+		t.Fatal("no render for the width the tab is at")
+	}
+	h = drive.Run(h, next)
+	for _, l := range strings.Split(view(h), "\n") {
+		if ansi.StringWidth(l) > 60 {
+			t.Fatalf("not rendered at 60:\n%s", view(h))
+		}
+	}
+}
+
+// TestTooLargeToRender checks a README too large to render is shown as
+// its text.
+func TestTooLargeToRender(t *testing.T) {
+	big := "# big\n\n" + strings.Repeat("a line of *text*\n", markdown.MaxBytes/17+1)
+	r, commits := repo(t, withReadme(big))
+	v := view(show(t, r, commits[0].Hash))
+	if !strings.Contains(v, "README.md is too large to render") || !strings.Contains(v, "a line of *text*") {
+		t.Errorf("not shown as text:\n%.500s", v)
 	}
 }
 

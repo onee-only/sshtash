@@ -156,7 +156,7 @@ func (m Model) blameKey(msg tea.KeyPressMsg) (_ Model, _ tea.Cmd, ok bool) {
 // into view.
 func (m *Model) moveCursor(line int) {
 	m.line = max(min(line, len(m.lines)-1), 0)
-	m.vp.LeftGutterFunc = m.gutter()
+	m.vp.LeftGutterFunc = m.rows.Gutter(m.gutter())
 	m.revealCursor()
 }
 
@@ -169,17 +169,11 @@ func (m *Model) revealCursor() {
 	vp, l := &m.vp, m.line
 	start, end, total := l, l, len(m.lines)
 	if starts := m.rowStarts(); starts != nil {
-		total = starts[len(starts)-1] + m.lineRows(len(starts)-1)
+		total = m.rows.Total
 		start = starts[l]
-		end = start + m.lineRows(l) - 1
+		end = start + m.rows.Height(l) - 1
 	}
 	vp.SetYOffset(widget.Follow(vp.YOffset(), start, end, total, vp.Height()))
-}
-
-// lineRows is how many rows line i wraps to.
-func (m Model) lineRows(i int) int {
-	cw := m.contentWidth()
-	return max(1, (ansi.StringWidth(m.lines[i])+cw-1)/cw)
 }
 
 // topLine is the line at the top of the view.
