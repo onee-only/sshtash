@@ -60,7 +60,7 @@ type Options struct {
 // run off the UI goroutine.
 type Manager interface {
 	// Create makes an empty repository and returns its catalog entry.
-	Create(ctx context.Context, name, desc string) (metadata.Repo, error)
+	Create(ctx context.Context, c repos.Change) (metadata.Repo, error)
 	// Update renames or redescribes the repository named name and returns
 	// its new catalog entry.
 	Update(ctx context.Context, name string, c repos.Change) (metadata.Repo, error)
@@ -129,8 +129,8 @@ func New(opts Options) Model {
 	}
 	var create index.Creator
 	if manage := opts.Manage; manage != nil {
-		create = func(name, desc string) (metadata.Repo, error) {
-			return manage.Create(ctx, name, desc)
+		create = func(c repos.Change) (metadata.Repo, error) {
+			return manage.Create(ctx, c)
 		}
 	}
 

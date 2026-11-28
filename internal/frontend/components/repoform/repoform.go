@@ -2,7 +2,8 @@
 // Copyright (C) 2026 oneee
 
 // Package repoform is the form a repository's name and description are
-// typed into, to create one or to change one, each under its label. It
+// typed into, and whether it is public or private chosen, to create one or
+// to change one, each under its label. It
 // checks the name the way the catalog will (metadata.ValidateName) as it is
 // typed, saying what is wrong with it under it, and
 // hands it to the screen to save (SubmitMsg), which reports back whether it
@@ -25,11 +26,13 @@ import (
 )
 
 // SubmitMsg asks the screen to save the form: the name and the description
-// typed, trimmed. The form waits, ignoring every key, until Done: the save
-// is under way and cannot be taken back.
+// typed, trimmed, and whether the repository is private. The form waits,
+// ignoring every key, until Done: the save is under way and cannot be taken
+// back.
 type SubmitMsg struct {
 	Name        string
 	Description string
+	Private     bool
 }
 
 // CancelMsg tells the screen the form was left with esc, unsaved.
@@ -40,7 +43,7 @@ type Styles struct {
 	Label   lipgloss.Style // a field's label
 	Focused lipgloss.Style // the focused field's label
 	Error   lipgloss.Style // why the form was not saved
-	Note    lipgloss.Style // "Saving…"
+	Note    lipgloss.Style // "Saving…", what the visibility means
 }
 
 // field is one of the form's fields.
@@ -49,11 +52,16 @@ type field int
 const (
 	fieldName field = iota
 	fieldDescription
+	fieldVisibility // public or private, switched rather than typed
 	fields
 )
 
+// inputs is how many of the fields are typed into: those before
+// fieldVisibility.
+const inputs = fieldVisibility
+
 // labels are the fields' labels.
-var labels = [fields]string{"Name", "Description"}
+var labels = [fields]string{"Name", "Description", "Visibility"}
 
 // maxInputWidth caps how wide an input is drawn.
 const maxInputWidth = 60
@@ -62,7 +70,8 @@ const maxInputWidth = 60
 type Model struct {
 	styles  Styles
 	submit  string // what saving is called: "create", "save"
-	inputs  [fields]textinput.Model
+	inputs  [inputs]textinput.Model
+	private bool
 	focus   field
 	focused bool   // taking keys
 	saving  bool   // submitted, waiting for Done
@@ -90,9 +99,10 @@ func New(styles Styles, submit string) Model {
 }
 
 // Fill sets what the fields hold, as when changing a repository.
-func (m Model) Fill(name, desc string) Model {
+func (m Model) Fill(name, desc string, private bool) Model {
 	m.inputs[fieldName].SetValue(name)
 	m.inputs[fieldDescription].SetValue(desc)
+	m.private = private
 	return m
 }
 
@@ -163,6 +173,13 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	case "enter":
 		return m.submitForm()
 	}
+	if m.focus == fieldVisibility {
+		switch key.String() {
+		case "space", "left", "right", "h", "l":
+			m.private = !m.private
+		}
+		return m, nil
+	}
 	var cmd tea.Cmd
 	before := m.inputs[m.focus].Value()
 	m.inputs[m.focus], cmd = m.inputs[m.focus].Update(msg)
@@ -210,7 +227,8 @@ func (m Model) submitForm() (Model, tea.Cmd) {
 		return m.focusOn(fieldName)
 	}
 	m.saving, m.err = true, ""
-	return m, func() tea.Msg { return SubmitMsg{Name: name, Description: desc} }
+	private := m.private
+	return m, func() tea.Msg { return SubmitMsg{Name: name, Description: desc, Private: private} }
 }
 
 // message is how err reads in the form: the catalog's reasons without its
@@ -230,16 +248,22 @@ func message(err error) string {
 // it, then why the form was not saved, or that it is saving.
 func (m Model) View() string {
 	var lines []string
-	for i, in := range m.inputs {
+	for f := range fields {
 		label := m.styles.Label
-		if m.focused && field(i) == m.focus {
+		if m.focused && f == m.focus {
 			label = m.styles.Focused
 		}
-		if i > 0 {
+		if f > 0 {
 			lines = append(lines, "")
 		}
-		lines = append(lines, label.Render(labels[i]), in.View())
-		if field(i) == fieldName && m.nameErr != "" {
+		lines = append(lines, label.Render(labels[f]))
+		switch f {
+		case fieldVisibility:
+			lines = append(lines, Visibility(m.private), m.styles.Note.Render(Means(m.private)))
+		default:
+			lines = append(lines, m.inputs[f].View())
+		}
+		if f == fieldName && m.nameErr != "" {
 			lines = append(lines, m.styles.Error.Render(m.nameErr))
 		}
 	}
@@ -257,9 +281,26 @@ func (m Model) Hints() []keyhint.Binding {
 	if m.saving {
 		return nil
 	}
-	return []keyhint.Binding{
-		keyhint.Bind("tab", "next field").Dropped(1),
-		keyhint.Bind("enter", m.submit),
-		keyhint.Bind("esc", "cancel"),
+	hints := []keyhint.Binding{keyhint.Bind("tab", "next field").Dropped(1)}
+	if m.focus == fieldVisibility {
+		hints = append(hints, keyhint.Bind("space", "switch"))
 	}
+	return append(hints, keyhint.Bind("enter", m.submit), keyhint.Bind("esc", "cancel"))
+}
+
+// Visibility is how a repository's visibility reads: the choice between
+// public and private, marked.
+func Visibility(private bool) string {
+	if private {
+		return "○ Public  ● Private"
+	}
+	return "● Public  ○ Private"
+}
+
+// Means is what a repository's visibility means.
+func Means(private bool) string {
+	if private {
+		return "Only the admin can see and clone it."
+	}
+	return "Anyone can see and clone it."
 }

@@ -151,7 +151,7 @@ func TestCreateOpensRepository(t *testing.T) {
 func TestBackRelists(t *testing.T) {
 	m, manage := openManaged(t)
 	m = drive.Press(tea.Model(m), "enter").(Model)
-	if _, err := manage.Create(t.Context(), "made-meanwhile", ""); err != nil {
+	if _, err := manage.Create(t.Context(), repos.Change{Name: "made-meanwhile"}); err != nil {
 		t.Fatal(err)
 	}
 	if m = drive.Press(tea.Model(m), "q").(Model); !strings.Contains(plain(m), "made-meanwhile") {

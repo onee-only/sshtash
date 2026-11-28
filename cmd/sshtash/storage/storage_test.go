@@ -22,7 +22,7 @@ func TestOnDisk(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	repo, err := repos.New(metadata.NewService(st.Store), st.FS).Create(t.Context(), "team-kept", "Kept.")
+	repo, err := repos.New(metadata.NewService(st.Store), st.FS).Create(t.Context(), repos.Change{Name: "team-kept", Description: "Kept."})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}

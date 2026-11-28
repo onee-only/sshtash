@@ -96,7 +96,7 @@ func (s *BoltStore) List(ctx context.Context, opts ListOptions) ([]Repo, error) 
 			start, next = c.Last, c.Prev
 		}
 
-		keep := func(r Repo) bool { return r.Matches(opts.Query) }
+		keep := opts.Keeps
 
 		skipped := 0
 		var zeroLast []Repo // zero-time records deferred to the end (descending time walk)

@@ -34,7 +34,7 @@ func (m *memStore) List(ctx context.Context, opts metadata.ListOptions) ([]metad
 	m.mu.RLock()
 	out := make([]metadata.Repo, 0, len(m.repos))
 	for _, r := range m.repos {
-		if r.Matches(opts.Query) {
+		if opts.Keeps(r) {
 			out = append(out, r)
 		}
 	}

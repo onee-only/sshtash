@@ -8,12 +8,13 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/components/repoform"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/repos"
 )
 
-// Creator creates an empty repository named name, described by desc, and
-// returns its catalog entry. It runs inside a tea.Cmd, off the UI goroutine,
+// Creator creates an empty repository as c says, and returns its catalog
+// entry. It runs inside a tea.Cmd, off the UI goroutine,
 // so it may do blocking I/O. Its error is shown in the form.
-type Creator func(name, desc string) (metadata.Repo, error)
+type Creator func(c repos.Change) (metadata.Repo, error)
 
 // createdMsg is the Creator's answer.
 type createdMsg struct {
@@ -45,7 +46,7 @@ func (m Model) updateCreating(msg tea.Msg) (Model, tea.Cmd) {
 	case repoform.SubmitMsg:
 		create := m.create
 		return m, func() tea.Msg {
-			repo, err := create(msg.Name, msg.Description)
+			repo, err := create(repos.Change{Name: msg.Name, Description: msg.Description, Private: msg.Private})
 			return createdMsg{repo: repo, err: err}
 		}
 	case repoform.CancelMsg:

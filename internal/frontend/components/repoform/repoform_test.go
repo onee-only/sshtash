@@ -39,7 +39,7 @@ func (h host) Update(msg tea.Msg) (host, tea.Cmd) {
 
 // focused is a focused form holding name and desc.
 func focused(name, desc string) host {
-	m, _ := repoform.New(repoform.Styles{}, "create").Fill(name, desc).Focus()
+	m, _ := repoform.New(repoform.Styles{}, "create").Fill(name, desc, false).Focus()
 	return host{m: m}
 }
 
@@ -174,8 +174,8 @@ func TestFields(t *testing.T) {
 	h := focused("", "")
 	for _, c := range []struct {
 		key, field string
-	}{{"tab", "Description"}, {"tab", "Name"}, {"shift+tab", "Description"}, {"up", "Name"}, {"down", "Description"}} {
-		h = typeText(drive.Press(h, c.key), "x")
+	}{{"tab", "Description"}, {"tab tab", "Name"}, {"shift+tab shift+tab", "Description"}, {"up", "Name"}, {"down", "Description"}} {
+		h = typeText(drive.Press(h, strings.Fields(c.key)...), "x")
 		if valueOf(h, c.field) != "x" {
 			t.Fatalf("after %s typed outside %s:\n%s", c.key, c.field, view(h))
 		}
@@ -187,6 +187,53 @@ func TestFields(t *testing.T) {
 	if h = drive.Press(h, "esc"); h.cancel != 1 {
 		t.Errorf("a blurred form cancelled again")
 	}
+}
+
+// TestVisibility checks the repository is made private or public in the
+// visibility field, switched rather than typed, and the choice handed over.
+func TestVisibility(t *testing.T) {
+	h := drive.Press(focused("name", ""), "tab", "tab")
+	if v := view(h); !strings.Contains(v, "● Public  ○ Private") || !strings.Contains(v, "Anyone can see") {
+		t.Fatalf("a fresh form is not public:\n%s", v)
+	}
+	if !strings.Contains(hints(h), "space switch") {
+		t.Errorf("hints = %q, want space offered", hints(h))
+	}
+	h = typeText(h, "xq?")
+	if v := view(h); !strings.Contains(v, "● Public") || valueOf(h, "Name") != "name" || strings.Contains(v, "xq") {
+		t.Errorf("keys were typed in the visibility field:\n%s", v)
+	}
+	for _, key := range []string{"space", "left", "right", "h", "l"} {
+		before := view(h)
+		if h = drive.Press(h, key); view(h) == before {
+			t.Errorf("%s did not switch the visibility", key)
+		}
+	}
+	h = drive.Press(h, "enter")
+	want := repoform.SubmitMsg{Name: "name", Private: true}
+	if len(h.submit) != 1 || h.submit[0] != want {
+		t.Fatalf("submitted %+v, want %+v", h.submit, want)
+	}
+	if v := view(h); !strings.Contains(v, "○ Public  ● Private") || !strings.Contains(v, "Only the admin") {
+		t.Errorf("a private form:\n%s", v)
+	}
+
+	m, _ := repoform.New(repoform.Styles{}, "save").Fill("a", "", true).Focus()
+	if h := drive.Press(host{m: m}, "enter"); len(h.submit) != 1 || !h.submit[0].Private {
+		t.Errorf("filled private, submitted %+v", h.submit)
+	}
+	if strings.Contains(hints(focused("", "")), "space") {
+		t.Error("space is offered outside the visibility field")
+	}
+}
+
+// hints are the form's hints, as "key desc, ...".
+func hints(h host) string {
+	var keys []string
+	for _, b := range h.m.Hints() {
+		keys = append(keys, b.Key+" "+b.Desc)
+	}
+	return strings.Join(keys, ", ")
 }
 
 // TestHints checks the hints name the form's save.

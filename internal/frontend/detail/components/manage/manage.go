@@ -2,7 +2,7 @@
 // Copyright (C) 2026 oneee
 
 // Package manage is the detail screen's Manage tab: the repository's
-// name and description, changed in a form (e), and the repository deleted
+// name, description and visibility, changed in a form (e), and the repository deleted
 // (D) once its name is typed to confirm.
 //
 // Changes are saved off the UI goroutine, through an Editor. The tab tells
@@ -175,7 +175,7 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	switch msg.String() {
 	case "e", "enter":
 		var cmd tea.Cmd
-		m.form, cmd = m.form.Fill(m.repo.Name, m.repo.Description).Focus()
+		m.form, cmd = m.form.Fill(m.repo.Name, m.repo.Description, m.repo.Private).Focus()
 		m.mode = editing
 		return m, cmd
 	case "D":
@@ -210,11 +210,11 @@ func (m Model) confirmKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m, cmd
 }
 
-// save saves the form's name and description.
+// save saves the form.
 func (m Model) save(msg repoform.SubmitMsg) tea.Cmd {
 	ctx, editor, name := m.ctx, m.editor, m.repo.Name
 	return func() tea.Msg {
-		repo, err := editor.Update(ctx, name, repos.Change{Name: msg.Name, Description: msg.Description})
+		repo, err := editor.Update(ctx, name, repos.Change{Name: msg.Name, Description: msg.Description, Private: msg.Private})
 		return savedMsg{name: name, repo: repo, err: err}
 	}
 }
@@ -236,8 +236,8 @@ func message(err error) string {
 	return strings.ToUpper(s[:1]) + s[1:] + "."
 }
 
-// View draws the tab: the repository's name and description (or the form
-// changing them), then the section that deletes it (or its confirmation).
+// View draws the tab: the repository's name, description and visibility
+// (or the form changing them), then the section that deletes it (or its confirmation).
 func (m Model) View() string {
 	st := m.styles
 	var b strings.Builder
@@ -250,7 +250,12 @@ func (m Model) View() string {
 			desc = st.Note.Render("none")
 		}
 		b.WriteString(st.Label.Render("Name") + "\n" + st.Value.Render(m.repo.Name) + "\n\n")
-		b.WriteString(st.Label.Render("Description") + "\n" + desc)
+		visibility := "Public"
+		if m.repo.Private {
+			visibility = "Private"
+		}
+		b.WriteString(st.Label.Render("Description") + "\n" + desc + "\n\n")
+		b.WriteString(st.Label.Render("Visibility") + "\n" + st.Value.Render(visibility) + "\n" + st.Note.Render(repoform.Means(m.repo.Private)))
 	}
 	b.WriteString("\n\n\n" + st.Danger.Render("Delete") + "\n\n")
 	if m.mode != deleting {

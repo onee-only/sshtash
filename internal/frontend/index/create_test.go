@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/repos"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 )
 
@@ -27,11 +28,11 @@ func (c *catalog) list(metadata.ListOptions) ([]metadata.Repo, error) {
 	return slices.Clone(c.repos), nil
 }
 
-func (c *catalog) create(name, desc string) (metadata.Repo, error) {
+func (c *catalog) create(ch repos.Change) (metadata.Repo, error) {
 	if c.refuse != nil {
 		return metadata.Repo{}, c.refuse
 	}
-	r := metadata.Repo{Name: name, Path: "id.git", Description: desc}
+	r := metadata.Repo{Name: ch.Name, Path: "id.git", Description: ch.Description, Private: ch.Private}
 	c.repos = append(c.repos, r)
 	c.created = append(c.created, r)
 	return r, nil
@@ -84,9 +85,9 @@ func TestCreate(t *testing.T) {
 	s = typeText(s, "team-q")
 	s = drive.Press(s, "tab")
 	s = typeText(s, "o r q ?")
-	s = drive.Press(s, "enter")
+	s = drive.Press(s, "tab", "space", "enter")
 
-	if len(c.created) != 1 || c.created[0].Name != "team-q" || c.created[0].Description != "o r q ?" {
+	if len(c.created) != 1 || c.created[0].Name != "team-q" || c.created[0].Description != "o r q ?" || !c.created[0].Private {
 		t.Fatalf("created %+v", c.created)
 	}
 	if len(s.opened) != 1 || s.opened[0].Name != "team-q" {

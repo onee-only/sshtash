@@ -45,19 +45,21 @@ func New(repos *metadata.Service, fs billy.Filesystem) *Manager {
 	return &Manager{repos: repos, fs: fs, now: time.Now, newID: randomID}
 }
 
-// Change is what Update sets: the repository's name and description.
+// Change is what a repository is to be: what Create makes it, and what
+// Update changes it to.
 type Change struct {
 	Name        string
 	Description string
+	Private     bool
 }
 
-// Create makes an empty repository named name, described by desc, and
-// returns its catalog entry. An invalid name or description is an error
-// wrapping metadata.ErrInvalid, and a taken name metadata.ErrExists; either
-// way nothing is created.
-func (m *Manager) Create(ctx context.Context, name, desc string) (metadata.Repo, error) {
-	now := m.now()
-	repo := metadata.Repo{Name: name, Description: desc, Created: now, LastUpdate: now}
+// Create makes an empty repository as c says, and returns its catalog
+// entry. An invalid name or description is an error wrapping
+// metadata.ErrInvalid, and a taken name metadata.ErrExists; either way
+// nothing is created.
+func (m *Manager) Create(ctx context.Context, c Change) (metadata.Repo, error) {
+	now, name := m.now(), c.Name
+	repo := metadata.Repo{Name: name, Description: c.Description, Private: c.Private, Created: now, LastUpdate: now}
 	// A name already taken is refused before making the storage; the
 	// catalog refuses anything else (and a name taken since) after.
 	if _, err := m.repos.Get(ctx, name); err == nil {
@@ -86,15 +88,15 @@ func (m *Manager) Create(ctx context.Context, name, desc string) (metadata.Repo,
 	return repo, nil
 }
 
-// Update renames the repository named name, or changes its description, or
-// both, and returns its new catalog entry. Its storage stays where it is.
+// Update renames the repository named name, changes its description, makes
+// it private or public, as c says, and returns its new catalog entry. Its storage stays where it is.
 // The errors are those of metadata.Service.Update.
 func (m *Manager) Update(ctx context.Context, name string, c Change) (metadata.Repo, error) {
 	repo, err := m.repos.Get(ctx, name)
 	if err != nil {
 		return metadata.Repo{}, err
 	}
-	repo.Name, repo.Description = c.Name, c.Description
+	repo.Name, repo.Description, repo.Private = c.Name, c.Description, c.Private
 	if err := m.repos.Update(ctx, name, repo); err != nil {
 		return metadata.Repo{}, err
 	}

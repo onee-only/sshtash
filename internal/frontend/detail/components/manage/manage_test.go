@@ -20,17 +20,21 @@ import (
 
 // editor records what it is asked, and answers with err.
 type editor struct {
-	updates []string // "name → new name: description"
+	updates []string // "name → new name: description", " (private)" if so
 	deletes []string
 	err     error
 }
 
 func (e *editor) Update(_ context.Context, name string, c repos.Change) (metadata.Repo, error) {
-	e.updates = append(e.updates, name+" → "+c.Name+": "+c.Description)
+	u := name + " → " + c.Name + ": " + c.Description
+	if c.Private {
+		u += " (private)"
+	}
+	e.updates = append(e.updates, u)
 	if e.err != nil {
 		return metadata.Repo{}, e.err
 	}
-	return metadata.Repo{Name: c.Name, Path: "id.git", Description: c.Description}, nil
+	return metadata.Repo{Name: c.Name, Path: "id.git", Description: c.Description, Private: c.Private}, nil
 }
 
 func (e *editor) Delete(_ context.Context, name string) error {
@@ -99,7 +103,7 @@ func TestShows(t *testing.T) {
 		t.Errorf("available %v, view:\n%s", h.m.Available(), v)
 	}
 	// Each value is under its label.
-	if !strings.Contains(v, "Name\nteam-project\n") || !strings.Contains(v, "Description\nA project.") {
+	if !strings.Contains(v, "Name\nteam-project\n") || !strings.Contains(v, "Description\nA project.") || !strings.Contains(v, "Visibility\nPublic\nAnyone can") {
 		t.Errorf("values not under their labels:\n%s", v)
 	}
 	if h.m.Typing() || hints(h) != "e edit, D delete" {
@@ -136,8 +140,16 @@ func TestEdits(t *testing.T) {
 		t.Errorf("after saving:\n%s", v)
 	}
 	// The next edit and delete are of the repository as renamed.
+	h = drive.Press(h, "e", "tab", "tab", "space", "enter")
+	if len(e.updates) != 2 || e.updates[1] != "renamed-q → renamed-q: New D e (private)" {
+		t.Errorf("updates %q", e.updates)
+	}
+	if v := view(h); !strings.Contains(v, "Visibility\nPrivate\nOnly the admin") {
+		t.Errorf("made private:\n%s", v)
+	}
+	// The form opens on what the repository is: private, kept so.
 	h = drive.Press(h, "e", "enter")
-	if len(e.updates) != 2 || e.updates[1] != "renamed-q → renamed-q: New D e" {
+	if len(e.updates) != 3 || e.updates[2] != "renamed-q → renamed-q: New D e (private)" {
 		t.Errorf("updates %q", e.updates)
 	}
 }

@@ -136,6 +136,48 @@ func TestBoltListOffsetLimit(t *testing.T) {
 	}
 }
 
+// TestBoltListPublicOnly checks private repositories are left out before
+// the listing is paginated, and kept otherwise.
+func TestBoltListPublicOnly(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, name := range []string{"a", "b", "c", "d", "e"} {
+		mustCreate(t, store, Repo{Name: name, LastUpdate: base.AddDate(0, 0, 4-i), Private: name == "b" || name == "c"})
+	}
+	// Zero-time repositories are walked apart, to come last.
+	mustCreate(t, store, Repo{Name: "z-public"})
+	mustCreate(t, store, Repo{Name: "z-private", Private: true})
+
+	for _, order := range []OrderBy{OrderByUpdate, OrderByName} {
+		all, err := store.List(ctx, ListOptions{OrderBy: order, PublicOnly: true})
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		if order == OrderByUpdate {
+			assertOrder(t, all, "a", "d", "e", "z-public")
+		} else {
+			assertOrder(t, all, "z-public", "e", "d", "a")
+		}
+	}
+	page, err := store.List(ctx, ListOptions{PublicOnly: true, Offset: 1, Limit: 1})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	assertOrder(t, page, "d")
+	everything, err := store.List(ctx, ListOptions{})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(everything) != 7 {
+		t.Errorf("listed %d repositories without PublicOnly, want all 7", len(everything))
+	}
+	if got, err := store.Get(ctx, "b"); err != nil || !got.Private {
+		t.Errorf("Get(b) = %+v, %v; want it private", got, err)
+	}
+}
+
 func assertOrder(t *testing.T, repos []Repo, want ...string) {
 	t.Helper()
 	got := make([]string, len(repos))

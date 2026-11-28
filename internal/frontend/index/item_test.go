@@ -68,3 +68,26 @@ func TestUpdateTimesFromClock(t *testing.T) {
 		t.Errorf("unknown = %q, want no update time", l)
 	}
 }
+
+// TestMarksPrivate checks a private repository is marked so, next to its
+// name, and a public one is not.
+func TestMarksPrivate(t *testing.T) {
+	created := time.Date(2026, 3, 14, 15, 0, 0, 0, time.UTC)
+	repos := []metadata.Repo{
+		{Name: "hidden", Private: true, Created: created},
+		{Name: "secret", Private: true},
+		{Name: "open", Created: created},
+	}
+	m := New(func(metadata.ListOptions) ([]metadata.Repo, error) { return repos, nil })
+	m.SetSize(100, 30)
+	m, _ = m.Update(m.Init()())
+	v := ansi.Strip(m.View())
+	for _, want := range []string{"hidden private (2026-03-14)", "secret private", "open (2026-03-14)"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("%q not shown:\n%s", want, v)
+		}
+	}
+	if strings.Count(v, "private") != 2 {
+		t.Errorf("want two repositories marked private:\n%s", v)
+	}
+}

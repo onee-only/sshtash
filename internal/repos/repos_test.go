@@ -58,11 +58,11 @@ func stored(t *testing.T, fs billy.Filesystem) []string {
 func TestCreate(t *testing.T) {
 	m, svc, fs := setup(t)
 	before := time.Now()
-	repo, err := m.Create(t.Context(), "team-project", "A project.")
+	repo, err := m.Create(t.Context(), repos.Change{Name: "team-project", Description: "A project.", Private: true})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if repo.Name != "team-project" || repo.Description != "A project." {
+	if repo.Name != "team-project" || repo.Description != "A project." || !repo.Private {
 		t.Errorf("Create = %+v", repo)
 	}
 	if repo.Created.Before(before) || repo.Created.After(time.Now()) || !repo.LastUpdate.Equal(repo.Created) {
@@ -71,7 +71,7 @@ func TestCreate(t *testing.T) {
 	if strings.Contains(repo.Path, "project") || strings.Contains(repo.Path, "/") || !strings.HasSuffix(repo.Path, ".git") {
 		t.Errorf("Path = %q, want an id of its own", repo.Path)
 	}
-	if got, err := svc.Get(t.Context(), "team-project"); err != nil || got.Path != repo.Path {
+	if got, err := svc.Get(t.Context(), "team-project"); err != nil || got.Path != repo.Path || !got.Private {
 		t.Errorf("catalog has %+v, %v; want %+v", got, err, repo)
 	}
 	r, err := git.Open(fs, repo.Path)
@@ -82,9 +82,12 @@ func TestCreate(t *testing.T) {
 		t.Errorf("HeadRef err = %v, want an empty repository", err)
 	}
 
-	other, err := m.Create(t.Context(), "other", "")
+	other, err := m.Create(t.Context(), repos.Change{Name: "other"})
 	if err != nil {
 		t.Fatalf("Create(other): %v", err)
+	}
+	if other.Private {
+		t.Error("other is private")
 	}
 	if other.Path == repo.Path {
 		t.Errorf("two repositories share the path %q", repo.Path)
@@ -95,7 +98,7 @@ func TestCreate(t *testing.T) {
 // taken, leaves no storage behind.
 func TestCreateRefused(t *testing.T) {
 	m, _, fs := setup(t)
-	if _, err := m.Create(t.Context(), "taken", ""); err != nil {
+	if _, err := m.Create(t.Context(), repos.Change{Name: "taken"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
@@ -107,7 +110,7 @@ func TestCreateRefused(t *testing.T) {
 		{"x.git", "", metadata.ErrInvalid},
 		{"fine", "two\nlines", metadata.ErrInvalid},
 	} {
-		if _, err := m.Create(t.Context(), c.name, c.desc); !errors.Is(err, c.want) {
+		if _, err := m.Create(t.Context(), repos.Change{Name: c.name, Description: c.desc}); !errors.Is(err, c.want) {
 			t.Errorf("Create(%q, %q) err = %v, want %v", c.name, c.desc, err, c.want)
 		}
 	}
@@ -132,7 +135,7 @@ func TestCreateRace(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	fs := memfs.New()
 	m := repos.New(metadata.NewService(racingStore{store}), fs)
-	if _, err := m.Create(t.Context(), "raced", ""); !errors.Is(err, metadata.ErrExists) {
+	if _, err := m.Create(t.Context(), repos.Change{Name: "raced"}); !errors.Is(err, metadata.ErrExists) {
 		t.Errorf("Create err = %v, want ErrExists", err)
 	}
 	if got := stored(t, fs); len(got) != 0 {
@@ -140,29 +143,29 @@ func TestCreateRace(t *testing.T) {
 	}
 }
 
-// TestUpdate checks that Update renames and redescribes in the catalog only,
-// keeping the storage.
+// TestUpdate checks that Update renames, redescribes and makes private in
+// the catalog only, keeping the storage.
 func TestUpdate(t *testing.T) {
 	m, svc, fs := setup(t)
-	repo, err := m.Create(t.Context(), "old", "before")
+	repo, err := m.Create(t.Context(), repos.Change{Name: "old", Description: "before"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Create(t.Context(), "taken", ""); err != nil {
+	if _, err := m.Create(t.Context(), repos.Change{Name: "taken"}); err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := m.Update(t.Context(), "old", repos.Change{Name: "team-new", Description: "after"})
+	got, err := m.Update(t.Context(), "old", repos.Change{Name: "team-new", Description: "after", Private: true})
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if got.Name != "team-new" || got.Description != "after" || got.Path != repo.Path || !got.Created.Equal(repo.Created) {
+	if got.Name != "team-new" || got.Description != "after" || !got.Private || got.Path != repo.Path || !got.Created.Equal(repo.Created) {
 		t.Errorf("Update = %+v, want %+v renamed and redescribed", got, repo)
 	}
 	if _, err := svc.Get(t.Context(), "old"); !errors.Is(err, metadata.ErrNotFound) {
 		t.Errorf("Get(old) err = %v, want ErrNotFound", err)
 	}
-	if c, err := svc.Get(t.Context(), "team-new"); err != nil || c.Path != repo.Path {
+	if c, err := svc.Get(t.Context(), "team-new"); err != nil || c.Path != repo.Path || !c.Private {
 		t.Errorf("catalog has %+v, %v", c, err)
 	}
 	if !exists(fs, repo.Path) {
@@ -191,11 +194,11 @@ func TestUpdate(t *testing.T) {
 // and leaves the other repositories alone.
 func TestDelete(t *testing.T) {
 	m, svc, fs := setup(t)
-	gone, err := m.Create(t.Context(), "gone", "")
+	gone, err := m.Create(t.Context(), repos.Change{Name: "gone"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	kept, err := m.Create(t.Context(), "kept", "")
+	kept, err := m.Create(t.Context(), repos.Change{Name: "kept"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +215,7 @@ func TestDelete(t *testing.T) {
 		t.Errorf("Delete again err = %v, want ErrNotFound", err)
 	}
 	// The name is free again.
-	if _, err := m.Create(t.Context(), "gone", ""); err != nil {
+	if _, err := m.Create(t.Context(), repos.Change{Name: "gone"}); err != nil {
 		t.Errorf("Create(gone) again: %v", err)
 	}
 }
@@ -233,7 +236,7 @@ func TestDeleteStorageLeft(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	svc := metadata.NewService(store)
 	fs := memfs.New()
-	repo, err := repos.New(svc, fs).Create(t.Context(), "stuck", "")
+	repo, err := repos.New(svc, fs).Create(t.Context(), repos.Change{Name: "stuck"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,18 +272,18 @@ func TestCreateIDTaken(t *testing.T) {
 	m, svc, fs := setup(t)
 	ids := []string{"same", "same", "same", "other"}
 	m.SetIDs(func() string { id := ids[0]; ids = ids[1:]; return id })
-	first, err := m.Create(t.Context(), "first", "")
+	first, err := m.Create(t.Context(), repos.Change{Name: "first"})
 	if err != nil || first.Path != "same.git" {
 		t.Fatalf("Create(first) = %+v, %v", first, err)
 	}
-	second, err := m.Create(t.Context(), "second", "")
+	second, err := m.Create(t.Context(), repos.Change{Name: "second"})
 	if err != nil || second.Path != "other.git" {
 		t.Fatalf("Create(second) = %+v, %v; want the next free id", second, err)
 	}
 
 	draws := 0
 	m.SetIDs(func() string { draws++; return "same" })
-	if _, err := m.Create(t.Context(), "third", ""); !errors.Is(err, git.ErrExists) || draws != 3 {
+	if _, err := m.Create(t.Context(), repos.Change{Name: "third"}); !errors.Is(err, git.ErrExists) || draws != 3 {
 		t.Errorf("Create(third) err = %v after %d ids, want git.ErrExists after 3", err, draws)
 	}
 	if _, err := svc.Get(t.Context(), "third"); !errors.Is(err, metadata.ErrNotFound) {

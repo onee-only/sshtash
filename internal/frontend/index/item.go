@@ -40,13 +40,17 @@ func (i item) updatedString(now time.Time) string {
 	return "upd: " + relTime(now.Sub(i.repo.LastUpdate))
 }
 
-// createdString is the "(YYYY-MM-DD)" creation date shown next to the title, or
-// "" when the creation time is unknown.
+// createdString is what is shown, dimmed, next to the title: "private" for a
+// private repository, and the "(YYYY-MM-DD)" creation date when it is known.
 func (i item) createdString() string {
-	if i.repo.Created.IsZero() {
-		return ""
+	var parts []string
+	if i.repo.Private {
+		parts = append(parts, "private")
 	}
-	return "(" + i.repo.Created.Format("2006-01-02") + ")"
+	if !i.repo.Created.IsZero() {
+		parts = append(parts, "("+i.repo.Created.Format("2006-01-02")+")")
+	}
+	return strings.Join(parts, " ")
 }
 
 // relTime renders a duration as a compact relative time such as " 3mo ago" or
@@ -93,7 +97,7 @@ const metaWidth = len("upd: ") + relTimeWidth
 const descGutter = 8
 
 // delegate renders items, two lines each. The first holds the title, the
-// dimmed creation date next to it, and the last-update time right-aligned in
+// dimmed "private" mark and creation date next to it, and the last-update time right-aligned in
 // the metaWidth column; the second is the dimmed description.
 type delegate struct {
 	styles styles

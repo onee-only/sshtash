@@ -64,6 +64,8 @@ type ListOptions struct {
 	// Query, when non-empty, keeps only the repositories that match it (see
 	// Repo.Matches).
 	Query string
+	// PublicOnly keeps only the repositories that are not Private.
+	PublicOnly bool
 	// Offset skips this many repositories from the start of the ordering.
 	Offset int
 	// Limit caps the number of repositories returned. A non-positive Limit
@@ -90,6 +92,9 @@ type Repo struct {
 	// LastUpdate is the repository's most recent activity, if tracked. Zero
 	// when unknown.
 	LastUpdate time.Time
+	// Private repositories are the admin's alone: to anyone else, they do
+	// not exist.
+	Private bool `json:",omitempty"`
 }
 
 // Matches reports whether the repository passes a listing's filter query: an
@@ -102,6 +107,13 @@ func (r Repo) Matches(query string) bool {
 	q := strings.ToLower(query)
 	return strings.Contains(strings.ToLower(r.Name), q) ||
 		strings.Contains(strings.ToLower(r.Description), q)
+}
+
+// Keeps reports whether a listing with these options keeps r, before it is
+// paginated: whether r matches the Query, and is public if only public
+// repositories are listed.
+func (o ListOptions) Keeps(r Repo) bool {
+	return (!o.PublicOnly || !r.Private) && r.Matches(o.Query)
 }
 
 // Store is the persistence boundary for repository metadata, implemented by
