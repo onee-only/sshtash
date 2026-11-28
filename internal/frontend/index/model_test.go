@@ -63,6 +63,27 @@ func TestLoadingUntilNewest(t *testing.T) {
 	}
 }
 
+// TestNoOpenWhileLoading checks enter opens nothing while the list is
+// loading again, its old items still under the cursor; once it is listed,
+// it opens.
+func TestNoOpenWhileLoading(t *testing.T) {
+	m := New(byOrder)
+	m.SetSize(100, 30)
+	h := drive.Hold(m, m.Init())
+	h.Settle()
+	h.Press("r")
+	held := h.Len()
+	h.Press("enter")
+	if h.Len() != held {
+		t.Fatalf("enter while loading asked for %v", h.Settle())
+	}
+	h.Deliver(0)
+	h.Press("enter")
+	if h.Len() != 1 {
+		t.Fatal("enter once listed opened nothing")
+	}
+}
+
 // hintLines is the last non-blank lines of the view, from the first key hint.
 func hintLines(m Model) string {
 	view := strings.TrimRight(ansi.Strip(m.View()), " \n")

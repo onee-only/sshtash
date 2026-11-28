@@ -296,6 +296,39 @@ func TestScrollsToTheEnd(t *testing.T) {
 	}
 }
 
+// TestScrollKeys checks the tab scrolls on the keys the file and diff views
+// do, to the end and back, and that d, h and l, the screen's or nobody's,
+// do not scroll it.
+func TestScrollKeys(t *testing.T) {
+	r, commits := repo(t, withReadme(long()))
+	h := show(t, r, commits[0].Hash)
+	top := view(h)
+	for _, key := range []string{"d", "h", "l", "left", "right"} {
+		if h = drive.Press(h, key); view(h) != top {
+			t.Errorf("%s scrolled:\n%s", key, view(h))
+		}
+	}
+	for _, key := range []string{"G", "end"} {
+		if h = drive.Press(drive.Press(h, "g"), key); !strings.Contains(view(h), "paragraph 199") {
+			t.Errorf("%s did not go to the end:\n%s", key, view(h))
+		}
+	}
+	for _, key := range []string{"g", "home"} {
+		if h = drive.Press(drive.Press(h, "G"), key); view(h) != top {
+			t.Errorf("%s did not go to the top:\n%s", key, view(h))
+		}
+	}
+	for _, keys := range [][2]string{{"j", "k"}, {"down", "up"}, {"pgdown", "pgup"}, {"ctrl+d", "ctrl+u"}} {
+		h = drive.Press(h, keys[0])
+		if view(h) == top {
+			t.Errorf("%s did not scroll", keys[0])
+		}
+		if h = drive.Press(h, keys[1]); view(h) != top {
+			t.Errorf("%s did not scroll back", keys[1])
+		}
+	}
+}
+
 // TestRestyles checks a background change re-renders in the matching
 // style, with the same text.
 func TestRestyles(t *testing.T) {

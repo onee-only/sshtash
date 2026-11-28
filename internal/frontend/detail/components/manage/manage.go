@@ -158,8 +158,24 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, func() tea.Msg { return DeletedMsg{Repo: msg.repo, Err: msg.err} }
 	case tea.KeyPressMsg:
 		return m.key(msg)
+	case tea.PasteMsg:
+		return m.paste(msg)
 	}
 	return m, nil
+}
+
+// paste types what was pasted into the field being typed in: the form's,
+// or the name confirming a deletion.
+func (m Model) paste(msg tea.PasteMsg) (Model, tea.Cmd) {
+	var cmd tea.Cmd
+	switch {
+	case m.mode == editing:
+		m.form, cmd = m.form.Update(msg)
+	case m.mode == deleting && !m.busy:
+		msg.Content = repoform.OneLine(msg.Content)
+		m.confirm, cmd = m.confirm.Update(msg)
+	}
+	return m, cmd
 }
 
 // key handles a key press.

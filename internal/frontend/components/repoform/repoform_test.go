@@ -5,6 +5,7 @@ package repoform_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -319,5 +320,63 @@ func TestRefusalsWhere(t *testing.T) {
 	h.m = h.m.Done(errors.New("disk full"))
 	if lines := strings.Split(view(h), "\n"); underName(h) != "" || lines[len(lines)-1] != "Disk full." {
 		t.Errorf("view:\n%s\nwant the failure at the end", view(h))
+	}
+}
+
+// TestDescriptionRefused checks a description the catalog would refuse is
+// said to be under the description, not the name, and kept from being
+// saved; and that the catalog refusing it says so there too.
+func TestDescriptionRefused(t *testing.T) {
+	h := focused("name", "a no-break space")
+	h = drive.Press(h, "enter")
+	if len(h.submit) != 0 {
+		t.Fatalf("submitted %+v", h.submit)
+	}
+	if name, desc := blocks(view(h)); strings.Contains(name, "print") || !strings.Contains(desc, "print") {
+		t.Errorf("the error is not under the description:\n%s", view(h))
+	}
+	// Typed in the description, the cursor is there.
+	if h = typeText(h, "x"); valueOf(h, "Name") != "name" {
+		t.Errorf("the cursor is not in the description: name %q", valueOf(h, "Name"))
+	}
+
+	// The catalog refuses it.
+	m, _ := repoform.New(repoform.Styles{}, "create").Fill("name", "fine", false).Focus()
+	h = drive.Press(host{m: m}, "enter")
+	h.m = h.m.Fill("name", "a b", false)
+	h.m = h.m.Done(fmt.Errorf("%w: description has a character that does not print", metadata.ErrInvalid))
+	if name, desc := blocks(view(h)); strings.Contains(name, "print") || !strings.Contains(desc, "does not print") {
+		t.Errorf("the catalog's refusal is not under the description:\n%s", view(h))
+	}
+}
+
+// blocks are the name's and the description's parts of a form's view.
+func blocks(v string) (name, desc string) {
+	name, rest, _ := strings.Cut(v, "Description")
+	desc, _, _ = strings.Cut(rest, "Visibility")
+	return name, desc
+}
+
+// TestPastes checks text pasted goes into the text field focused, on one
+// line, and the name is checked as it would be typed; and that nothing is
+// pasted into the visibility field.
+func TestPastes(t *testing.T) {
+	h := focused("", "")
+	h = drive.Send(h, tea.PasteMsg{Content: "has space"})
+	if valueOf(h, "Name") != "has space" || !strings.Contains(view(h), "has space\n") {
+		t.Errorf("not pasted in the name:\n%s", view(h))
+	}
+	if name, _ := blocks(view(h)); len(strings.Split(name, "\n")) < 4 {
+		t.Errorf("the pasted name is not checked:\n%s", view(h))
+	}
+	h = drive.Press(h, "tab")
+	h = drive.Send(h, tea.PasteMsg{Content: "first line\r\nsecond line\n"})
+	if got := valueOf(h, "Description"); got != "first line second line" {
+		t.Errorf("description %q, want the lines joined", got)
+	}
+	h = drive.Press(h, "tab")
+	before := view(h)
+	if h = drive.Send(h, tea.PasteMsg{Content: "x"}); view(h) != before {
+		t.Errorf("pasted into the visibility field:\n%s", view(h))
 	}
 }

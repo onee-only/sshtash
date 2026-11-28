@@ -227,7 +227,7 @@ func (m *Model) SetSize(width, height int) {
 	m.width = width
 	m.height = height
 	m.layout()
-	m.picker = m.picker.SetHeight(m.contentH)
+	m.picker = m.picker.SetHeight(m.contentH).SetWidth(m.width)
 }
 
 // Update handles messages for the detail screen. After every message the
@@ -238,7 +238,7 @@ func (m *Model) SetSize(width, height int) {
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	m, cmd := m.update(msg)
 	m.layout()
-	m.picker = m.picker.SetHeight(m.contentH)
+	m.picker = m.picker.SetHeight(m.contentH).SetWidth(m.width)
 	return m, tea.Batch(cmd, m.renderCmds())
 }
 
@@ -313,6 +313,11 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, nil
 
 	case code.OpenMsg:
+		// For the revision pinned since, the entry may be another file, or
+		// none: it is not opened.
+		if msg.Rev != m.rev {
+			return m, nil
+		}
 		return m.openEntry(msg.Entry)
 
 	case code.DiffMsg:

@@ -396,7 +396,8 @@ func (m Model) body(c git.Commit) []string {
 	if b := m.bodies; b != nil && b.hash == c.Hash && b.width == m.width {
 		return b.lines
 	}
-	const indent = "      " // aligns under the subject, past "> " + hash
+	// Under the subject: past "> ", the hash and a space.
+	indent := strings.Repeat(" ", 2+len(git.ShortHash(c.Hash))+1)
 	body, cut := c.Body, ""
 	if len(body) > maxBody {
 		body = strings.ToValidUTF8(body[:maxBody], "")

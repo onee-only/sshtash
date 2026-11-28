@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/internal/frontend/detail"
+	"github.com/onee-only/sshtash/internal/frontend/index"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
@@ -167,6 +168,55 @@ func TestPrivate(t *testing.T) {
 		if got := strings.Contains(plain(tm), "hidden-one"); got != private {
 			t.Errorf("Private %v: listed %v:\n%s", private, got, plain(tm))
 		}
+	}
+}
+
+// TestPrivateSinceListed checks a repository made private after it was
+// listed does not open for those who may not see it: it is gone for them.
+func TestPrivateSinceListed(t *testing.T) {
+	fs, store, err := stub.Build()
+	if err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	svc, pool := metadata.NewService(store), git.NewPool(fs, 0)
+	manage := repos.New(svc, pool)
+	if _, err := manage.Create(t.Context(), repos.Change{Name: "turning-private"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []bool{false, true} {
+		m := New(Options{
+			Context: t.Context(), Repos: svc, Private: private,
+			Open: func(r metadata.Repo) (detail.Git, error) { return pool.Open(r.Path) },
+		})
+		tm := drive.Run(tea.Model(m), m.Init())
+		tm = drive.Send(tm, tea.WindowSizeMsg{Width: 100, Height: 30})
+		tm = drive.Press(tm, "enter", ":")
+		tm = drive.Press(typeText(tm, "turning"), "enter")
+		if _, err := manage.Update(t.Context(), "turning-private", repos.Change{Name: "turning-private", Private: true}); err != nil {
+			t.Fatal(err)
+		}
+		tm = drive.Press(tm, "enter")
+		opened := strings.Contains(plain(tm), "This repository is not initialized.")
+		if opened != private {
+			t.Errorf("Private %v: opened %v:\n%s", private, opened, plain(tm))
+		}
+		if _, err := manage.Update(t.Context(), "turning-private", repos.Change{Name: "turning-private"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestSelectedOnIndexOnly checks a repository asked for on the index is
+// not opened once the user has left it.
+func TestSelectedOnIndexOnly(t *testing.T) {
+	m := openStub(t)
+	m = drive.Press(tea.Model(m), "esc").(Model) // back to the hello screen
+	if m.screen != screenHello {
+		t.Fatalf("on screen %v", m.screen)
+	}
+	m = drive.Send(tea.Model(m), index.SelectedMsg{Repo: metadata.Repo{Name: "late", Path: "repo"}}).(Model)
+	if m.screen != screenHello {
+		t.Errorf("a late selection opened a repository: screen %v", m.screen)
 	}
 }
 

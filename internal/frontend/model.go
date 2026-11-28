@@ -9,6 +9,7 @@ package frontend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	tea "charm.land/bubbletea/v2"
@@ -119,6 +120,10 @@ type Model struct {
 	tooSmall lipgloss.Style
 }
 
+// errNotFound is what a repository that is no longer there to be seen is
+// opened as.
+var errNotFound = errors.New("the repository is not there any more")
+
 // New builds the root model from the given options.
 func New(opts Options) Model {
 	ctx, svc, private := opts.Context, opts.Repos, opts.Private
@@ -138,6 +143,20 @@ func New(opts Options) Model {
 		}
 	}
 
+	open := opts.Open
+	if open != nil && !private {
+		// The list may be older than the repository's turning private:
+		// it is looked up again as it is opened.
+		listed := open
+		open = func(repo metadata.Repo) (detail.Git, error) {
+			now, err := svc.Get(ctx, repo.Name)
+			if err != nil || now.Private || now.Path != repo.Path {
+				return nil, errNotFound
+			}
+			return listed(repo)
+		}
+	}
+
 	return Model{
 		ctx:        ctx,
 		width:      opts.Width,
@@ -145,7 +164,7 @@ func New(opts Options) Model {
 		screen:     screenHello,
 		hello:      hello.New(opts.Term, opts.Width, opts.Height),
 		index:      index.New(loader).WithCreator(create),
-		open:       opts.Open,
+		open:       open,
 		manage:     opts.Manage,
 		remoteAddr: opts.RemoteAddr,
 		dark:       true,
@@ -194,6 +213,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.index.Init()
 
 	case index.SelectedMsg:
+		// Asked for on the index: one that arrives once the user has left
+		// it opens nothing.
+		if m.screen != screenIndex {
+			return m, nil
+		}
 		return m.openDetail(msg.Repo)
 
 	case detail.BackMsg:

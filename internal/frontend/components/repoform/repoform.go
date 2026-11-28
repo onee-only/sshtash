@@ -76,6 +76,7 @@ type Model struct {
 	focused bool   // taking keys
 	saving  bool   // submitted, waiting for Done
 	nameErr string // what is wrong with the name, shown under it
+	descErr string // and with the description, under it
 	err     string // why it was not saved, otherwise
 }
 
@@ -117,7 +118,7 @@ func (m Model) SetWidth(width int) Model {
 
 // Focus starts taking keys, in the name field, with no error shown.
 func (m Model) Focus() (Model, tea.Cmd) {
-	m.focused, m.saving, m.err = true, false, ""
+	m.focused, m.saving, m.err, m.descErr = true, false, "", ""
 	m.nameErr = m.checkName(false)
 	return m.focusOn(fieldName)
 }
@@ -145,8 +146,12 @@ func (m Model) Done(err error) Model {
 	}
 	m.saving = false
 	switch {
+	case errors.Is(err, metadata.ErrInvalid) && m.checkDescription() != "":
+		m.descErr = message(err)
+		m, _ = m.focusOn(fieldDescription)
+		return m
 	case errors.Is(err, metadata.ErrExists), errors.Is(err, metadata.ErrInvalid):
-		m.nameErr = message(err) // the catalog's reasons are the name's
+		m.nameErr = message(err) // the catalog's other reasons are the name's
 		m, _ = m.focusOn(fieldName)
 		return m
 	case err != nil:
@@ -158,6 +163,9 @@ func (m Model) Done(err error) Model {
 
 // Update handles the keys of a focused form.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
+	if paste, ok := msg.(tea.PasteMsg); ok {
+		return m.paste(paste)
+	}
 	key, ok := msg.(tea.KeyPressMsg)
 	if !m.focused || m.saving || !ok {
 		return m, nil
@@ -186,7 +194,35 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	if m.focus == fieldName && m.inputs[fieldName].Value() != before {
 		m.nameErr = m.checkName(false)
 	}
+	if m.focus == fieldDescription && m.inputs[fieldDescription].Value() != before {
+		m.descErr = "" // until it is saved again
+	}
 	return m, cmd
+}
+
+// paste types what was pasted into the field focused, a text field: on one
+// line, as the fields are.
+func (m Model) paste(msg tea.PasteMsg) (Model, tea.Cmd) {
+	if !m.focused || m.saving || m.focus == fieldVisibility {
+		return m, nil
+	}
+	msg.Content = OneLine(msg.Content)
+	var cmd tea.Cmd
+	m.inputs[m.focus], cmd = m.inputs[m.focus].Update(msg)
+	switch m.focus {
+	case fieldName:
+		m.nameErr = m.checkName(false)
+	case fieldDescription:
+		m.descErr = ""
+	}
+	return m, cmd
+}
+
+// OneLine is s, pasted text, on one line: the line breaks at its end gone,
+// and those within it each a space.
+func OneLine(s string) string {
+	s = strings.TrimRight(s, "\r\n")
+	return strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s)
 }
 
 // checkName is what is wrong with the name typed, "" if nothing. An empty
@@ -198,6 +234,15 @@ func (m Model) checkName(required bool) string {
 		return ""
 	}
 	if err := metadata.ValidateName(name); err != nil {
+		return message(err)
+	}
+	return ""
+}
+
+// checkDescription is what is wrong with the description typed, "" if
+// nothing: characters the catalog does not take, a no-break space say.
+func (m Model) checkDescription() string {
+	if err := metadata.ValidateDescription(strings.TrimSpace(m.inputs[fieldDescription].Value())); err != nil {
 		return message(err)
 	}
 	return ""
@@ -221,10 +266,11 @@ func (m Model) focusOn(f field) (Model, tea.Cmd) {
 func (m Model) submitForm() (Model, tea.Cmd) {
 	name := strings.TrimSpace(m.inputs[fieldName].Value())
 	desc := strings.TrimSpace(m.inputs[fieldDescription].Value())
-	// The description needs no check: the input keeps it to one line of
-	// printable characters within the catalog's limit.
 	if m.nameErr = m.checkName(true); m.nameErr != "" {
 		return m.focusOn(fieldName)
+	}
+	if m.descErr = m.checkDescription(); m.descErr != "" {
+		return m.focusOn(fieldDescription)
 	}
 	m.saving, m.err = true, ""
 	private := m.private
@@ -244,8 +290,9 @@ func message(err error) string {
 	return strings.ToUpper(s[:1]) + s[1:] + "."
 }
 
-// View draws each field under its label, what is wrong with the name under
-// it, then why the form was not saved, or that it is saving.
+// View draws each field under its label, what is wrong with the name or the
+// description under it, then why the form was not saved, or that it is
+// saving.
 func (m Model) View() string {
 	var lines []string
 	for f := range fields {
@@ -265,6 +312,9 @@ func (m Model) View() string {
 		}
 		if f == fieldName && m.nameErr != "" {
 			lines = append(lines, m.styles.Error.Render(m.nameErr))
+		}
+		if f == fieldDescription && m.descErr != "" {
+			lines = append(lines, m.styles.Error.Render(m.descErr))
 		}
 	}
 	switch {

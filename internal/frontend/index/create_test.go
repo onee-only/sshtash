@@ -194,3 +194,24 @@ func TestCreateHidesPages(t *testing.T) {
 		t.Errorf("back on the list, no page indicator:\n%s", plain(s))
 	}
 }
+
+// TestPastes checks the search and the new repository's form take what is
+// pasted, and the list does not.
+func TestPastes(t *testing.T) {
+	c := &catalog{repos: []metadata.Repo{{Name: "team-one", Path: "a"}, {Name: "solo", Path: "b"}}}
+	s := newScreen(c)
+	s = drive.Send(s, tea.PasteMsg{Content: "n"})
+	if s.m.creating || s.m.filtering {
+		t.Fatal("a paste on the list started something")
+	}
+	s = drive.Send(drive.Press(s, ":"), tea.PasteMsg{Content: "team\n"})
+	s = drive.Press(s, "enter")
+	if s.m.query != "team" {
+		t.Errorf("searched for %q, want the pasted query", s.m.query)
+	}
+	s = drive.Send(drive.Press(s, "n"), tea.PasteMsg{Content: "pasted-name"})
+	s = drive.Press(s, "enter")
+	if len(c.created) != 1 || c.created[0].Name != "pasted-name" {
+		t.Errorf("created %+v", c.created)
+	}
+}

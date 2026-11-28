@@ -436,6 +436,25 @@ func TestCloseCancels(t *testing.T) {
 	}
 }
 
+// TestOtherViewsReplies checks a reply to another view's job, another
+// repository's screen opened since, is not taken for its own.
+func TestOtherViewsReplies(t *testing.T) {
+	ra, ca := repo(t, git_util.ChangeKinds)
+	rb, cb := repo(t, git_util.LinearHistory)
+	a := diff.New(t.Context(), diff.Styles{}).SetSize(100, 20)
+	a, late := a.Open(ra, ca[0].Hash, "", "")
+	b := diff.New(t.Context(), diff.Styles{}).SetSize(100, 20)
+	b, own := b.Open(rb, cb[0].Hash, "", "")
+	if b, _ = b.Update(late()); strings.Contains(view(b), "poem.txt") {
+		t.Fatalf("the other view's list was taken:\n%s", view(b))
+	}
+	b = work(drive.Run(b, own))
+	if strings.Contains(view(b), "poem.txt") {
+		t.Errorf("listed another repository's change:\n%s", view(b))
+	}
+	_ = a
+}
+
 // TestJobsInContext checks the jobs run in the view's context.
 func TestJobsInContext(t *testing.T) {
 	r, commits := repo(t, git_util.ChangeKinds)

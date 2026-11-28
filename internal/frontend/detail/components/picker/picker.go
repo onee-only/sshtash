@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -61,6 +62,7 @@ type Model struct {
 	ctx    context.Context
 	styles Styles
 	height int // the lines the picker may take, borders included
+	width  int // and the columns, 0 for as many as it needs
 
 	open    bool
 	title   string
@@ -77,18 +79,21 @@ type Model struct {
 	// (lookup is its request number, 0 for none) and the last one's error.
 	typing    bool
 	input     textinput.Model
-	lookups   int // lookups started, numbering them
-	lookup    int
+	lookup    uint64 // see lookups
 	hashErr   error
 	resolving bool // a lookup is running
 }
 
 // resolvedMsg is a hash lookup's reply.
 type resolvedMsg struct {
-	id     int
+	id     uint64
 	commit *git.Commit
 	err    error
 }
+
+// lookups numbers the lookups, process-wide, so a reply meant for another
+// copy of the picker (another repository's screen) never matches.
+var lookups atomic.Uint64
 
 // New builds a closed picker whose lookups run in ctx.
 func New(ctx context.Context, st Styles) Model {
@@ -151,6 +156,13 @@ func (m Model) Selected() (git.Ref, bool) {
 func (m Model) SetHeight(h int) Model {
 	m.height = h
 	return m.follow()
+}
+
+// SetWidth sets how many columns the picker may take: a ref's name too long
+// for them is cut, so the commit box beside the list stays on screen.
+func (m Model) SetWidth(w int) Model {
+	m.width = max(w, 0)
+	return m
 }
 
 // Update handles keys and pastes while the picker is open, and the replies
@@ -217,8 +229,7 @@ func (m Model) typingKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		if m.resolving || m.resolve == nil {
 			return m, nil
 		}
-		m.lookups++
-		m.lookup, m.resolving, m.hashErr = m.lookups, true, nil
+		m.lookup, m.resolving, m.hashErr = lookups.Add(1), true, nil
 		ctx, resolve, id := m.ctx, m.resolve, m.lookup
 		prefix := strings.TrimSpace(m.input.Value())
 		return m, func() tea.Msg {
@@ -251,12 +262,17 @@ func (m Model) follow() Model {
 	return m
 }
 
-// listHeight is how many rows of refs fit inside the list's border.
+// listHeight is how many rows of refs fit inside the list's border: less
+// the title and a blank line, and the note that some refs failed to load.
 func (m Model) listHeight() int {
+	h := m.height - 2
 	if m.title != "" {
-		return max(m.height-4, 1) // the title and a blank line
+		h -= 2
 	}
-	return max(m.height-2, 1)
+	if m.err != nil && len(m.refs) > 0 {
+		h--
+	}
+	return max(h, 1)
 }
 
 // Hints are the key hints while the picker is open.
@@ -275,13 +291,25 @@ func (m Model) View() string {
 	if m.typing {
 		refs = m.styles.BoxBlurred
 	}
-	list := refs.Render(strings.Join(m.listLines(), "\n"))
+	var box string
+	room := m.width // for the list, its border included
+	if m.typing {
+		box = m.styles.Box.Render(strings.Join(m.hashLines(), "\n"))
+		room -= lipgloss.Width(box) + 1
+	}
+	names := 0 // no limit
+	if m.width > 0 {
+		names = max(room-refs.GetHorizontalFrameSize()-2, minNameWidth) // less "> "
+	}
+	list := refs.Render(strings.Join(m.listLines(names), "\n"))
 	if !m.typing {
 		return list
 	}
-	box := m.styles.Box.Render(strings.Join(m.hashLines(), "\n"))
 	return lipgloss.JoinHorizontal(lipgloss.Top, list, " ", box)
 }
+
+// minNameWidth is the least of a ref's name the list shows.
+const minNameWidth = 8
 
 // row is one line of the list: a group header, the blank line between
 // groups, or the ref at index ref.
@@ -313,8 +341,8 @@ func (m Model) rows() (rows []row, cursorRow int) {
 }
 
 // listLines is the ref list (or its loading, empty or error note) inside its
-// border.
-func (m Model) listLines() []string {
+// border, the names cut to names cells (0 for no limit).
+func (m Model) listLines(names int) []string {
 	var body []string
 	if m.title != "" {
 		body = append(body, m.styles.Header.Render(m.title), "")
@@ -331,7 +359,7 @@ func (m Model) listLines() []string {
 		height := min(m.listHeight(), len(rows))
 		start := max(min(m.scroll, len(rows)-height), 0)
 		for _, r := range rows[start : start+height] {
-			body = append(body, m.renderRow(r))
+			body = append(body, m.renderRow(r, names))
 		}
 		if m.err != nil {
 			body = append(body, m.styles.Note.Render("(some refs failed to load)"))
@@ -340,18 +368,23 @@ func (m Model) listLines() []string {
 	return body
 }
 
-// renderRow renders one row of the list.
-func (m Model) renderRow(r row) string {
-	switch {
-	case r.header != "":
+// renderRow renders one row of the list, its name cut to names cells (0
+// for no limit).
+func (m Model) renderRow(r row, names int) string {
+	if r.header != "" {
 		return m.styles.Header.Render(r.header)
-	case r.ref < 0:
-		return ""
-	case r.ref == m.cursor:
-		return m.styles.Active.Render("> " + m.refs[r.ref].Name)
-	default:
-		return m.styles.Item.Render("  " + m.refs[r.ref].Name)
 	}
+	if r.ref < 0 {
+		return ""
+	}
+	name := m.refs[r.ref].Name
+	if names > 0 {
+		name = widget.Truncate(name, names)
+	}
+	if r.ref == m.cursor {
+		return m.styles.Active.Render("> " + name)
+	}
+	return m.styles.Item.Render("  " + name)
 }
 
 // hashLines is the commit hash box: its title, the input below it, and the

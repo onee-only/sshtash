@@ -163,11 +163,35 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		m.apply(msg)
 	case tea.KeyPressMsg:
-		var cmd tea.Cmd
-		m.vp, cmd = m.vp.Update(msg)
-		return m, cmd
+		m.scroll(msg.String())
 	}
 	return m, nil
+}
+
+// scroll scrolls for key, as the file and diff views do; the rendering is
+// wrapped to the screen, so there is no scrolling sideways. Other keys are
+// not the tab's: the viewport's own (d for half a page, h and l) would
+// shadow the screen's.
+func (m *Model) scroll(key string) {
+	vp := &m.vp
+	switch key {
+	case "up", "k":
+		vp.ScrollUp(1)
+	case "down", "j":
+		vp.ScrollDown(1)
+	case "pgup":
+		vp.PageUp()
+	case "pgdown":
+		vp.PageDown()
+	case "ctrl+u":
+		vp.HalfPageUp()
+	case "ctrl+d":
+		vp.HalfPageDown()
+	case "g", "home":
+		vp.GotoTop()
+	case "G", "end":
+		vp.GotoBottom()
+	}
 }
 
 // Work starts the rendering the tab is missing, if any, unless one is

@@ -30,6 +30,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
@@ -112,10 +113,9 @@ type Model struct {
 	wrap           bool   // soft-wrap long lines instead of scrolling sideways
 
 	// The background job: its cancel (nil for none) and request number
-	// (job, 0 for none). jobs numbers them.
+	// (job, 0 for none; see jobs).
 	stop context.CancelFunc
-	jobs int
-	job  int
+	job  uint64
 
 	// The open file's lines as laid out: the gutter's line numbers before
 	// and after for each (0 = none), and the change they are for (-1 =
@@ -137,18 +137,22 @@ type result struct {
 
 // listedMsg carries the files the diff changed.
 type listedMsg struct {
-	job int
+	job uint64
 	cmp git.Comparison
 	err error
 }
 
 // diffedMsg carries the diff of the change at index.
 type diffedMsg struct {
-	job   int
+	job   uint64
 	index int
 	diff  git.FileDiff
 	err   error
 }
+
+// jobs numbers the jobs, process-wide, so a reply meant for another copy of
+// the view (another repository's screen) never matches.
+var jobs atomic.Uint64
 
 // New builds a closed diff view whose jobs run in ctx.
 func New(ctx context.Context, st Styles) Model {
@@ -210,11 +214,10 @@ func (m Model) Close() Model {
 
 // start begins a job, cancelling the one running, and returns its context
 // and number.
-func (m *Model) start() (context.Context, int) {
+func (m *Model) start() (context.Context, uint64) {
 	*m = m.stopJob()
 	ctx, cancel := context.WithCancel(m.ctx)
-	m.jobs++
-	m.stop, m.job = cancel, m.jobs
+	m.stop, m.job = cancel, jobs.Add(1)
 	return ctx, m.job
 }
 

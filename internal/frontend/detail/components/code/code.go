@@ -33,7 +33,10 @@ import (
 
 // OpenMsg asks the screen to open the file of Entry, listed at the revision
 // shown.
-type OpenMsg struct{ Entry git.TreeEntry }
+type OpenMsg struct {
+	Entry git.TreeEntry
+	Rev   string // the revision Entry is listed at
+}
 
 // DiffMsg asks the screen for the diff of Commit, the revision shown.
 type DiffMsg struct{ Commit string }
@@ -277,7 +280,8 @@ func (m Model) press(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.dir, m.selected = e.Path, ""
 			return m, m.load()
 		default:
-			return m, func() tea.Msg { return OpenMsg{Entry: e} }
+			rev := m.rev
+			return m, func() tea.Msg { return OpenMsg{Entry: e, Rev: rev} }
 		}
 	case "d":
 		rev := m.rev

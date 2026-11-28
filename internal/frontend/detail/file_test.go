@@ -61,6 +61,21 @@ func TestFileViewOpens(t *testing.T) {
 	}
 }
 
+// TestFileViewOpensAtItsRevision checks a file asked for at a revision
+// pinned no longer is not opened at the one pinned since.
+func TestFileViewOpensAtItsRevision(t *testing.T) {
+	m := newFileKindsModel(t)
+	entry := git.TreeEntry{Name: "main.go", Path: "src/main.go", Kind: git.EntryFile}
+	m = drive.Send(m, code.OpenMsg{Entry: entry, Rev: "another"})
+	if m.file.IsOpen() {
+		t.Fatalf("opened the file listed at another revision:\n%s", plainView(m))
+	}
+	m = drive.Send(m, code.OpenMsg{Entry: entry, Rev: m.rev})
+	if !m.file.IsOpen() {
+		t.Errorf("did not open the file listed at the revision pinned:\n%s", plainView(m))
+	}
+}
+
 // TestFileViewOpenKeys checks every key that opens a directory also opens a
 // file.
 func TestFileViewOpenKeys(t *testing.T) {

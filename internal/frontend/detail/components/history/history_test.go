@@ -225,6 +225,22 @@ func TestExpandsActiveBody(t *testing.T) {
 	if h = drive.Press(h, "k", "k"); !strings.Contains(view(h), "Configuration will grow into flags") {
 		t.Error("k past the top moved the cursor off the newest commit")
 	}
+	// The body starts where the subject does.
+	row, body := cursorOn(h), lineWith(h, "Configuration will grow into flags")
+	subjectAt := strings.Index(row, git.ShortHash(row[2:9])) + 8
+	if bodyAt := len(body) - len(strings.TrimLeft(body, " ")); bodyAt != subjectAt {
+		t.Errorf("the body starts at column %d, the subject at %d:\n%s\n%s", bodyAt, subjectAt, row, body)
+	}
+}
+
+// lineWith is the line of the tab that holds s.
+func lineWith(h host, s string) string {
+	for _, l := range lines(h) {
+		if strings.Contains(l, s) {
+			return l
+		}
+	}
+	return ""
 }
 
 // TestLongBody checks a commit with a body of a megabyte is browsed at once,

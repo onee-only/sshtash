@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/picker"
@@ -271,6 +272,30 @@ func TestStaleLookupDropped(t *testing.T) {
 }
 
 // TestLookupInContext checks lookups run in the picker's context.
+// TestOtherPickersReplies checks a reply to another picker's lookup,
+// another repository's screen opened since, is not taken for its own.
+func TestOtherPickersReplies(t *testing.T) {
+	theirs := func(context.Context, string) (*git.Commit, error) { return &git.Commit{Hash: "aaaa"}, nil }
+	mine := func(context.Context, string) (*git.Commit, error) { return &git.Commit{Hash: "bbbb"}, nil }
+	a := picker.New(t.Context(), picker.Styles{}).SetHeight(20).Open(picker.Options{Loaded: true, Resolve: theirs})
+	a = drive.Press(a, ":")
+	a, _ = a.Update(drive.Key("a"))
+	_, late := a.Update(drive.Key("enter"))
+	b := picker.New(t.Context(), picker.Styles{}).SetHeight(20).Open(picker.Options{Loaded: true, Resolve: mine})
+	b = drive.Press(b, ":")
+	b, _ = b.Update(drive.Key("b"))
+	b, own := b.Update(drive.Key("enter"))
+	if _, cmd := b.Update(late()); cmd != nil {
+		if ref, ok := picked(t, cmd); ok {
+			t.Fatalf("picked %+v, the other picker's", ref)
+		}
+	}
+	_, cmd := b.Update(own())
+	if ref, ok := picked(t, cmd); !ok || ref.Hash != "bbbb" {
+		t.Errorf("picked %+v, %v; want its own", ref, ok)
+	}
+}
+
 func TestLookupInContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -296,5 +321,43 @@ func TestHints(t *testing.T) {
 	}
 	if m = drive.Press(m, ":"); has(m, ":") || !has(m, "enter") || !has(m, "esc") {
 		t.Errorf("box hints = %+v", m.Hints())
+	}
+}
+
+// TestFitsLongNames checks a ref's name too long for the screen is cut, so
+// the commit box stays beside the list, on screen.
+func TestFitsLongNames(t *testing.T) {
+	long := branch("feature/" + strings.Repeat("very-long-name-", 20))
+	m := picker.New(t.Context(), picker.Styles{}).SetHeight(20).SetWidth(100).
+		Open(picker.Options{Loaded: true, Branches: []git.Ref{long, branch("main")}})
+	for _, typing := range []bool{false, true} {
+		if typing {
+			m = drive.Press(m, ":")
+		}
+		v := view(m)
+		for _, l := range strings.Split(v, "\n") {
+			if w := ansi.StringWidth(l); w > 100 {
+				t.Fatalf("typing %v: a line %d wide:\n%s", typing, w, v)
+			}
+		}
+		if !strings.Contains(v, "feature/very-long") || (typing && !strings.Contains(v, "Commit")) {
+			t.Errorf("typing %v:\n%s", typing, v)
+		}
+	}
+}
+
+// TestFailedNoteFits checks the note that some refs failed to load is
+// within the picker's height, however many refs there are.
+func TestFailedNoteFits(t *testing.T) {
+	var many []git.Ref
+	for i := range 40 {
+		many = append(many, branch(fmt.Sprint("b", i)))
+	}
+	boxed := picker.Styles{Box: lipgloss.NewStyle().Border(lipgloss.RoundedBorder())}
+	m := picker.New(t.Context(), boxed).SetHeight(10).
+		Open(picker.Options{Loaded: true, Branches: many, Err: errors.New("tags: disk")})
+	v := view(m)
+	if lines := strings.Split(v, "\n"); len(lines) > 10 || !strings.Contains(v, "some refs failed to load") {
+		t.Errorf("%d lines:\n%s", len(lines), v)
 	}
 }

@@ -185,6 +185,26 @@ func TestDeletes(t *testing.T) {
 	}
 }
 
+// TestPastes checks the name confirming a deletion, and the form's fields,
+// take what is pasted; and nothing is pasted while the tab is only shown.
+func TestPastes(t *testing.T) {
+	e := &editor{}
+	h := drive.Send(newHost(t, e), tea.PasteMsg{Content: "x"})
+	if h.m.Typing() {
+		t.Fatal("a paste started something")
+	}
+	h = drive.Send(drive.Press(h, "D"), tea.PasteMsg{Content: "team-project\n"})
+	if h = drive.Press(h, "enter"); len(e.deletes) != 1 {
+		t.Errorf("the pasted name did not confirm: deletes %q, view:\n%s", e.deletes, view(h))
+	}
+
+	h = drive.Press(newHost(t, e), "e", "tab")
+	h = drive.Send(h, tea.PasteMsg{Content: " pasted"})
+	if h = drive.Press(h, "enter"); len(e.updates) != 1 || e.updates[0] != "team-project → team-project: A project. pasted" {
+		t.Errorf("updates %q", e.updates)
+	}
+}
+
 // TestDeleteStorageLeft checks a repository whose storage stayed counts as
 // deleted, the screen told why.
 func TestDeleteStorageLeft(t *testing.T) {

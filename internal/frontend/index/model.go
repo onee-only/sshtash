@@ -211,9 +211,18 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	}
 	if m.creating {
 		switch msg.(type) {
-		case tea.KeyPressMsg, repoform.SubmitMsg, repoform.CancelMsg, createdMsg:
+		case tea.KeyPressMsg, tea.PasteMsg, repoform.SubmitMsg, repoform.CancelMsg, createdMsg:
 			return m.updateCreating(msg)
 		}
+	}
+	if paste, ok := msg.(tea.PasteMsg); ok {
+		if !m.filtering {
+			return m, nil
+		}
+		paste.Content = repoform.OneLine(paste.Content)
+		var cmd tea.Cmd
+		m.filter, cmd = m.filter.Update(paste)
+		return m, cmd
 	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -241,6 +250,11 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		switch msg.String() {
 		case "enter", "space":
+			// While the list is loading, or failed to, what is under the
+			// cursor is not on screen.
+			if m.loading || m.err != nil {
+				return m, nil
+			}
 			if it, ok := m.list.SelectedItem().(item); ok {
 				return m, func() tea.Msg { return SelectedMsg{Repo: it.repo} }
 			}
