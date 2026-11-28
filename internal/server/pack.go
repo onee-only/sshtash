@@ -45,6 +45,9 @@ func gitCommands(g *gitServer) wish.Middleware {
 type gitServer struct {
 	repos *metadata.Service
 	pool  *git.Pool // opens the repositories, and serializes pushes to each
+	// idle is how long a command may go without data before it is ended
+	// (see gitWatch); zero leaves it.
+	idle time.Duration
 }
 
 // errNotFound is what a client is told of a repository it cannot have, so it
@@ -101,8 +104,11 @@ func (g *gitServer) serve(sess ssh.Session, cmd []string) error {
 	}
 
 	proto := gitProtocol(sess.Environ())
+	watch := watchGit(sess, g.idle)
+	defer watch.done()
+	in, out := watch.in(sess), watch.out(stdout{sess})
 	if !push {
-		if err := r.UploadPack(ctx, sess, stdout{sess}, proto); err != nil {
+		if err := r.UploadPack(ctx, in, out, proto); err != nil {
 			// The client may be halfway through a pack, so it is told only
 			// that the fetch failed; why goes to the log.
 			log.Error("serving upload-pack", "name", name, "error", err)
@@ -111,7 +117,7 @@ func (g *gitServer) serve(sess ssh.Session, cmd []string) error {
 		return nil
 	}
 
-	if err := r.ReceivePack(ctx, sess, stdout{sess}, proto); err != nil {
+	if err := r.ReceivePack(ctx, in, out, proto); err != nil {
 		// The client was told what became of each ref it pushed, if it
 		// got that far; why the push failed goes to the log.
 		log.Error("serving receive-pack", "name", name, "error", err)

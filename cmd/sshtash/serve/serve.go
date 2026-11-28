@@ -112,11 +112,16 @@ func run(ctx context.Context, cfg config.Config) error {
 		Repos:       svc,
 		Pool:        pool,
 
-		HandshakeTimeout: time.Duration(cfg.Server.HandshakeTimeout),
-		MaxConns:         cfg.Server.MaxConnections,
-		MaxConnsPerAddr:  cfg.Server.MaxConnectionsPerIP,
-		IdleTimeout:      time.Duration(cfg.Server.IdleTimeout),
-		Access:           policy,
+		HandshakeTimeout:   time.Duration(cfg.Server.HandshakeTimeout),
+		MaxConns:           cfg.Server.MaxConnections,
+		MaxConnsPerAddr:    cfg.Server.MaxConnectionsPerIP,
+		MaxSessionsPerConn: cfg.Server.MaxSessionsPerConnection,
+		// A connection goes as long without a session as it may take to
+		// finish its handshake.
+		SessionlessTimeout: time.Duration(cfg.Server.HandshakeTimeout),
+		IdleTimeout:        time.Duration(cfg.Server.IdleTimeout),
+		GitIdleTimeout:     time.Duration(cfg.Server.GitIdleTimeout),
+		Access:             policy,
 		// The admin's sessions change the catalog.
 		Manage: manage,
 	})

@@ -110,8 +110,10 @@ func TestFileOnly(t *testing.T) {
 [server]
 handshake_timeout = "3s"
 idle_timeout = "5m"
+git_idle_timeout = "7s"
 max_connections = 7
 max_connections_per_ip = 2
+max_sessions_per_connection = 5
 [access]
 admin_addrs = ["10.0.0.0/8"]
 `)
@@ -121,6 +123,7 @@ admin_addrs = ["10.0.0.0/8"]
 	}
 	s := c.Server
 	if s.HandshakeTimeout != config.Duration(3*time.Second) || s.IdleTimeout != config.Duration(5*time.Minute) ||
+		s.GitIdleTimeout != config.Duration(7*time.Second) || s.MaxSessionsPerConnection != 5 ||
 		s.MaxConnections != 7 || s.MaxConnectionsPerIP != 2 {
 		t.Errorf("server: %+v", s)
 	}

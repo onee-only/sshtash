@@ -4,9 +4,12 @@
 package server
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/onee-only/sshtash/internal/metadata"
 )
@@ -76,6 +79,67 @@ func TestShort(t *testing.T) {
 	} {
 		if got := short(d); got != want {
 			t.Errorf("short(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+// TestCheckIdleStops checks the idle check gives up once the session is
+// done, rather than wait for all of its time.
+func TestCheckIdleStops(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	got := make(chan tea.Msg, 1)
+	go func() { got <- checkIdle(ctx, time.Hour)() }()
+	cancel()
+	select {
+	case msg := <-got:
+		if msg != nil {
+			t.Errorf("checked anyway: %v", msg)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the check went on waiting")
+	}
+	if msg := checkIdle(t.Context(), time.Millisecond)(); msg != (idleCheckMsg{}) {
+		t.Errorf("in time, %v", msg)
+	}
+}
+
+// TestIdleNoticeOwnSession checks two TUIs on one connection are timed
+// each on its own: the one left idle is closed and told so, the other,
+// in use, is not.
+func TestIdleNoticeOwnSession(t *testing.T) {
+	const timeout = 400 * time.Millisecond
+	f := serve(t, Options{Repos: metadata.NewService(catalog{}), IdleTimeout: timeout})
+	client, err := f.dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	idle, idleTerm := openTUIOn(t, client)
+	idleTerm.waitFor(t, shows("TTY diagnostics"))
+	_, used := openTUIOn(t, client)
+	used.waitFor(t, shows("TTY diagnostics"))
+
+	done := make(chan error, 1)
+	go func() { done <- waitEnd(t, idle) }()
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("the idle session ended with %v, want a clean exit", err)
+			}
+			<-idleTerm.done
+			if !strings.Contains(idleTerm.raw(), "sshtash: closed after 400ms") {
+				t.Error("the idle session was not told why")
+			}
+			used.mu.Lock()
+			ended := used.ended
+			used.mu.Unlock()
+			if ended {
+				t.Error("the session in use was closed too")
+			}
+			return
+		case <-time.After(timeout / 4):
+			used.press(t, "x")
 		}
 	}
 }

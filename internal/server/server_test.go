@@ -73,6 +73,12 @@ type fixture struct {
 
 func start(t *testing.T) *fixture {
 	t.Helper()
+	return startWith(t, func(*Options) {})
+}
+
+// startWith is start with the options as set changes them.
+func startWith(t *testing.T, set func(*Options)) *fixture {
+	t.Helper()
 	fs := memfs.New()
 	heads := map[string]string{}
 	for name, build := range map[string]func(billy.Filesystem, string) *git_util.Builder{
@@ -101,14 +107,16 @@ func start(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	svc, pool := metadata.NewService(listed), git.NewPool(fs, 0)
-	f := serve(t, Options{
+	opts := Options{
 		Access: policy,
 		Repos:  svc,
 		Pool:   pool,
 		// The catalog changes nothing, but sessions offered to change it
 		// show so.
 		Manage: repos.New(svc, pool),
-	})
+	}
+	set(&opts)
+	f := serve(t, opts)
 	f.heads, f.admin = heads, admin
 	return f
 }
@@ -200,6 +208,23 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 func (f *fixture) openTUI(t *testing.T, auth ...gossh.AuthMethod) (*gossh.Session, *gossh.Client, *terminal) {
 	t.Helper()
 	sess, client := f.session(t, auth...)
+	return sess, client, startTUI(t, sess)
+}
+
+// openTUIOn starts the TUI in a session of its own on client.
+func openTUIOn(t *testing.T, client *gossh.Client) (*gossh.Session, *terminal) {
+	t.Helper()
+	sess, err := client.NewSession()
+	if err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	t.Cleanup(func() { _ = sess.Close() })
+	return sess, startTUI(t, sess)
+}
+
+// startTUI starts the TUI in sess, in a 120x40 terminal.
+func startTUI(t *testing.T, sess *gossh.Session) *terminal {
+	t.Helper()
 	if err := sess.RequestPty("xterm-256color", 40, 120, gossh.TerminalModes{}); err != nil {
 		t.Fatalf("pty: %v", err)
 	}
@@ -231,7 +256,7 @@ func (f *fixture) openTUI(t *testing.T, auth ...gossh.AuthMethod) (*gossh.Sessio
 	if err := sess.Shell(); err != nil {
 		t.Fatalf("shell: %v", err)
 	}
-	return sess, client, term
+	return term
 }
 
 // read feeds what the server sends to the emulator.

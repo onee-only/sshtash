@@ -51,7 +51,9 @@ func identify(policy *access.Policy) wish.Middleware {
 			byAddr := policy.AdminAddr(remoteIP(sess.RemoteAddr()))
 			sess.Context().SetValue(adminKey{}, byKey || byAddr)
 
-			fields := []any{"remote", sess.RemoteAddr(), "admin", byKey || byAddr}
+			// The user and the command are the client's to choose: the
+			// logger quotes them, so that they cannot pass for log lines.
+			fields := []any{"remote", sess.RemoteAddr(), "user", sess.User(), "command", sess.RawCommand(), "admin", byKey || byAddr}
 			if key != nil {
 				fields = append(fields, "key", gossh.FingerprintSHA256(key))
 			}

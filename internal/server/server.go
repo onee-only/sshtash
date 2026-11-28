@@ -25,7 +25,6 @@ import (
 	"charm.land/wish/v2"
 	"charm.land/wish/v2/activeterm"
 	"charm.land/wish/v2/bubbletea"
-	"charm.land/wish/v2/logging"
 
 	"github.com/onee-only/sshtash/internal/access"
 	"github.com/onee-only/sshtash/internal/frontend"
@@ -47,12 +46,22 @@ type Options struct {
 	// handshake; zero gives it forever.
 	HandshakeTimeout time.Duration
 	// MaxConns is how many connections may be open at once, and
-	// MaxConnsPerAddr how many from one IP address; zero is no limit. A
-	// connection over either is closed as it is accepted.
+	// MaxConnsPerAddr how many from one IP address (an IPv6 one with the
+	// rest of its /64); zero is no limit. A connection over either is closed
+	// as it is accepted. The admin's addresses are not counted.
 	MaxConns, MaxConnsPerAddr int
+	// MaxSessionsPerConn is how many sessions a connection may have open at
+	// once; zero is no limit. One more is refused.
+	MaxSessionsPerConn int
+	// SessionlessTimeout closes a connection that goes this long without a
+	// session open, once it has finished its handshake; zero lets it stay.
+	SessionlessTimeout time.Duration
 	// IdleTimeout ends a TUI session that goes this long without a key
-	// pressed; zero lets it stay. Git commands are not timed.
+	// pressed; zero lets it stay.
 	IdleTimeout time.Duration
+	// GitIdleTimeout ends a git command that goes this long without data
+	// sent or received, waiting for its turn included; zero lets it stay.
+	GitIdleTimeout time.Duration
 
 	// Access is who the admin is; nil has no admin.
 	Access *access.Policy
@@ -83,7 +92,7 @@ func New(opts Options) (*Server, error) {
 	// The TUI's context is the server's, not a request's: it lives until
 	// Shutdown or Close ends every session.
 	tui, endTUI := context.WithCancel(context.Background())
-	s := &Server{tui: tui, endTUI: endTUI, git: &gitServer{repos: opts.Repos, pool: opts.Pool}}
+	s := &Server{tui: tui, endTUI: endTUI, git: &gitServer{repos: opts.Repos, pool: opts.Pool, idle: opts.GitIdleTimeout}}
 
 	srv, err := wish.NewServer(
 		wish.WithAddress(opts.Addr),
@@ -92,23 +101,34 @@ func New(opts Options) (*Server, error) {
 		func(srv *ssh.Server) error {
 			srv.HandshakeTimeout = opts.HandshakeTimeout
 			srv.ConnectionFailedCallback = connectionFailed
+			var limit *connLimit
 			if opts.MaxConns > 0 || opts.MaxConnsPerAddr > 0 {
-				srv.ConnCallback = newConnLimit(opts.MaxConns, opts.MaxConnsPerAddr).accept
+				limit = newConnLimit(opts.MaxConns, opts.MaxConnsPerAddr, opts.Access)
 			}
+			sessions := &conns{max: opts.MaxSessionsPerConn, idle: opts.SessionlessTimeout}
+			srv.ConnCallback = func(ctx ssh.Context, conn net.Conn) net.Conn {
+				if limit != nil {
+					if conn = limit.accept(ctx, conn); conn == nil {
+						return nil
+					}
+				}
+				sessions.track(ctx, conn)
+				return conn
+			}
+			srv.ChannelHandlers = map[string]ssh.ChannelHandler{"session": sessions.handle}
 			return nil
 		},
 		wish.WithMiddleware(
-			// Run last to first: logging sees every session, whose client
-			// is then identified as the admin or anonymous; git commands
-			// are served before activeterm turns away sessions without a
-			// terminal, and what is left of them is the TUI. (A session that
-			// panics is ended by the ssh package, with exit status 1.)
+			// Run last to first: every session's client is identified as
+			// the admin or anonymous, and logged; git commands are served
+			// before activeterm turns away sessions without a terminal, and
+			// what is left of them is the TUI. (A session that panics is
+			// ended by the ssh package, with exit status 1.)
 			bubbletea.Middleware(s.teaHandler(opts)),
 			idleNotice(opts.IdleTimeout),
 			activeterm.Middleware(),
 			gitCommands(s.git),
 			identify(opts.Access),
-			logging.Middleware(),
 		),
 	)
 	if err != nil {
@@ -183,7 +203,7 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 		if opts.IdleTimeout > 0 {
 			idled := new(atomic.Bool)
 			sess.Context().SetValue(idledKey{}, idled)
-			m = withIdleTimeout(m, opts.IdleTimeout, idled)
+			m = withIdleTimeout(sess.Context(), m, opts.IdleTimeout, idled)
 		}
 		return m, []tea.ProgramOption{
 			tea.WithContext(s.tui),
@@ -196,8 +216,9 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 
 // connectionFailed logs a connection that never became a session: one that
 // did not finish the handshake in time, or spoke something else than SSH.
+// It is a debug message: the internet's scanners make many.
 func connectionFailed(conn net.Conn, err error) {
-	log.Info("connection failed", "remote", conn.RemoteAddr(), "error", err)
+	log.Debug("connection failed", "remote", conn.RemoteAddr(), "error", err)
 }
 
 // cloneURL returns the clone address of a repository, by its catalog name:

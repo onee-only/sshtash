@@ -69,16 +69,24 @@ type Server struct {
 	// before they are cut.
 	ShutdownTimeout Duration `toml:"shutdown_timeout"`
 	// HandshakeTimeout is how long a client is given to connect: to finish
-	// the SSH handshake and authenticate. One that takes longer is cut.
+	// the SSH handshake and authenticate. One that takes longer is cut, as
+	// is a connection that goes this long without a session open.
 	HandshakeTimeout Duration `toml:"handshake_timeout"`
 	// MaxConnections is how many connections may be open at once, and
 	// MaxConnectionsPerIP how many from one IP address. A connection over
 	// either is closed at once.
 	MaxConnections      int `toml:"max_connections"`
 	MaxConnectionsPerIP int `toml:"max_connections_per_ip"`
+	// MaxSessionsPerConnection is how many sessions (a TUI, a git command)
+	// one connection may have open at once. One more is refused.
+	MaxSessionsPerConnection int `toml:"max_sessions_per_connection"`
 	// IdleTimeout ends a TUI session that goes this long without a key
-	// pressed. Git commands are not timed.
+	// pressed.
 	IdleTimeout Duration `toml:"idle_timeout"`
+	// GitIdleTimeout ends a git command (a clone, a fetch, a push) that
+	// goes this long without data sent or received, its wait for a turn
+	// included.
+	GitIdleTimeout Duration `toml:"git_idle_timeout"`
 }
 
 // Storage configures where repositories are kept, for "sshtash serve" and
@@ -130,14 +138,16 @@ func (d *Duration) UnmarshalText(text []byte) error {
 func Default() Config {
 	return Config{
 		Server: Server{
-			Host:                "localhost",
-			Port:                23234,
-			HostKey:             ".ssh/id_ed25519",
-			ShutdownTimeout:     Duration(30 * time.Second),
-			HandshakeTimeout:    Duration(10 * time.Second),
-			MaxConnections:      64,
-			MaxConnectionsPerIP: 16,
-			IdleTimeout:         Duration(30 * time.Minute),
+			Host:                     "localhost",
+			Port:                     23234,
+			HostKey:                  ".ssh/id_ed25519",
+			ShutdownTimeout:          Duration(30 * time.Second),
+			HandshakeTimeout:         Duration(10 * time.Second),
+			MaxConnections:           64,
+			MaxConnectionsPerIP:      16,
+			MaxSessionsPerConnection: 4,
+			IdleTimeout:              Duration(30 * time.Minute),
+			GitIdleTimeout:           Duration(time.Minute),
 		},
 	}
 }
@@ -216,8 +226,14 @@ func (c Config) withDefaults() Config {
 	if c.Server.MaxConnectionsPerIP == 0 {
 		c.Server.MaxConnectionsPerIP = d.Server.MaxConnectionsPerIP
 	}
+	if c.Server.MaxSessionsPerConnection == 0 {
+		c.Server.MaxSessionsPerConnection = d.Server.MaxSessionsPerConnection
+	}
 	if c.Server.IdleTimeout == 0 {
 		c.Server.IdleTimeout = d.Server.IdleTimeout
+	}
+	if c.Server.GitIdleTimeout == 0 {
+		c.Server.GitIdleTimeout = d.Server.GitIdleTimeout
 	}
 	return c
 }
@@ -238,8 +254,12 @@ func (c Config) Validate() error {
 		return fmt.Errorf("config: server.max_connections %d is not positive", s.MaxConnections)
 	case s.MaxConnectionsPerIP < 1:
 		return fmt.Errorf("config: server.max_connections_per_ip %d is not positive", s.MaxConnectionsPerIP)
+	case s.MaxSessionsPerConnection < 1:
+		return fmt.Errorf("config: server.max_sessions_per_connection %d is not positive", s.MaxSessionsPerConnection)
 	case s.IdleTimeout <= 0:
 		return fmt.Errorf("config: server.idle_timeout %v is not positive", time.Duration(s.IdleTimeout))
+	case s.GitIdleTimeout <= 0:
+		return fmt.Errorf("config: server.git_idle_timeout %v is not positive", time.Duration(s.GitIdleTimeout))
 	}
 	if _, err := c.Access.Policy(); err != nil {
 		return err

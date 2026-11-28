@@ -18,17 +18,27 @@ host_key = ".ssh/id_ed25519"
 # How long sessions are given to end on shutdown.
 shutdown_timeout = "30s"
 
-# How long a client is given to connect and authenticate before it is cut.
+# How long a client is given to connect and authenticate before it is cut;
+# and how long a connection may go without a session open.
 handshake_timeout = "10s"
 
-# How many connections may be open at once, in all and from one IP
-# address. One over either is closed at once.
+# How many connections may be open at once, in all and from one IP address
+# (an IPv6 one counted with the rest of its /64). One over either is closed
+# at once. Connections from the admin's addresses are not counted.
 max_connections = 64
 max_connections_per_ip = 16
 
+# How many sessions (a TUI, a git command) one connection may have open at
+# once. One more is refused.
+max_sessions_per_connection = 4
+
 # How long a TUI session may go without a key pressed before it is closed.
-# Git commands are not timed.
 idle_timeout = "30m"
+
+# How long a git command (clone, fetch, push) may go without data sent or
+# received before it is closed: one stalled, or waiting too long for its
+# turn while the server is busy.
+git_idle_timeout = "1m"
 
 [storage]
 # Where the catalog (sshtash.db) and the repositories (repos/) are kept.

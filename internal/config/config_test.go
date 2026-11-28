@@ -39,7 +39,9 @@ shutdown_timeout = "1m30s"
 handshake_timeout = "5s"
 max_connections = 10
 max_connections_per_ip = 2
+max_sessions_per_connection = 3
 idle_timeout = "1h"
+git_idle_timeout = "2m"
 
 [storage]
 data = "data"
@@ -55,15 +57,17 @@ admin_addrs = ["127.0.0.1", "192.168.0.0/24"]
 	dir := filepath.Dir(path)
 	want := config.Config{
 		Server: config.Server{
-			Host:                "0.0.0.0",
-			Port:                2222,
-			HostKey:             filepath.Join(dir, "keys/host"),
-			PublicAddr:          "git.example.com:22",
-			ShutdownTimeout:     config.Duration(90 * time.Second),
-			HandshakeTimeout:    config.Duration(5 * time.Second),
-			MaxConnections:      10,
-			MaxConnectionsPerIP: 2,
-			IdleTimeout:         config.Duration(time.Hour),
+			Host:                     "0.0.0.0",
+			Port:                     2222,
+			HostKey:                  filepath.Join(dir, "keys/host"),
+			PublicAddr:               "git.example.com:22",
+			ShutdownTimeout:          config.Duration(90 * time.Second),
+			HandshakeTimeout:         config.Duration(5 * time.Second),
+			MaxConnections:           10,
+			MaxConnectionsPerIP:      2,
+			MaxSessionsPerConnection: 3,
+			IdleTimeout:              config.Duration(time.Hour),
+			GitIdleTimeout:           config.Duration(2 * time.Minute),
 		},
 		Storage: config.Storage{Data: filepath.Join(dir, "data")},
 		Access: config.Access{
@@ -121,7 +125,9 @@ func TestLoadRefuses(t *testing.T) {
 		{"[server]\nhandshake_timeout = \"-1s\"\n", "handshake_timeout"},
 		{"[server]\nmax_connections = -1\n", "server.max_connections -1"},
 		{"[server]\nmax_connections_per_ip = -1\n", "server.max_connections_per_ip -1"},
+		{"[server]\nmax_sessions_per_connection = -1\n", "server.max_sessions_per_connection -1"},
 		{"[server]\nidle_timeout = \"-1s\"\n", "server.idle_timeout"},
+		{"[server]\ngit_idle_timeout = \"-1s\"\n", "server.git_idle_timeout"},
 		{"[server]\npublic_addr = \"example.com\"\n", "public_addr"},
 		{"[server]\npublic_addr = \":22\"\n", "public_addr"},
 		{"[server]\npublic_addr = \"example.com:ssh\"\n", "public_addr"},

@@ -10,28 +10,39 @@ import (
 
 	"charm.land/log/v2"
 	"charm.land/ssh"
+
+	"github.com/onee-only/sshtash/internal/access"
 )
 
 // connLimit bounds how many connections are open at once: in all, and from
 // each address. A connection over either is closed as it is accepted, before
 // the handshake costs anything. A limit of zero is no limit.
+//
+// An IPv6 address is counted with the rest of its /64, which one client
+// commonly has the whole of. The admin's addresses are not counted at all:
+// however many connections others hold, the admin gets in.
 type connLimit struct {
 	max, perAddr int
+	admin        *access.Policy
 
 	mu     sync.Mutex
 	open   int
-	byAddr map[netip.Addr]int
+	byAddr map[netip.Prefix]int
 }
 
-func newConnLimit(maxConns, perAddr int) *connLimit {
-	return &connLimit{max: maxConns, perAddr: perAddr, byAddr: map[netip.Addr]int{}}
+func newConnLimit(maxConns, perAddr int, admin *access.Policy) *connLimit {
+	return &connLimit{max: maxConns, perAddr: perAddr, admin: admin, byAddr: map[netip.Prefix]int{}}
 }
 
 // accept counts conn in, returning it wrapped so that closing it counts it
 // out; or returns nil, to have it closed, when it is over a limit. It is an
 // ssh.ConnCallback.
 func (l *connLimit) accept(_ ssh.Context, conn net.Conn) net.Conn {
-	addr := remoteIP(conn.RemoteAddr())
+	ip := remoteIP(conn.RemoteAddr())
+	if l.admin.AdminAddr(ip) {
+		return conn
+	}
+	addr := addrGroup(ip)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.max > 0 && l.open >= l.max {
@@ -48,7 +59,7 @@ func (l *connLimit) accept(_ ssh.Context, conn net.Conn) net.Conn {
 }
 
 // release counts out a connection from addr.
-func (l *connLimit) release(addr netip.Addr) {
+func (l *connLimit) release(addr netip.Prefix) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.open--
@@ -66,6 +77,20 @@ type countedConn struct {
 func (c *countedConn) Close() error {
 	c.release()
 	return c.Conn.Close()
+}
+
+// addrGroup is what ip is counted as: an IPv4 address as itself, an IPv6
+// one as its /64.
+func addrGroup(ip netip.Addr) netip.Prefix {
+	bits := ip.BitLen()
+	if ip.Is6() {
+		bits = 64
+	}
+	p, err := ip.Prefix(bits)
+	if err != nil {
+		return netip.Prefix{} // not an IP address: all such count as one
+	}
+	return p
 }
 
 // remoteIP is the IP address addr is from, an IPv4 one as itself rather than
