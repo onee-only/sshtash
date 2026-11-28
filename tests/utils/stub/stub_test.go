@@ -124,16 +124,16 @@ func TestMemStoreWrites(t *testing.T) {
 	if err := m.Create(ctx, metadata.Repo{Name: "a"}); !errors.Is(err, metadata.ErrExists) {
 		t.Errorf("Create(a) again err = %v, want ErrExists", err)
 	}
-	if err := m.Update(ctx, "a", metadata.Repo{Name: "a", Description: "in place"}); err != nil {
+	if err := replace(ctx, m, "a", metadata.Repo{Name: "a", Description: "in place"}); err != nil {
 		t.Errorf("Update(a) in place: %v", err)
 	}
-	if err := m.Update(ctx, "a", metadata.Repo{Name: "b"}); !errors.Is(err, metadata.ErrExists) {
+	if err := replace(ctx, m, "a", metadata.Repo{Name: "b"}); !errors.Is(err, metadata.ErrExists) {
 		t.Errorf("Update(a → b) err = %v, want ErrExists", err)
 	}
-	if err := m.Update(ctx, "missing", metadata.Repo{Name: "c"}); !errors.Is(err, metadata.ErrNotFound) {
+	if err := replace(ctx, m, "missing", metadata.Repo{Name: "c"}); !errors.Is(err, metadata.ErrNotFound) {
 		t.Errorf("Update(missing) err = %v, want ErrNotFound", err)
 	}
-	if err := m.Update(ctx, "a", metadata.Repo{Name: "c"}); err != nil {
+	if err := replace(ctx, m, "a", metadata.Repo{Name: "c"}); err != nil {
 		t.Fatalf("Update(a → c): %v", err)
 	}
 	if _, err := m.Get(ctx, "a"); !errors.Is(err, metadata.ErrNotFound) {
@@ -145,4 +145,10 @@ func TestMemStoreWrites(t *testing.T) {
 	if err := m.Delete(ctx, "c"); !errors.Is(err, metadata.ErrNotFound) {
 		t.Errorf("Delete(c) again err = %v, want ErrNotFound", err)
 	}
+}
+
+// replace has s modify the repository named name to be r, whatever it was.
+func replace(ctx context.Context, s metadata.Store, name string, r metadata.Repo) error {
+	_, err := s.Modify(ctx, name, func(metadata.Repo) (metadata.Repo, error) { return r, nil })
+	return err
 }

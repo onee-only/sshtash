@@ -127,10 +127,13 @@ type Store interface {
 	// Create adds repo to the catalog, or returns ErrExists if its Name is
 	// taken.
 	Create(ctx context.Context, repo Repo) error
-	// Update replaces the repository named name with repo, which may rename
-	// it. It returns ErrNotFound if there is no such repository, and
-	// ErrExists if repo is renamed to a name another repository has.
-	Update(ctx context.Context, name string, repo Repo) error
+	// Modify changes the repository named name to what change makes of
+	// it, which may rename it, and returns what it became. Nothing else
+	// changes the repository between change being given it and what change
+	// returns being written. It returns ErrNotFound if there is no such
+	// repository, ErrExists if it is renamed to a name another repository
+	// has, and change's error if it fails, changing nothing.
+	Modify(ctx context.Context, name string, change func(Repo) (Repo, error)) (Repo, error)
 	// Delete removes the repository with the given name. Deleting a name that
 	// does not exist returns ErrNotFound.
 	Delete(ctx context.Context, name string) error
@@ -168,15 +171,20 @@ func (s *Service) Create(ctx context.Context, repo Repo) error {
 	return s.store.Create(ctx, repo)
 }
 
-// Update replaces the repository named name with repo, which may rename it.
-// The new name and description must be valid (else an error wrapping
-// ErrInvalid), and a new name free (else ErrExists); a missing repository is
-// ErrNotFound.
-func (s *Service) Update(ctx context.Context, name string, repo Repo) error {
-	if err := validate(repo); err != nil {
-		return err
-	}
-	return s.store.Update(ctx, name, repo)
+// Modify changes the repository named name to what change makes of it, at
+// once (see Store.Modify), and returns what it became: change is given the
+// repository as it is, so what it leaves alone stays as it is, whoever
+// changed it last. The new name and description must be valid (else an
+// error wrapping ErrInvalid), and a new name free (else ErrExists); a
+// missing repository is ErrNotFound.
+func (s *Service) Modify(ctx context.Context, name string, change func(Repo) (Repo, error)) (Repo, error) {
+	return s.store.Modify(ctx, name, func(r Repo) (Repo, error) {
+		r, err := change(r)
+		if err != nil {
+			return Repo{}, err
+		}
+		return r, validate(r)
+	})
 }
 
 // Delete removes the repository named name from the catalog, or returns

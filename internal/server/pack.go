@@ -126,11 +126,10 @@ func (g *gitServer) serve(sess ssh.Session, cmd []string) error {
 // happened.
 func (g *gitServer) touch(ctx context.Context, name string) {
 	ctx = context.WithoutCancel(ctx)
-	repo, err := g.repos.Get(ctx, name)
-	if err == nil {
-		repo.LastUpdate = time.Now()
-		err = g.repos.Update(ctx, name, repo)
-	}
+	_, err := g.repos.Modify(ctx, name, func(r metadata.Repo) (metadata.Repo, error) {
+		r.LastUpdate = time.Now()
+		return r, nil
+	})
 	if err != nil {
 		log.Error("recording a push", "name", name, "error", err)
 	}

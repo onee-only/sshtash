@@ -50,9 +50,9 @@ func (m *memStore) List(ctx context.Context, opts metadata.ListOptions) ([]metad
 			return out[i].Name > out[j].Name
 		})
 	} else {
-		keyOf := func(r metadata.Repo) time.Time { return r.LastUpdate }
+		keyOf := func(r metadata.Repo) time.Time { return sortTime(r.LastUpdate) }
 		if opts.OrderBy == metadata.OrderByCreated {
-			keyOf = func(r metadata.Repo) time.Time { return r.Created }
+			keyOf = func(r metadata.Repo) time.Time { return sortTime(r.Created) }
 		}
 		sort.SliceStable(out, func(i, j int) bool {
 			ti, tj := keyOf(out[i]), keyOf(out[j])
@@ -87,6 +87,15 @@ func (m *memStore) List(ctx context.Context, opts metadata.ListOptions) ([]metad
 	return out, nil
 }
 
+// sortTime is the time t sorts as: a time before 1970 as 1970, as
+// BoltStore keys it.
+func sortTime(t time.Time) time.Time {
+	if !t.IsZero() && t.Before(time.Unix(0, 0)) {
+		return time.Unix(0, 0)
+	}
+	return t
+}
+
 func (m *memStore) Get(_ context.Context, name string) (metadata.Repo, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -107,18 +116,23 @@ func (m *memStore) Create(_ context.Context, repo metadata.Repo) error {
 	return nil
 }
 
-func (m *memStore) Update(_ context.Context, name string, repo metadata.Repo) error {
+func (m *memStore) Modify(_ context.Context, name string, change func(metadata.Repo) (metadata.Repo, error)) (metadata.Repo, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.repos[name]; !ok {
-		return metadata.ErrNotFound
+	prev, ok := m.repos[name]
+	if !ok {
+		return metadata.Repo{}, metadata.ErrNotFound
+	}
+	repo, err := change(prev)
+	if err != nil {
+		return metadata.Repo{}, err
 	}
 	if _, ok := m.repos[repo.Name]; ok && repo.Name != name {
-		return metadata.ErrExists
+		return metadata.Repo{}, metadata.ErrExists
 	}
 	delete(m.repos, name)
 	m.repos[repo.Name] = repo
-	return nil
+	return repo, nil
 }
 
 func (m *memStore) Delete(_ context.Context, name string) error {

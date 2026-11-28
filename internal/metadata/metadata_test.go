@@ -76,16 +76,21 @@ func (m *memStore) Create(_ context.Context, repo Repo) error {
 	return nil
 }
 
-func (m *memStore) Update(_ context.Context, name string, repo Repo) error {
-	if _, ok := m.repos[name]; !ok {
-		return ErrNotFound
+func (m *memStore) Modify(_ context.Context, name string, change func(Repo) (Repo, error)) (Repo, error) {
+	prev, ok := m.repos[name]
+	if !ok {
+		return Repo{}, ErrNotFound
+	}
+	repo, err := change(prev)
+	if err != nil {
+		return Repo{}, err
 	}
 	if _, ok := m.repos[repo.Name]; ok && repo.Name != name {
-		return ErrExists
+		return Repo{}, ErrExists
 	}
 	delete(m.repos, name)
 	m.repos[repo.Name] = repo
-	return nil
+	return repo, nil
 }
 
 func (m *memStore) Delete(_ context.Context, name string) error {
@@ -150,7 +155,7 @@ func TestServiceWrites(t *testing.T) {
 		if err := svc.Create(ctx, r); !errors.Is(err, ErrInvalid) {
 			t.Errorf("Create(%+v) err = %v, want ErrInvalid", r, err)
 		}
-		if err := svc.Update(ctx, "alpha", r); !errors.Is(err, ErrInvalid) {
+		if _, err := svc.Modify(ctx, "alpha", func(Repo) (Repo, error) { return r, nil }); !errors.Is(err, ErrInvalid) {
 			t.Errorf("Update(alpha, %+v) err = %v, want ErrInvalid", r, err)
 		}
 	}
@@ -158,7 +163,7 @@ func TestServiceWrites(t *testing.T) {
 		t.Errorf("an invalid write reached the store: %v", store.repos)
 	}
 
-	if err := svc.Update(ctx, "team-beta", Repo{Name: "team-gamma", Description: "renamed"}); err != nil {
+	if _, err := svc.Modify(ctx, "team-beta", func(Repo) (Repo, error) { return Repo{Name: "team-gamma", Description: "renamed"}, nil }); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 	if got, err := svc.Get(ctx, "team-gamma"); err != nil || got.Description != "renamed" {

@@ -53,9 +53,11 @@ func (c catalog) Get(_ context.Context, name string) (metadata.Repo, error) {
 	return metadata.Repo{}, metadata.ErrNotFound
 }
 
-func (catalog) Create(context.Context, metadata.Repo) error         { return nil }
-func (catalog) Update(context.Context, string, metadata.Repo) error { return nil }
-func (catalog) Delete(context.Context, string) error                { return nil }
+func (catalog) Create(context.Context, metadata.Repo) error { return nil }
+func (catalog) Modify(_ context.Context, _ string, change func(metadata.Repo) (metadata.Repo, error)) (metadata.Repo, error) {
+	return change(metadata.Repo{})
+}
+func (catalog) Delete(context.Context, string) error { return nil }
 
 // fixture is a running server over four repositories, each catalogued under
 // a name that is not its path: "team/linear", "tagged" and "empty", and

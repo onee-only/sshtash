@@ -30,8 +30,10 @@ func (s oneRepo) List(context.Context, metadata.ListOptions) ([]metadata.Repo, e
 
 func (s oneRepo) Get(context.Context, string) (metadata.Repo, error) { return s.repo, nil }
 func (oneRepo) Create(context.Context, metadata.Repo) error          { return nil }
-func (oneRepo) Update(context.Context, string, metadata.Repo) error  { return nil }
-func (oneRepo) Delete(context.Context, string) error                 { return nil }
+func (s oneRepo) Modify(context.Context, string, func(metadata.Repo) (metadata.Repo, error)) (metadata.Repo, error) {
+	return s.repo, nil
+}
+func (oneRepo) Delete(context.Context, string) error { return nil }
 
 // The terminal size every benchmark runs at.
 const benchWidth, benchHeight = 120, 40

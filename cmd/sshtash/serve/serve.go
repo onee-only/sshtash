@@ -89,6 +89,14 @@ func run(ctx context.Context, cfg config.Config) error {
 	// one handle to each shared by every session.
 	pool := git.NewPool(fs, 0)
 
+	manage := repos.New(svc, pool)
+	if orphans, err := manage.Orphans(ctx); err != nil {
+		log.Warn("Could not look for storage left behind", "error", err)
+	} else if len(orphans) > 0 {
+		log.Warn("Storage no repository is catalogued at, left behind by a crash perhaps; it can be removed",
+			"data", cfg.Storage.Data, "paths", orphans)
+	}
+
 	policy, err := cfg.Access.Policy()
 	if err != nil {
 		return err
@@ -110,7 +118,7 @@ func run(ctx context.Context, cfg config.Config) error {
 		IdleTimeout:      time.Duration(cfg.Server.IdleTimeout),
 		Access:           policy,
 		// The admin's sessions change the catalog.
-		Manage: repos.New(svc, pool),
+		Manage: manage,
 	})
 	if err != nil {
 		return err

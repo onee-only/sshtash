@@ -193,18 +193,25 @@ func (s *BoltStore) Create(_ context.Context, repo Repo) error {
 	})
 }
 
-// Update replaces the repository named name with repo in one transaction:
-// its old record and index entries go, and repo's are written, under a new
-// name if repo renames it. It returns ErrNotFound if there is no such
-// repository, and ErrExists if the new name is taken.
-func (s *BoltStore) Update(_ context.Context, name string, repo Repo) error {
-	if repo.Name == "" {
-		return errNoName
-	}
-	return s.db.Update(func(tx *bolt.Tx) error {
+// Modify changes the repository named name as change says, in one
+// transaction: what change is given is the record as it is, and nothing
+// else changes it before what change returns is written. Its old record and
+// index entries go, and the new ones are written, under a new name if
+// change renames it. It returns ErrNotFound if there is no such
+// repository, ErrExists if the new name is taken, and change's error,
+// changing nothing, if it fails.
+func (s *BoltStore) Modify(_ context.Context, name string, change func(Repo) (Repo, error)) (Repo, error) {
+	var repo Repo
+	err := s.db.Update(func(tx *bolt.Tx) error {
 		prev, err := get(tx, name)
 		if err != nil {
 			return err
+		}
+		if repo, err = change(prev); err != nil {
+			return err
+		}
+		if repo.Name == "" {
+			return errNoName
 		}
 		if repo.Name != name && tx.Bucket(bucketRepos).Get([]byte(repo.Name)) != nil {
 			return ErrExists
@@ -214,6 +221,10 @@ func (s *BoltStore) Update(_ context.Context, name string, repo Repo) error {
 		}
 		return put(tx, repo)
 	})
+	if err != nil {
+		return Repo{}, err
+	}
+	return repo, nil
 }
 
 // Delete removes the repository with the given name and its index entries.
@@ -275,12 +286,17 @@ func remove(tx *bolt.Tx, r Repo) error {
 // after every real one), the big-endian unixNano, a 0x00 separator, and the
 // name to tell apart repositories sharing a time. A descending walk meets the
 // zero-time keys first, so List defers them to keep them last.
+//
+// A time before 1970 is keyed as 1970 is: it sorts as the oldest, rather
+// than, negative, as later than every time there is. (Keeping its order
+// among such times would change the keys of every other time, and so of the
+// indexes on disk.)
 func timeKey(t time.Time, name string) []byte {
 	key := make([]byte, 1+8+1+len(name)) // the separator stays 0x00
 	if t.IsZero() {
 		key[0] = 0x01
 	} else {
-		binary.BigEndian.PutUint64(key[1:9], uint64(t.UnixNano())) //nolint:gosec // unixNano is non-negative for post-epoch times
+		binary.BigEndian.PutUint64(key[1:9], uint64(max(t.UnixNano(), 0))) //nolint:gosec // not negative
 	}
 	copy(key[10:], name)
 	return key

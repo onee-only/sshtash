@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -91,17 +92,14 @@ func (m *Manager) Create(ctx context.Context, c Change) (metadata.Repo, error) {
 
 // Update renames the repository named name, changes its description, makes
 // it private or public, as c says, and returns its new catalog entry. Its storage stays where it is.
-// The errors are those of metadata.Service.Update.
+// The errors are those of metadata.Service.Modify. What c does not say, the
+// repository's last update for one, is kept as it is then, whatever changed
+// it since it was last read.
 func (m *Manager) Update(ctx context.Context, name string, c Change) (metadata.Repo, error) {
-	repo, err := m.repos.Get(ctx, name)
-	if err != nil {
-		return metadata.Repo{}, err
-	}
-	repo.Name, repo.Description, repo.Private = c.Name, c.Description, c.Private
-	if err := m.repos.Update(ctx, name, repo); err != nil {
-		return metadata.Repo{}, err
-	}
-	return repo, nil
+	return m.repos.Modify(ctx, name, func(r metadata.Repo) (metadata.Repo, error) {
+		r.Name, r.Description, r.Private = c.Name, c.Description, c.Private
+		return r, nil
+	})
 }
 
 // Delete removes the repository named name: from the catalog first, so it
@@ -132,6 +130,35 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 		return fmt.Errorf("%w: %s at %s: %w", ErrStorageLeft, name, repo.Path, err)
 	}
 	return nil
+}
+
+// Orphans are the paths at the top of the storage that no repository in
+// the catalog is stored at, sorted: what a crash between making a
+// repository's storage and cataloguing it, or between taking it out of the
+// catalog and removing its storage, leaves behind. Nothing is removed.
+func (m *Manager) Orphans(ctx context.Context) ([]string, error) {
+	listed, err := m.repos.List(ctx, metadata.ListOptions{OrderBy: metadata.OrderByName})
+	if err != nil {
+		return nil, err
+	}
+	used := make(map[string]bool, len(listed))
+	for _, r := range listed {
+		// The first segment: a repository stored deeper keeps what it is in.
+		top, _, _ := strings.Cut(strings.TrimPrefix(path.Clean("/"+r.Path), "/"), "/")
+		used[top] = true
+	}
+	entries, err := m.fs.ReadDir("")
+	if err != nil {
+		return nil, err
+	}
+	var orphans []string
+	for _, e := range entries {
+		if !used[e.Name()] {
+			orphans = append(orphans, e.Name())
+		}
+	}
+	slices.Sort(orphans)
+	return orphans, nil
 }
 
 // idAttempts is how many ids Create draws before giving up on finding a

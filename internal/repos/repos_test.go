@@ -143,6 +143,47 @@ func TestCreateRace(t *testing.T) {
 	}
 }
 
+// staleStore reads its repositories as they were: what a reader sees when
+// another changes them after it read.
+type staleStore struct {
+	metadata.Store
+	was metadata.Repo
+}
+
+func (s staleStore) Get(context.Context, string) (metadata.Repo, error) { return s.was, nil }
+
+// TestUpdateKeepsTheRest checks Update changes what it is asked to, and
+// keeps the rest as it is when the change is made, not as it was read: a
+// push recorded meanwhile stays recorded.
+func TestUpdateKeepsTheRest(t *testing.T) {
+	store, err := metadata.OpenBolt(filepath.Join(t.TempDir(), "sshtash.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	svc := metadata.NewService(store)
+	pool := git.NewPool(memfs.New(), 0)
+	was, err := repos.New(svc, pool).Create(t.Context(), repos.Change{Name: "proj"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushed := was.LastUpdate.Add(time.Hour)
+	if _, err := svc.Modify(t.Context(), "proj", func(r metadata.Repo) (metadata.Repo, error) {
+		r.LastUpdate = pushed
+		return r, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m := repos.New(metadata.NewService(staleStore{store, was}), pool)
+	got, err := m.Update(t.Context(), "proj", repos.Change{Name: "proj", Description: "now", Private: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.LastUpdate.Equal(pushed) || got.Path != was.Path || !got.Private || got.Description != "now" {
+		t.Errorf("Update = %+v; want the push kept, at %v", got, pushed)
+	}
+}
+
 // TestUpdate checks that Update renames, redescribes and makes private in
 // the catalog only, keeping the storage.
 func TestUpdate(t *testing.T) {
@@ -291,5 +332,34 @@ func TestCreateIDTaken(t *testing.T) {
 	}
 	if got, err := svc.Get(t.Context(), "first"); err != nil || got.Path != "same.git" || !exists(fs, "same.git/HEAD") {
 		t.Errorf("first's repository was touched: %+v, %v", got, err)
+	}
+}
+
+// TestOrphans checks the storage no repository is stored at is found, and
+// left where it is, and that a repository stored deeper keeps what it is
+// in.
+func TestOrphans(t *testing.T) {
+	m, svc, fs := setup(t)
+	kept, err := m.Create(t.Context(), repos.Change{Name: "kept"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Create(t.Context(), metadata.Repo{Name: "deep", Path: "/team/deep.git"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"left.git/HEAD", "zz/x", "team/deep.git/HEAD", "a-file"} {
+		if err := util.WriteFile(fs, p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := m.Orphans(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, " ") != "a-file left.git zz" {
+		t.Errorf("Orphans = %v, want a-file left.git zz", got)
+	}
+	if !exists(fs, "left.git/HEAD") || !exists(fs, kept.Path) {
+		t.Error("something was removed")
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 )
@@ -205,7 +207,7 @@ func TestBoltUpdateMovesIndex(t *testing.T) {
 	mustCreate(t, store, Repo{Name: "b", LastUpdate: t1})
 
 	// b starts behind a; bump b to the newest time and it should move ahead.
-	if err := store.Update(ctx, "b", Repo{Name: "b", LastUpdate: t2.AddDate(0, 0, 1)}); err != nil {
+	if err := replace(ctx, store, "b", Repo{Name: "b", LastUpdate: t2.AddDate(0, 0, 1)}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 
@@ -317,7 +319,7 @@ func TestBoltUpdateRenames(t *testing.T) {
 	mustCreate(t, store, Repo{Name: "a", Path: "id-a", Created: t1, LastUpdate: t1})
 	mustCreate(t, store, Repo{Name: "b", Path: "id-b", Created: t2, LastUpdate: t2})
 
-	if err := store.Update(ctx, "a", Repo{Name: "c", Path: "id-a", Description: "renamed", Created: t1, LastUpdate: t1}); err != nil {
+	if err := replace(ctx, store, "a", Repo{Name: "c", Path: "id-a", Description: "renamed", Created: t1, LastUpdate: t1}); err != nil {
 		t.Fatalf("Update(a → c): %v", err)
 	}
 	if _, err := store.Get(ctx, "a"); !errors.Is(err, ErrNotFound) {
@@ -338,13 +340,13 @@ func TestBoltUpdateRenames(t *testing.T) {
 		}
 	}
 
-	if err := store.Update(ctx, "c", Repo{Name: "b"}); !errors.Is(err, ErrExists) {
+	if err := replace(ctx, store, "c", Repo{Name: "b"}); !errors.Is(err, ErrExists) {
 		t.Errorf("Update(c → b) err = %v, want ErrExists", err)
 	}
-	if err := store.Update(ctx, "missing", Repo{Name: "d"}); !errors.Is(err, ErrNotFound) {
+	if err := replace(ctx, store, "missing", Repo{Name: "d"}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Update(missing) err = %v, want ErrNotFound", err)
 	}
-	if err := store.Update(ctx, "c", Repo{}); err == nil {
+	if err := replace(ctx, store, "c", Repo{}); err == nil {
 		t.Error("Update to no name succeeded")
 	}
 	if got, _ := store.Get(ctx, "c"); got.Description != "renamed" {
@@ -372,7 +374,7 @@ func TestBoltUpdateRenames(t *testing.T) {
 	}
 
 	// Updating in place keeps the name and moves the index entries.
-	if err := store.Update(ctx, "c", Repo{Name: "c", Path: "id-a", LastUpdate: t2.AddDate(0, 0, 1)}); err != nil {
+	if err := replace(ctx, store, "c", Repo{Name: "c", Path: "id-a", LastUpdate: t2.AddDate(0, 0, 1)}); err != nil {
 		t.Fatalf("Update(c): %v", err)
 	}
 	repos, err := store.List(ctx, ListOptions{})
@@ -380,4 +382,73 @@ func TestBoltUpdateRenames(t *testing.T) {
 		t.Fatalf("List: %v", err)
 	}
 	assertOrder(t, repos, "c", "b")
+}
+
+// replace has s modify the repository named name to be r, whatever it was.
+func replace(ctx context.Context, s Store, name string, r Repo) error {
+	_, err := s.Modify(ctx, name, func(Repo) (Repo, error) { return r, nil })
+	return err
+}
+
+// TestBoltModifyAtOnce checks each change is given the repository as the
+// change before left it: changes made at once are none of them lost. And
+// that a change that fails changes nothing, and what the change returns
+// is what is kept.
+func TestBoltModifyAtOnce(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+	mustCreate(t, store, Repo{Name: "a", Path: "id-a", Description: "0"})
+
+	const n = 40
+	var wg sync.WaitGroup
+	for range n {
+		wg.Go(func() {
+			_, err := store.Modify(ctx, "a", func(r Repo) (Repo, error) {
+				count, _ := strconv.Atoi(r.Description)
+				r.Description = strconv.Itoa(count + 1)
+				return r, nil
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if got, _ := store.Get(ctx, "a"); got.Description != strconv.Itoa(n) {
+		t.Errorf("after %d changes, %q", n, got.Description)
+	}
+
+	refused := errors.New("refused")
+	if _, err := store.Modify(ctx, "a", func(r Repo) (Repo, error) {
+		r.Description = "changed"
+		return r, refused
+	}); !errors.Is(err, refused) {
+		t.Errorf("Modify = %v, want the change's error", err)
+	}
+	if got, _ := store.Get(ctx, "a"); got.Description != strconv.Itoa(n) {
+		t.Errorf("a failed change was kept: %q", got.Description)
+	}
+	got, err := store.Modify(ctx, "a", func(r Repo) (Repo, error) {
+		r.Private = true
+		return r, nil
+	})
+	if err != nil || !got.Private || got.Path != "id-a" {
+		t.Errorf("Modify = %+v, %v; want what it became", got, err)
+	}
+}
+
+// TestBoltListBefore1970 checks a time before 1970 sorts as the oldest,
+// not as later than every other.
+func TestBoltListBefore1970(t *testing.T) {
+	store := openTestStore(t)
+	mustCreate(t, store, Repo{Name: "ancient", LastUpdate: time.Date(1969, 7, 20, 0, 0, 0, 0, time.UTC)})
+	mustCreate(t, store, Repo{Name: "recent", LastUpdate: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)})
+	mustCreate(t, store, Repo{Name: "never"})
+	for dir, want := range map[Direction][]string{DirDesc: {"recent", "ancient", "never"}, DirAsc: {"ancient", "recent", "never"}} {
+		repos, err := store.List(context.Background(), ListOptions{Direction: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertOrder(t, repos, want...)
+	}
 }
