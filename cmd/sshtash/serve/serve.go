@@ -85,12 +85,9 @@ func run(ctx context.Context, cfg config.Config) error {
 	defer func() { _ = st.Close() }()
 	fs, svc := st.FS, metadata.NewService(st.Store)
 
-	// Repositories open from the same filesystem the catalog points into;
-	// go-git opens are independent per call, so one opener serves every
-	// session.
-	open := func(repo metadata.Repo) (*git.Repository, error) {
-		return git.Open(fs, repo.Path)
-	}
+	// Repositories open from the same filesystem the catalog points into,
+	// one handle to each shared by every session.
+	pool := git.NewPool(fs, 0)
 
 	policy, err := cfg.Access.Policy()
 	if err != nil {
@@ -105,7 +102,7 @@ func run(ctx context.Context, cfg config.Config) error {
 		HostKeyPath: cfg.Server.HostKey,
 		CloneAddr:   cfg.Server.CloneAddr(),
 		Repos:       svc,
-		Open:        open,
+		Pool:        pool,
 
 		HandshakeTimeout: time.Duration(cfg.Server.HandshakeTimeout),
 		MaxConns:         cfg.Server.MaxConnections,
@@ -113,7 +110,7 @@ func run(ctx context.Context, cfg config.Config) error {
 		IdleTimeout:      time.Duration(cfg.Server.IdleTimeout),
 		Access:           policy,
 		// The admin's sessions change the catalog.
-		Manage: repos.New(svc, fs),
+		Manage: repos.New(svc, pool),
 	})
 	if err != nil {
 		return err

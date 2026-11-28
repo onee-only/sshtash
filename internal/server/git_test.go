@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-git/go-billy/v6"
 	"github.com/go-git/go-billy/v6/memfs"
+	"github.com/go-git/go-billy/v6/osfs"
 
 	"github.com/onee-only/sshtash/internal/access"
 	"github.com/onee-only/sshtash/internal/git"
@@ -193,18 +194,27 @@ type pushFixture struct {
 	*fixture
 	svc          *metadata.Service
 	fs           billy.Filesystem
+	pool         *git.Pool
+	manage       *repos.Manager
 	admin, other *gitClient
 }
 
 func startPush(t *testing.T) *pushFixture {
+	t.Helper()
+	return startPushIn(t, memfs.New())
+}
+
+// startPushIn is startPush storing the repositories in fs.
+func startPushIn(t *testing.T, fs billy.Filesystem) *pushFixture {
 	t.Helper()
 	store, err := metadata.OpenBolt(filepath.Join(t.TempDir(), "sshtash.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	svc, fs := metadata.NewService(store), memfs.New()
-	manage := repos.New(svc, fs)
+	svc := metadata.NewService(store)
+	pool := git.NewPool(fs, 0)
+	manage := repos.New(svc, pool)
 	for _, c := range []repos.Change{{Name: "proj"}, {Name: "secret", Private: true}} {
 		if _, err := manage.Create(t.Context(), c); err != nil {
 			t.Fatal(err)
@@ -218,9 +228,10 @@ func startPush(t *testing.T) *pushFixture {
 	f := serve(t, Options{
 		Access: policy,
 		Repos:  svc,
-		Open:   func(repo metadata.Repo) (*git.Repository, error) { return git.Open(fs, repo.Path) },
+		Pool:   pool,
+		Manage: manage,
 	})
-	p := &pushFixture{fixture: f, svc: svc, fs: fs, admin: newGitClientWith(t, f, key), other: newGitClient(t, f)}
+	p := &pushFixture{fixture: f, svc: svc, fs: fs, pool: pool, manage: manage, admin: newGitClientWith(t, f, key), other: newGitClient(t, f)}
 	p.admin.mustGit(t, "", "init", "-q", "-b", "main", "work")
 	return p
 }
@@ -380,16 +391,7 @@ func TestGitPushWaits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// As a push under way would.
-	held, _ := p.srv.git.pushes.LoadOrStore(repo.Path, new(sync.Mutex))
-	held.(*sync.Mutex).Lock()
-	unlocked := false
-	unlock := func() {
-		if !unlocked {
-			unlocked = true
-			held.(*sync.Mutex).Unlock()
-		}
-	}
+	unlock := p.hold(t, repo.Path)
 	defer unlock()
 
 	done := make(chan string, 1)
@@ -440,4 +442,130 @@ func TestGitPushShownInTUI(t *testing.T) {
 	term.waitFor(t, shows("Repositories"), "not initialized")
 	term.press(t, "\r")
 	term.waitFor(t, shows("shown in the TUI"), "not initialized")
+}
+
+// hold locks the repository at rel, as a push under way would, until the
+// returned func is called; or the test ends.
+func (p *pushFixture) hold(t *testing.T, rel string) func() {
+	t.Helper()
+	unlock, err := p.pool.Lock(t.Context(), rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	once := sync.OnceFunc(unlock)
+	t.Cleanup(once)
+	return once
+}
+
+// TestGitPushAndDelete checks a repository is not deleted while it is
+// pushed to, and a push that waited for its repository to be deleted
+// finds it gone, rather than writing to where it was.
+func TestGitPushAndDelete(t *testing.T) {
+	p := startPush(t)
+	repo, err := p.svc.Get(t.Context(), "proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock := p.hold(t, repo.Path)
+	deleted := make(chan error, 1)
+	go func() { deleted <- p.manage.Delete(t.Context(), "proj") }()
+	select {
+	case err := <-deleted:
+		t.Fatalf("deleted during a push: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	unlock()
+	if err := <-deleted; err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := p.fs.Lstat(repo.Path); err == nil {
+		t.Error("the storage is still there")
+	}
+
+	p.commit(t, "late")
+	secret, err := p.svc.Get(t.Context(), "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock = p.hold(t, secret.Path)
+	pushed := make(chan string, 1)
+	go func() {
+		out, _ := p.admin.git(t, "work", "push", p.admin.url("secret"), "main")
+		pushed <- out
+	}()
+	time.Sleep(200 * time.Millisecond)
+	// Out of the catalog while the push waits, as Delete would take it.
+	if err := p.svc.Delete(t.Context(), "secret"); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if out := <-pushed; !strings.Contains(out, "sshtash: repository not found") {
+		t.Errorf("the push went on: %q", out)
+	}
+	r, err := git.Open(p.fs, secret.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bs, _ := r.Branches(t.Context()); len(bs) != 0 {
+		t.Errorf("the push wrote %v", bs)
+	}
+}
+
+// TestGitReadsDuringPushes checks the shared handle is read, by clients
+// and the TUI's calls alike, while pushes land through it: run with -race.
+func TestGitReadsDuringPushes(t *testing.T) {
+	// On disk: memfs is not for use by more than one goroutine at once.
+	p := startPushIn(t, osfs.New(t.TempDir(), osfs.WithBoundOS()))
+	p.commit(t, "first")
+	p.admin.mustGit(t, "work", "push", "-q", p.admin.url("proj"), "main")
+	repo, err := p.svc.Get(t.Context(), "proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Go(func() {
+			for n := 0; ; n++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if i < 2 {
+					dir := fmt.Sprintf("clone%d-%d", i, n)
+					if out, err := p.other.git(t, "", "clone", "-q", p.other.url("proj"), dir); err != nil {
+						t.Errorf("clone: %v, %s", err, out)
+						return
+					}
+					continue
+				}
+				r, err := p.pool.Open(repo.Path)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if _, err := r.Tags(t.Context()); err != nil {
+					t.Error(err)
+				}
+				if c, err := r.Commit(t.Context(), "main"); err != nil {
+					t.Error(err)
+				} else if _, err := r.Tree(t.Context(), c.Hash, ""); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	const pushes = 10
+	for i := range pushes {
+		p.commit(t, fmt.Sprint("push ", i))
+		p.admin.mustGit(t, "work", "tag", fmt.Sprint("v", i))
+		p.admin.mustGit(t, "work", "push", "-q", p.admin.url("proj"), "main", fmt.Sprint("v", i))
+	}
+	close(stop)
+	wg.Wait()
+	r, _ := p.pool.Open(repo.Path)
+	if tags, err := r.Tags(t.Context()); err != nil || len(tags) != pushes {
+		t.Errorf("tags %v, %v; want %d", tags, err, pushes)
+	}
 }

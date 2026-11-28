@@ -44,7 +44,7 @@ func openManagedWith(t *testing.T, wrap func(*repos.Manager) Manager) (Model, *r
 		t.Fatalf("stub: %v", err)
 	}
 	svc := metadata.NewService(store)
-	manage := repos.New(svc, fs)
+	manage := repos.New(svc, git.NewPool(fs, 0))
 	m := New(Options{
 		Context: t.Context(),
 		Repos:   svc,
@@ -155,7 +155,7 @@ func TestPrivate(t *testing.T) {
 		t.Fatalf("stub: %v", err)
 	}
 	svc := metadata.NewService(store)
-	if _, err := repos.New(svc, fs).Create(t.Context(), repos.Change{Name: "hidden-one", Private: true}); err != nil {
+	if _, err := repos.New(svc, git.NewPool(fs, 0)).Create(t.Context(), repos.Change{Name: "hidden-one", Private: true}); err != nil {
 		t.Fatal(err)
 	}
 	for _, private := range []bool{false, true} {

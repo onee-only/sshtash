@@ -30,7 +30,7 @@ func setup(t *testing.T) (*repos.Manager, *metadata.Service, billy.Filesystem) {
 	t.Cleanup(func() { _ = store.Close() })
 	svc := metadata.NewService(store)
 	fs := memfs.New()
-	return repos.New(svc, fs), svc, fs
+	return repos.New(svc, git.NewPool(fs, 0)), svc, fs
 }
 
 // exists reports whether anything is at rel in fs.
@@ -134,7 +134,7 @@ func TestCreateRace(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	fs := memfs.New()
-	m := repos.New(metadata.NewService(racingStore{store}), fs)
+	m := repos.New(metadata.NewService(racingStore{store}), git.NewPool(fs, 0))
 	if _, err := m.Create(t.Context(), repos.Change{Name: "raced"}); !errors.Is(err, metadata.ErrExists) {
 		t.Errorf("Create err = %v, want ErrExists", err)
 	}
@@ -236,11 +236,11 @@ func TestDeleteStorageLeft(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	svc := metadata.NewService(store)
 	fs := memfs.New()
-	repo, err := repos.New(svc, fs).Create(t.Context(), repos.Change{Name: "stuck"})
+	repo, err := repos.New(svc, git.NewPool(fs, 0)).Create(t.Context(), repos.Change{Name: "stuck"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repos.New(svc, stuckFS{fs}).Delete(t.Context(), "stuck"); !errors.Is(err, repos.ErrStorageLeft) {
+	if err := repos.New(svc, git.NewPool(stuckFS{fs}, 0)).Delete(t.Context(), "stuck"); !errors.Is(err, repos.ErrStorageLeft) {
 		t.Errorf("Delete err = %v, want ErrStorageLeft", err)
 	}
 	if _, err := svc.Get(t.Context(), "stuck"); !errors.Is(err, metadata.ErrNotFound) {
@@ -257,7 +257,7 @@ func TestDeleteStorageLeft(t *testing.T) {
 		if err := svc.Create(t.Context(), metadata.Repo{Name: "rooted", Path: p}); err != nil {
 			t.Fatal(err)
 		}
-		if err := repos.New(svc, fs).Delete(t.Context(), "rooted"); !errors.Is(err, repos.ErrStorageLeft) {
+		if err := repos.New(svc, git.NewPool(fs, 0)).Delete(t.Context(), "rooted"); !errors.Is(err, repos.ErrStorageLeft) {
 			t.Errorf("Delete at %q err = %v, want ErrStorageLeft", p, err)
 		}
 		if !exists(fs, "other/keep") || !exists(fs, repo.Path) {

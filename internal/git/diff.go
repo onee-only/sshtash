@@ -38,8 +38,9 @@ const (
 	// Repository keeps, and mergeBasesCacheSize how many merge bases.
 	comparesCacheSize   = 16
 	mergeBasesCacheSize = 64
-	// diffCacheSize is how many file diffs a Repository keeps.
-	diffCacheSize = 64
+	// diffCacheBytes is about how much memory the file diffs a Repository
+	// keeps take, at most.
+	diffCacheBytes = 16 << 20
 	// diffContext is how many unchanged lines a hunk shows around changes,
 	// as git does by default.
 	diffContext = 3
@@ -137,6 +138,19 @@ type FileDiff struct {
 	Added, Deleted int // lines
 	Binary         bool
 	TooLarge       bool
+}
+
+// size is about how much memory d takes.
+func (d FileDiff) size() int {
+	const line = 40 // a DiffLine, without its text
+	n := 64
+	for _, h := range d.Hunks {
+		n += 64
+		for _, l := range h.Lines {
+			n += line + len(l.Text)
+		}
+	}
+	return n
 }
 
 // Changes lists the files the commit rev changed, compared with its first

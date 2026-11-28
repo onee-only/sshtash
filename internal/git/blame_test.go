@@ -164,3 +164,28 @@ func TestLRUEvicts(t *testing.T) {
 		t.Error("least recently used entry kept")
 	}
 }
+
+// TestWeightedLRU checks a cache with a budget keeps what fits it, most
+// recent first, and nothing costing more than all of it.
+func TestWeightedLRU(t *testing.T) {
+	c := newWeightedLRU(10, func(s string) int { return len(s) })
+	c.put("a", "aaaa")
+	c.put("b", "bbbb")
+	c.get("a")
+	c.put("c", "cccc") // 12 > 10: b, the least recent, goes
+	if _, ok := c.get("b"); ok {
+		t.Error("b kept past the budget")
+	}
+	for _, k := range []string{"a", "c"} {
+		if _, ok := c.get(k); !ok {
+			t.Errorf("%s not kept", k)
+		}
+	}
+	c.put("huge", "hhhhhhhhhhh")
+	if _, ok := c.get("huge"); ok || c.used != 8 {
+		t.Errorf("a value over the budget: kept %v, %d used; want it not kept, 8 used", ok, c.used)
+	}
+	if d := (FileDiff{Hunks: []Hunk{{Lines: []DiffLine{{Text: "0123456789"}}}}}); d.size() <= 10 {
+		t.Errorf("a diff of 10 bytes of text costs %d", d.size())
+	}
+}

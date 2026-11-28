@@ -15,6 +15,7 @@ package git
 import (
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-git/go-billy/v6"
@@ -32,6 +33,8 @@ var ErrOpen = errors.New("git: cannot open repository")
 // reading its internals.
 type Repository struct {
 	repo       *gogit.Repository
+	storage    lockedRefs       // repo's
+	dotgit     billy.Filesystem // where the storage is
 	blames     *lru[[]BlameHunk]
 	compares   *lru[Comparison]
 	mergeBases *lru[plumbing.Hash]
@@ -59,7 +62,9 @@ type Signature struct {
 	When  time.Time
 }
 
-// Open opens the git repository at the billy-relative path rel inside fsys.
+// Open opens the git repository at the billy-relative path rel inside fsys,
+// as a handle of its own: see Pool for one shared by everyone who opens the
+// repository.
 // Whether rel is bare (no working tree) is detected from its layout, so the
 // caller only needs to supply a path.
 //
@@ -83,19 +88,37 @@ func Open(fsys billy.Filesystem, rel string) (*Repository, error) {
 		worktree = nil
 	}
 
-	storer := filesystem.NewStorage(dotgit, cache.NewObjectLRUDefault())
+	storer := lockedRefs{Storage: newStorage(dotgit, objectCacheSize), mu: new(sync.RWMutex)}
 	gr, err := gogit.Open(storer, worktree)
 	if err != nil {
 		return nil, errors.Join(ErrOpen, err)
 	}
 	return &Repository{
 		repo:       gr,
+		storage:    storer,
+		dotgit:     dotgit,
 		blames:     newLRU[[]BlameHunk](blameCacheSize),
 		compares:   newLRU[Comparison](comparesCacheSize),
 		mergeBases: newLRU[plumbing.Hash](mergeBasesCacheSize),
-		diffs:      newLRU[FileDiff](diffCacheSize),
+		diffs:      newWeightedLRU(diffCacheBytes, FileDiff.size),
 	}, nil
 }
+
+// newStorage is the storage of the repository in dotgit, keeping cacheSize
+// of the objects it reads decoded.
+func newStorage(dotgit billy.Filesystem, cacheSize cache.FileSize) *filesystem.Storage {
+	return filesystem.NewStorageWithOptions(dotgit, cache.NewObjectLRU(cacheSize),
+		filesystem.Options{LargeObjectThreshold: largeObjectSize})
+}
+
+const (
+	// objectCacheSize is how much of the objects it reads a Repository
+	// keeps decoded.
+	objectCacheSize = 32 * cache.MiByte
+	// largeObjectSize is how large an object is read from storage as it is
+	// used, rather than into memory whole.
+	largeObjectSize = 1 << 20
+)
 
 // isBare reports whether the chrooted repository filesystem is a bare repo. A
 // working tree exposes a gogit.GitDirName entry; a bare repo instead exposes

@@ -15,11 +15,16 @@ import (
 // otherwise take every CPU.
 var workSlots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))
 
-// packSlots bounds how many fetches and pushes are served at once (see
-// UploadPack and ReceivePack). They have slots of their own: a fetch holds one for as long as the client takes
-// to receive its pack, which must not hold back the blames and diffs the
-// screens wait on.
+// packSlots bounds how many fetches are served at once (see UploadPack).
+// They have slots of their own: a fetch holds one for as long as the client
+// takes to receive its pack, which must not hold back the blames and diffs
+// the screens wait on.
 var packSlots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))
+
+// pushSlots bounds how many pushes are received at once (see ReceivePack):
+// slots of their own too, so that the admin's push does not wait for
+// anonymous fetches, however many they are.
+var pushSlots = make(chan struct{}, 2)
 
 // acquireWork waits for a work slot, giving up when ctx is done. The caller
 // calls release when it is finished.
@@ -43,41 +48,63 @@ func acquire(ctx context.Context, slots chan struct{}) (release func(), err erro
 }
 
 // lru is a small least-recently-used cache of finished results, for work
-// whose result never changes (a blame or a diff at a commit). It is safe for
+// whose result never changes (a blame or a diff at a commit). It holds as
+// many as fit its budget, each costing what cost says. It is safe for
 // concurrent use; the zero value is not usable (see newLRU).
 type lru[V any] struct {
 	mu      sync.Mutex
-	size    int
-	entries map[string]V
+	budget  int
+	cost    func(V) int
+	used    int
+	entries map[string]lruEntry[V]
 	order   []string // keys, least recently used first
 }
 
+type lruEntry[V any] struct {
+	v    V
+	cost int
+}
+
+// newLRU is an lru holding size results.
 func newLRU[V any](size int) *lru[V] {
-	return &lru[V]{size: size, entries: make(map[string]V)}
+	return newWeightedLRU(size, func(V) int { return 1 })
+}
+
+// newWeightedLRU is an lru holding results whose costs add up to budget at
+// most. A result costing more than budget is not kept.
+func newWeightedLRU[V any](budget int, cost func(V) int) *lru[V] {
+	return &lru[V]{budget: budget, cost: cost, entries: make(map[string]lruEntry[V])}
 }
 
 func (c *lru[V]) get(key string) (V, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	v, ok := c.entries[key]
+	e, ok := c.entries[key]
 	if ok {
 		c.touch(key)
 	}
-	return v, ok
+	return e.v, ok
 }
 
 func (c *lru[V]) put(key string, v V) {
+	cost := max(c.cost(v), 1)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if _, ok := c.entries[key]; ok {
 		c.touch(key)
 		return
 	}
-	if len(c.order) == c.size {
-		delete(c.entries, c.order[0])
+	if cost > c.budget {
+		return
+	}
+	for c.used+cost > c.budget {
+		oldest := c.order[0]
+		c.used -= c.entries[oldest].cost
+		delete(c.entries, oldest)
 		c.order = c.order[1:]
 	}
-	c.entries[key] = v
+	c.entries[key] = lruEntry[V]{v, cost}
+	c.used += cost
 	c.order = append(c.order, key)
 }
 

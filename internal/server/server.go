@@ -60,8 +60,9 @@ type Options struct {
 	// Repos is the catalog, shared by every session. A repository is
 	// reachable only under its catalog Name.
 	Repos *metadata.Service
-	// Open opens a catalogued repository.
-	Open func(metadata.Repo) (*git.Repository, error)
+	// Pool opens the catalogued repositories, at their Path, for the TUI
+	// and git commands alike.
+	Pool *git.Pool
 	// Manage creates, updates and deletes repositories from the TUI, for
 	// the admin; nil leaves the catalog browsed only.
 	Manage frontend.Manager
@@ -82,7 +83,7 @@ func New(opts Options) (*Server, error) {
 	// The TUI's context is the server's, not a request's: it lives until
 	// Shutdown or Close ends every session.
 	tui, endTUI := context.WithCancel(context.Background())
-	s := &Server{tui: tui, endTUI: endTUI, git: &gitServer{repos: opts.Repos, open: opts.Open}}
+	s := &Server{tui: tui, endTUI: endTUI, git: &gitServer{repos: opts.Repos, pool: opts.Pool}}
 
 	srv, err := wish.NewServer(
 		wish.WithAddress(opts.Addr),
@@ -147,9 +148,9 @@ func (s *Server) Close() error {
 // transport-agnostic; this only fills its Options from the PTY.
 func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 	var open detail.Opener
-	if opts.Open != nil {
+	if opts.Pool != nil {
 		open = func(repo metadata.Repo) (detail.Git, error) {
-			r, err := opts.Open(repo)
+			r, err := opts.Pool.Open(repo.Path)
 			if err != nil {
 				return nil, err
 			}

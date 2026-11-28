@@ -42,8 +42,9 @@ func NewCmd() *cobra.Command {
 			defer func() { _ = st.Close() }()
 			fs, svc := st.FS, metadata.NewService(st.Store)
 
+			pool := git.NewPool(fs, 0)
 			open := func(repo metadata.Repo) (detail.Git, error) {
-				return git.Open(fs, repo.Path)
+				return pool.Open(repo.Path)
 			}
 
 			m := frontend.New(frontend.Options{
@@ -53,7 +54,7 @@ func NewCmd() *cobra.Command {
 				// Whoever runs sshtash locally has its data: they are the
 				// admin.
 				Private: true,
-				Manage:  repos.New(svc, fs),
+				Manage:  repos.New(svc, pool),
 			})
 			p := tea.NewProgram(
 				m,

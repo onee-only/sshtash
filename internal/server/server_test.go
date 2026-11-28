@@ -98,16 +98,14 @@ func start(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := metadata.NewService(listed)
+	svc, pool := metadata.NewService(listed), git.NewPool(fs, 0)
 	f := serve(t, Options{
 		Access: policy,
 		Repos:  svc,
+		Pool:   pool,
 		// The catalog changes nothing, but sessions offered to change it
 		// show so.
-		Manage: repos.New(svc, fs),
-		Open: func(repo metadata.Repo) (*git.Repository, error) {
-			return git.Open(fs, repo.Path)
-		},
+		Manage: repos.New(svc, pool),
 	})
 	f.heads, f.admin = heads, admin
 	return f
@@ -402,6 +400,7 @@ func TestTUICreates(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	svc, fs := metadata.NewService(store), memfs.New()
+	pool := git.NewPool(fs, 0)
 	// The test's clients connect from 127.0.0.1: the admin's address.
 	policy, err := access.New(nil, []string{"127.0.0.1"})
 	if err != nil {
@@ -410,8 +409,8 @@ func TestTUICreates(t *testing.T) {
 	f := serve(t, Options{
 		Access: policy,
 		Repos:  svc,
-		Open:   func(repo metadata.Repo) (*git.Repository, error) { return git.Open(fs, repo.Path) },
-		Manage: repos.New(svc, fs),
+		Pool:   pool,
+		Manage: repos.New(svc, pool),
 	})
 	_, _, term := f.openTUI(t)
 	term.waitFor(t, shows("TTY diagnostics"), "(querying…)")

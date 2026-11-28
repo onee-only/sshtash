@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"path"
 	"strings"
-	"sync"
 	"time"
 
 	"charm.land/log/v2"
@@ -45,10 +44,7 @@ func gitCommands(g *gitServer) wish.Middleware {
 // gitServer serves git commands.
 type gitServer struct {
 	repos *metadata.Service
-	open  func(metadata.Repo) (*git.Repository, error)
-	// pushes holds a *sync.Mutex for each repository pushed to, by its
-	// Path, so that two pushes to it do not run at once.
-	pushes sync.Map
+	pool  *git.Pool // opens the repositories, and serializes pushes to each
 }
 
 // errNotFound is what a client is told of a repository it cannot have, so it
@@ -87,7 +83,18 @@ func (g *gitServer) serve(sess ssh.Session, cmd []string) error {
 	if push && !admin {
 		return errors.New("only the admin may push")
 	}
-	r, err := g.open(repo)
+	if push {
+		// One push at a time; nor while the repository is deleted.
+		unlock, err := g.pool.Lock(ctx, repo.Path)
+		if err != nil {
+			return errors.New("push failed")
+		}
+		defer unlock()
+		if now, err := g.repos.Get(ctx, name); err != nil || now.Path != repo.Path {
+			return errNotFound // deleted while waiting
+		}
+	}
+	r, err := g.pool.Open(repo.Path)
 	if err != nil {
 		log.Error("opening repository", "name", name, "error", err)
 		return errNotFound
@@ -104,9 +111,6 @@ func (g *gitServer) serve(sess ssh.Session, cmd []string) error {
 		return nil
 	}
 
-	lock, _ := g.pushes.LoadOrStore(repo.Path, new(sync.Mutex))
-	lock.(*sync.Mutex).Lock()
-	defer lock.(*sync.Mutex).Unlock()
 	if err := r.ReceivePack(ctx, sess, stdout{sess}, proto); err != nil {
 		// The client was told what became of each ref it pushed, if it
 		// got that far; why the push failed goes to the log.

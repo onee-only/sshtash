@@ -34,15 +34,16 @@ var ErrStorageLeft = errors.New("repos: the repository's storage was left behind
 // Manager makes the changes. It is safe for concurrent use.
 type Manager struct {
 	repos *metadata.Service
+	pool  *git.Pool
 	fs    billy.Filesystem // holds the repositories, as Repo.Path is relative to
 	now   func() time.Time
 	newID func() string
 }
 
-// New returns a Manager over the catalog repos, storing repositories in fs:
-// the filesystem the catalog's paths are opened in.
-func New(repos *metadata.Service, fs billy.Filesystem) *Manager {
-	return &Manager{repos: repos, fs: fs, now: time.Now, newID: randomID}
+// New returns a Manager over the catalog repos, storing repositories in the
+// pool's filesystem: the one the catalog's paths are opened in.
+func New(repos *metadata.Service, pool *git.Pool) *Manager {
+	return &Manager{repos: repos, pool: pool, fs: pool.FS(), now: time.Now, newID: randomID}
 }
 
 // Change is what a repository is to be: what Create makes it, and what
@@ -104,16 +105,23 @@ func (m *Manager) Update(ctx context.Context, name string, c Change) (metadata.R
 }
 
 // Delete removes the repository named name: from the catalog first, so it
-// is gone at once, then its storage. A missing repository is
-// metadata.ErrNotFound; storage that could not be removed is ErrStorageLeft.
+// is gone at once, then its storage. A push to it under way is waited for
+// (see git.Pool.Lock). A missing repository is metadata.ErrNotFound; storage
+// that could not be removed is ErrStorageLeft.
 func (m *Manager) Delete(ctx context.Context, name string) error {
 	repo, err := m.repos.Get(ctx, name)
 	if err != nil {
 		return err
 	}
+	unlock, err := m.pool.Lock(ctx, repo.Path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if err := m.repos.Delete(ctx, name); err != nil {
 		return err
 	}
+	m.pool.Forget(repo.Path)
 	// Within the filesystem, as path.Clean would keep it; never its root,
 	// which would remove every repository.
 	rel := strings.TrimPrefix(path.Clean("/"+repo.Path), "/")
