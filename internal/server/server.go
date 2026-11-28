@@ -6,7 +6,9 @@
 // repository it names, so the clone addresses the TUI shows work. Nothing is
 // written: pushes are refused.
 //
-// Who may connect is not checked yet: every client is let in, anonymously.
+// Every client is let in. Whoever authenticates with one of the admin's keys,
+// or connects from one of the admin's addresses (Options.Access), is the
+// admin; everyone else is anonymous.
 package server
 
 import (
@@ -24,6 +26,7 @@ import (
 	"charm.land/wish/v2/bubbletea"
 	"charm.land/wish/v2/logging"
 
+	"github.com/onee-only/sshtash/internal/access"
 	"github.com/onee-only/sshtash/internal/frontend"
 	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/git"
@@ -49,6 +52,9 @@ type Options struct {
 	// IdleTimeout ends a TUI session that goes this long without a key
 	// pressed; zero lets it stay. Git commands are not timed.
 	IdleTimeout time.Duration
+
+	// Access is who the admin is; nil has no admin.
+	Access *access.Policy
 
 	// Repos is the catalog, shared by every session. A repository is
 	// reachable only under its catalog Name.
@@ -79,6 +85,7 @@ func New(opts Options) (*Server, error) {
 	srv, err := wish.NewServer(
 		wish.WithAddress(opts.Addr),
 		wish.WithHostKeyPath(opts.HostKeyPath),
+		authenticate,
 		func(srv *ssh.Server) error {
 			srv.HandshakeTimeout = opts.HandshakeTimeout
 			srv.ConnectionFailedCallback = connectionFailed
@@ -88,7 +95,8 @@ func New(opts Options) (*Server, error) {
 			return nil
 		},
 		wish.WithMiddleware(
-			// Run last to first: logging sees every session, git commands
+			// Run last to first: logging sees every session, whose client
+			// is then identified as the admin or anonymous; git commands
 			// are served before activeterm turns away sessions without a
 			// terminal, and what is left of them is the TUI. (A session that
 			// panics is ended by the ssh package, with exit status 1.)
@@ -96,6 +104,7 @@ func New(opts Options) (*Server, error) {
 			idleNotice(opts.IdleTimeout),
 			activeterm.Middleware(),
 			uploadPack(opts.Repos, opts.Open),
+			identify(opts.Access),
 			logging.Middleware(),
 		),
 	)

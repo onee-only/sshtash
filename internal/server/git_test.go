@@ -18,7 +18,9 @@ import (
 const requireGit = "SSHTASH_REQUIRE_GIT"
 
 // gitClient runs the git and ssh binaries against a fixture server, skipping
-// the test when either is missing (failing it if requireGit is set).
+// the test when either is missing (failing it if requireGit is set). It
+// authenticates with a key of its own, as ssh in batch mode cannot without
+// one: anonymously, unless the server takes the key for the admin's.
 type gitClient struct {
 	f   *fixture
 	dir string
@@ -26,6 +28,12 @@ type gitClient struct {
 }
 
 func newGitClient(t *testing.T, f *fixture) *gitClient {
+	t.Helper()
+	return newGitClientWith(t, f, newClientKey(t))
+}
+
+// newGitClientWith is a gitClient authenticating with key.
+func newGitClientWith(t *testing.T, f *fixture, key clientKey) *gitClient {
 	t.Helper()
 	for _, bin := range []string{"git", "ssh"} {
 		if _, err := exec.LookPath(bin); err != nil {
@@ -41,7 +49,8 @@ func newGitClient(t *testing.T, f *fixture) *gitClient {
 	}
 	// No user or system configuration, of git or ssh, takes part.
 	sshCmd := "ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=no" +
-		" -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p " + port
+		" -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR" +
+		" -o IdentitiesOnly=yes -i " + key.path + " -p " + port
 	env := append(os.Environ(),
 		"GIT_SSH_COMMAND="+sshCmd,
 		"GIT_CONFIG_NOSYSTEM=1",

@@ -33,15 +33,6 @@ func TestHandshakeTimeout(t *testing.T) {
 	}
 }
 
-// dial connects to the server as an anonymous client, or fails.
-func (f *fixture) dial() (*gossh.Client, error) {
-	return gossh.Dial("tcp", f.addr, &gossh.ClientConfig{
-		User:            "test",
-		HostKeyCallback: gossh.InsecureIgnoreHostKey(), //nolint:gosec // a test server's fresh key
-		Timeout:         5 * time.Second,
-	})
-}
-
 // TestConnLimit checks connections over a limit are refused, and that a
 // connection closed makes room for another.
 func TestConnLimit(t *testing.T) {

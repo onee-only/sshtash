@@ -92,6 +92,14 @@ func run(ctx context.Context, cfg config.Config) error {
 		return git.Open(fs, repo.Path)
 	}
 
+	policy, err := cfg.Access.Policy()
+	if err != nil {
+		return err
+	}
+	if !policy.HasAdmin() {
+		log.Warn("No admin is configured (access.admin_keys, access.admin_addrs): everyone is anonymous")
+	}
+
 	s, err := server.New(server.Options{ //nolint:contextcheck // each session runs in its own SSH session context
 		Addr:        cfg.Server.Addr(),
 		HostKeyPath: cfg.Server.HostKey,
@@ -103,6 +111,7 @@ func run(ctx context.Context, cfg config.Config) error {
 		MaxConns:         cfg.Server.MaxConnections,
 		MaxConnsPerAddr:  cfg.Server.MaxConnectionsPerIP,
 		IdleTimeout:      time.Duration(cfg.Server.IdleTimeout),
+		Access:           policy,
 		// Every session may change the catalog: there is no access
 		// control yet.
 		Manage: repos.New(svc, fs),

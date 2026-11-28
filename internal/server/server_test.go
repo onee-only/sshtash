@@ -112,15 +112,31 @@ func serve(t *testing.T, opts Options) *fixture {
 	return &fixture{srv: srv, addr: l.Addr().String()}
 }
 
-// session opens an SSH session as an anonymous client, on a connection of
-// its own.
-func (f *fixture) session(t *testing.T) (*gossh.Session, *gossh.Client) {
-	t.Helper()
-	client, err := gossh.Dial("tcp", f.addr, &gossh.ClientConfig{
+// anonymous is how a client without a key authenticates: by
+// keyboard-interactive authentication, which asks nothing.
+var anonymous = gossh.KeyboardInteractive(func(string, string, []string, []bool) ([]string, error) {
+	return nil, nil
+})
+
+// dial connects to the server authenticating with auth, anonymously when
+// none is given; or fails.
+func (f *fixture) dial(auth ...gossh.AuthMethod) (*gossh.Client, error) {
+	if len(auth) == 0 {
+		auth = []gossh.AuthMethod{anonymous}
+	}
+	return gossh.Dial("tcp", f.addr, &gossh.ClientConfig{
 		User:            "test",
+		Auth:            auth,
 		HostKeyCallback: gossh.InsecureIgnoreHostKey(), //nolint:gosec // a test server's fresh key
 		Timeout:         5 * time.Second,
 	})
+}
+
+// session opens an SSH session on a connection of its own, authenticating
+// with auth (see dial).
+func (f *fixture) session(t *testing.T, auth ...gossh.AuthMethod) (*gossh.Session, *gossh.Client) {
+	t.Helper()
+	client, err := f.dial(auth...)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -159,7 +175,7 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-// openTUI starts the TUI in a 120x40 terminal.
+// openTUI starts the TUI in a 120x40 terminal, as an anonymous client.
 func (f *fixture) openTUI(t *testing.T) (*gossh.Session, *gossh.Client, *terminal) {
 	t.Helper()
 	sess, client := f.session(t)
@@ -436,10 +452,17 @@ func TestShutdownTimesOut(t *testing.T) {
 	}
 }
 
-// run runs cmd in a session without a terminal, with stdin as its input.
+// run runs cmd in a session without a terminal, with stdin as its input, as
+// an anonymous client.
 func (f *fixture) run(t *testing.T, cmd, stdin string) (stdout, stderr string, status int) {
 	t.Helper()
-	sess, _ := f.session(t)
+	return f.runAs(t, anonymous, cmd, stdin)
+}
+
+// runAs is run authenticating with auth.
+func (f *fixture) runAs(t *testing.T, auth gossh.AuthMethod, cmd, stdin string) (stdout, stderr string, status int) {
+	t.Helper()
+	sess, _ := f.session(t, auth)
 	var out, errOut bytes.Buffer
 	sess.Stdin = strings.NewReader(stdin)
 	sess.Stdout, sess.Stderr = &out, &errOut
