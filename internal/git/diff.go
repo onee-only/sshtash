@@ -314,7 +314,7 @@ func kindOf(m filemode.FileMode) EntryKind {
 // the top of this file for how ctx is honoured: once the line diff has
 // started, it finishes.
 func (r *Repository) FileDiff(ctx context.Context, c Change, maxSize int64) (FileDiff, error) {
-	key := fmt.Sprintf("%s\x00%s\x00%d\x00%d", c.FromHash, c.ToHash, c.FromKind, c.ToKind)
+	key := fmt.Sprintf("%s\x00%s\x00%d\x00%d\x00%d", c.FromHash, c.ToHash, c.FromKind, c.ToKind, maxSize)
 	if d, ok := r.diffs.get(key); ok {
 		return d, nil
 	}

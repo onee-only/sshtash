@@ -122,6 +122,20 @@ func (r *Repository) Blob(ctx context.Context, hash string, maxSize int64) ([]by
 	if !ok {
 		return nil, fmt.Errorf("%w: malformed hash %q", ErrNotBlob, hash)
 	}
+	if maxSize > 0 {
+		// Asked first, as loading the object to learn its size would load a
+		// delta-compressed one whole.
+		size, err := r.repo.Storer.EncodedObjectSize(id)
+		if err != nil {
+			if errors.Is(err, plumbing.ErrObjectNotFound) {
+				return nil, errors.Join(ErrNotBlob, err)
+			}
+			return nil, err
+		}
+		if size > maxSize {
+			return nil, fmt.Errorf("%w: blob %s is %d bytes (limit %d)", ErrTooLarge, hash, size, maxSize)
+		}
+	}
 	blob, err := r.repo.BlobObject(id)
 	if err != nil {
 		if errors.Is(err, plumbing.ErrObjectNotFound) {
@@ -143,7 +157,7 @@ func (r *Repository) Blob(ctx context.Context, hash string, maxSize int64) ([]by
 	if maxSize > 0 {
 		// The header size was checked above; the limit also guards against
 		// an object whose content is longer than its header claims.
-		src = io.LimitReader(reader, maxSize+1)
+		src = io.LimitReader(src, maxSize+1)
 	}
 	content, err := io.ReadAll(src)
 	if err != nil {
@@ -188,8 +202,8 @@ func joinTreePath(base, name string) string {
 // group sorted by name.
 func sortEntries(entries []TreeEntry) {
 	sort.Slice(entries, func(i, j int) bool {
-		if entries[i].Kind != entries[j].Kind {
-			return entries[i].Kind == EntryDir
+		if a, b := entries[i].Kind == EntryDir, entries[j].Kind == EntryDir; a != b {
+			return a
 		}
 		return entries[i].Name < entries[j].Name
 	})

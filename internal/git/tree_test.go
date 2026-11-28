@@ -4,7 +4,10 @@
 package git
 
 import (
+	"context"
 	"errors"
+	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"github.com/go-git/go-billy/v6/memfs"
@@ -125,8 +128,10 @@ func TestBlobNotBlob(t *testing.T) {
 		"missing":   "0123456789abcdef0123456789abcdef01234567",
 		"directory": entryHash(t, r, "internal", "db"), // a tree, not a blob
 	} {
-		if _, err := r.Blob(t.Context(), hash, 0); !errors.Is(err, ErrNotBlob) {
-			t.Errorf("Blob(%s) error = %v, want ErrNotBlob", name, err)
+		for _, limit := range []int64{0, 1 << 20} {
+			if _, err := r.Blob(t.Context(), hash, limit); !errors.Is(err, ErrNotBlob) {
+				t.Errorf("Blob(%s, limit %d) error = %v, want ErrNotBlob", name, limit, err)
+			}
 		}
 	}
 }
@@ -198,5 +203,56 @@ func TestTreeEntryKinds(t *testing.T) {
 	}
 	if string(target) != "src/main.go" {
 		t.Errorf("symlink target = %q, want %q", target, "src/main.go")
+	}
+}
+
+// laterCtx is a context that is done from its after+1th Err on: one that
+// ends while the work it is given is under way.
+type laterCtx struct {
+	context.Context
+	after int
+	calls *int
+}
+
+func (c laterCtx) Err() error {
+	*c.calls++
+	if *c.calls > c.after {
+		return context.Canceled
+	}
+	return nil
+}
+
+// TestBlobCancelledWhileRead checks a read stops once its context is done,
+// with a size limit as without.
+func TestBlobCancelledWhileRead(t *testing.T) {
+	r := openFileTree(t)
+	hash := entryHash(t, r, "", "go.mod")
+	for _, limit := range []int64{0, 1024} {
+		ctx := laterCtx{Context: t.Context(), after: 1, calls: new(int)}
+		if _, err := r.Blob(ctx, hash, limit); !errors.Is(err, context.Canceled) {
+			t.Errorf("limit %d: Blob = %v, want context.Canceled", limit, err)
+		}
+	}
+}
+
+// TestSortEntries checks a listing comes out in order whatever order it
+// was in and however its kinds mix: directories first, then everything
+// else, by name.
+func TestSortEntries(t *testing.T) {
+	want := []TreeEntry{
+		{Name: "a", Kind: EntryDir}, {Name: "m", Kind: EntryDir},
+		{Name: "b", Kind: EntrySymlink}, {Name: "c", Kind: EntryFile}, {Name: "d", Kind: EntrySubmodule},
+		{Name: "e", Kind: EntryFile}, {Name: "f", Kind: EntrySymlink}, {Name: "g", Kind: EntryFile},
+		{Name: "h", Kind: EntrySubmodule}, {Name: "i", Kind: EntryFile}, {Name: "j", Kind: EntrySymlink},
+		{Name: "k", Kind: EntryFile}, {Name: "l", Kind: EntryFile}, {Name: "n", Kind: EntrySymlink},
+	}
+	rng := rand.New(rand.NewPCG(1, 2))
+	for range 200 {
+		got := slices.Clone(want)
+		rng.Shuffle(len(got), func(i, j int) { got[i], got[j] = got[j], got[i] })
+		sortEntries(got)
+		if !slices.Equal(got, want) {
+			t.Fatalf("sorted to %v", names(got))
+		}
 	}
 }

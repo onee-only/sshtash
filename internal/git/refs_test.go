@@ -175,6 +175,27 @@ func TestHeadRef(t *testing.T) {
 	}
 }
 
+// TestHeadRefDetached checks a detached HEAD is the commit it is at.
+func TestHeadRefDetached(t *testing.T) {
+	fs := memfs.New()
+	b := git_util.Branched(fs, "repo")
+	if err := b.Err(); err != nil {
+		t.Fatalf("Branched: %v", err)
+	}
+	head := b.Head()
+	if err := b.Repository().Storer.SetReference(plumbing.NewHashReference(plumbing.HEAD, head)); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Open(fs, "repo")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	ref, err := r.HeadRef(t.Context())
+	if want := CommitRef(head.String()); err != nil || ref != want {
+		t.Errorf("HeadRef = %+v, %v; want %+v", ref, err, want)
+	}
+}
+
 func TestHeadRefEmptyRepo(t *testing.T) {
 	fs := memfs.New()
 	if err := git_util.InitEmptyRepo(fs, "repo"); err != nil {

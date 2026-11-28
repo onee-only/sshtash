@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-git/go-billy/v6"
 	"github.com/go-git/go-billy/v6/memfs"
 	"github.com/go-git/go-billy/v6/osfs"
 	"github.com/go-git/go-billy/v6/util"
@@ -72,6 +73,41 @@ func TestInitRefusesExisting(t *testing.T) {
 	}
 	if entries, _ := fs.ReadDir("dir"); len(entries) != 0 {
 		t.Errorf("dir holds %d entries, want it untouched", len(entries))
+	}
+}
+
+// readOnly is a filesystem whose directories can be made, but whose files
+// cannot be written.
+type readOnly struct{ billy.Filesystem }
+
+func (r readOnly) OpenFile(name string, flag int, perm os.FileMode) (billy.File, error) {
+	if flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE) != 0 {
+		return nil, os.ErrPermission
+	}
+	return r.Filesystem.OpenFile(name, flag, perm)
+}
+
+func (r readOnly) Create(name string) (billy.File, error) { return nil, os.ErrPermission }
+
+func (r readOnly) TempFile(string, string) (billy.File, error) { return nil, os.ErrPermission }
+
+func (r readOnly) Chroot(path string) (billy.Filesystem, error) {
+	fs, err := r.Filesystem.Chroot(path)
+	return readOnly{fs}, err
+}
+
+// TestInitFailsClean checks Init leaves nothing behind when the repository
+// cannot be made, so its path is free again.
+func TestInitFailsClean(t *testing.T) {
+	fs := memfs.New()
+	if err := Init(readOnly{fs}, "repos/new.git"); err == nil || errors.Is(err, ErrExists) {
+		t.Fatalf("Init on a read-only filesystem: %v", err)
+	}
+	if _, err := fs.Lstat("repos/new.git"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("left behind: %v", err)
+	}
+	if err := Init(fs, "repos/new.git"); err != nil {
+		t.Errorf("Init after: %v", err)
 	}
 }
 

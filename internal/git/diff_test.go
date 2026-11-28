@@ -195,6 +195,13 @@ func TestFileDiffCachedAndCancelled(t *testing.T) {
 	if err != nil || &again.Hunks[0] != &first.Hunks[0] {
 		t.Errorf("second FileDiff = %v; want the cached diff", err)
 	}
+	// What was diffed without a limit is not what is diffed with one.
+	if d, err := r.FileDiff(context.Background(), poem, 1); err != nil || !d.TooLarge {
+		t.Errorf("FileDiff limited to a byte = %+v, %v; want it TooLarge", d, err)
+	}
+	if d, _ := r.FileDiff(context.Background(), poem, 0); d.TooLarge {
+		t.Error("the TooLarge diff was kept for the unlimited one")
+	}
 }
 
 // TestHunksMerge checks changes closer than twice the context share a hunk,

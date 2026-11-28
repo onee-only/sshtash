@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/go-git/go-billy/v6"
+	"github.com/go-git/go-billy/v6/util"
 	gogit "github.com/go-git/go-git/v6"
 	"github.com/go-git/go-git/v6/plumbing"
 	"github.com/go-git/go-git/v6/plumbing/cache"
@@ -33,13 +34,22 @@ func Init(fsys billy.Filesystem, rel string) error {
 	if err := fsys.MkdirAll(rel, 0o755); err != nil {
 		return fmt.Errorf("git: init %s: %w", rel, err)
 	}
-	dir, err := fsys.Chroot(rel)
-	if err != nil {
-		return fmt.Errorf("git: init %s: %w", rel, err)
-	}
-	storer := filesystem.NewStorage(dir, cache.NewObjectLRUDefault())
-	if _, err := gogit.Init(storer, gogit.WithDefaultBranch(plumbing.NewBranchReferenceName(DefaultBranch))); err != nil {
+	if err := initIn(fsys, rel); err != nil {
+		// What was made of it is not a repository: it goes, so the path is
+		// free again.
+		_ = util.RemoveAll(fsys, rel)
 		return fmt.Errorf("git: init %s: %w", rel, err)
 	}
 	return nil
+}
+
+// initIn initialises the repository in the directory rel, made already.
+func initIn(fsys billy.Filesystem, rel string) error {
+	dir, err := fsys.Chroot(rel)
+	if err != nil {
+		return err
+	}
+	storer := filesystem.NewStorage(dir, cache.NewObjectLRUDefault())
+	_, err = gogit.Init(storer, gogit.WithDefaultBranch(plumbing.NewBranchReferenceName(DefaultBranch)))
+	return err
 }

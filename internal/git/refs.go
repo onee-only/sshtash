@@ -52,9 +52,10 @@ type Ref struct {
 	Hash string
 }
 
-// HeadRef returns the branch HEAD points at. HEAD is never detached, since
-// only this program writes to the repositories. The hash is not peeled or
-// checked; resolve the ref with Commit. It returns ErrNoHead when HEAD names a
+// HeadRef returns the branch HEAD points at, or the commit, as a RefCommit,
+// when HEAD is detached: never in a repository sshtash made, but in one
+// brought from elsewhere. The hash is not peeled or checked; resolve the ref
+// with Commit. It returns ErrNoHead when HEAD names a
 // branch that does not exist, which is the normal state of a repository
 // nothing has been pushed to yet; any other error means the repository could
 // not be read.
@@ -68,6 +69,9 @@ func (r *Repository) HeadRef(ctx context.Context) (Ref, error) {
 	}
 	if err != nil {
 		return Ref{}, err
+	}
+	if head.Name() == plumbing.HEAD {
+		return CommitRef(head.Hash().String()), nil
 	}
 	return refOf(head, RefBranch), nil
 }
