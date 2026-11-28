@@ -17,6 +17,10 @@
 //	[storage]
 //	data = "/var/lib/sshtash"
 //
+//	[access]
+//	admin_keys = ["ssh-ed25519 AAAA... laptop"]
+//	admin_addrs = ["127.0.0.1", "192.168.0.0/24"]
+//
 // Every key is optional: one left out, or set empty, takes its default
 // (Default). A key the file has that sshtash does not know is an error, so a
 // misspelt one is not silently ignored. Relative paths in the file are
@@ -37,12 +41,15 @@ import (
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/onee-only/sshtash/internal/access"
 )
 
 // Config is the whole configuration.
 type Config struct {
 	Server  Server  `toml:"server"`
 	Storage Storage `toml:"storage"`
+	Access  Access  `toml:"access"`
 }
 
 // Server configures "sshtash serve".
@@ -81,6 +88,28 @@ type Storage struct {
 	// (repos/) are kept in. Empty, fixture repositories are served from
 	// memory, and every change is lost on exit.
 	Data string `toml:"data"`
+}
+
+// Access is who the admin is, for "sshtash serve" (see internal/access):
+// whoever authenticates with one of AdminKeys, or connects from one of
+// AdminAddrs. Everyone else may only read public repositories. With neither
+// set, nobody is the admin.
+type Access struct {
+	// AdminKeys are the admin's public keys, each a line of an
+	// authorized_keys file.
+	AdminKeys []string `toml:"admin_keys"`
+	// AdminAddrs are the addresses the admin connects from, each an IP
+	// address or a CIDR prefix.
+	AdminAddrs []string `toml:"admin_addrs"`
+}
+
+// Policy is the access policy a reads.
+func (a Access) Policy() (*access.Policy, error) {
+	p, err := access.New(a.AdminKeys, a.AdminAddrs)
+	if err != nil {
+		return nil, fmt.Errorf("config: access.%w", err)
+	}
+	return p, nil
 }
 
 // Duration is a time.Duration written as time.ParseDuration reads it:
@@ -211,6 +240,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("config: server.max_connections_per_ip %d is not positive", s.MaxConnectionsPerIP)
 	case s.IdleTimeout <= 0:
 		return fmt.Errorf("config: server.idle_timeout %v is not positive", time.Duration(s.IdleTimeout))
+	}
+	if _, err := c.Access.Policy(); err != nil {
+		return err
 	}
 	if s.PublicAddr != "" {
 		host, port, err := net.SplitHostPort(s.PublicAddr)

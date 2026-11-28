@@ -4,10 +4,13 @@
 package serve_test
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -86,7 +89,7 @@ func TestConfigFromEnv(t *testing.T) {
 	if c, err := configured(t, "--config", file(t, "[server]\nport = 4444\n")); err != nil || c.Server.Port != 4444 {
 		t.Errorf("--config over %s: %+v, %v", conf.Env, c, err)
 	}
-	if c, err := configured(t, "--config", ""); err != nil || c != config.Default() {
+	if c, err := configured(t, "--config", ""); err != nil || !reflect.DeepEqual(c, config.Default()) {
 		t.Errorf("--config \"\": %+v, %v; want the defaults", c, err)
 	}
 	if _, err := configured(t, "--port", "0"); err == nil || !strings.Contains(err.Error(), "server.port") {
@@ -95,5 +98,39 @@ func TestConfigFromEnv(t *testing.T) {
 	t.Setenv(conf.Env, file(t, "[server]\nprot = 1\n"))
 	if _, err := configured(t); err == nil {
 		t.Error("a bad file named by the environment was taken")
+	}
+}
+
+// TestFileOnly checks what only the file sets reaches serve: the timeouts,
+// the connection limits and who the admin is; and that an admin key that is
+// not one is refused.
+func TestFileOnly(t *testing.T) {
+	t.Setenv(conf.Env, "")
+	path := file(t, `
+[server]
+handshake_timeout = "3s"
+idle_timeout = "5m"
+max_connections = 7
+max_connections_per_ip = 2
+[access]
+admin_addrs = ["10.0.0.0/8"]
+`)
+	c, err := configured(t, "--config", path, "--port", "3333")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.Server
+	if s.HandshakeTimeout != config.Duration(3*time.Second) || s.IdleTimeout != config.Duration(5*time.Minute) ||
+		s.MaxConnections != 7 || s.MaxConnectionsPerIP != 2 {
+		t.Errorf("server: %+v", s)
+	}
+	policy, err := c.Access.Policy()
+	if err != nil || !policy.AdminAddr(netip.MustParseAddr("10.1.2.3")) || policy.AdminAddr(netip.MustParseAddr("192.0.2.1")) {
+		t.Errorf("access: %+v, %v", c.Access, err)
+	}
+
+	bad := file(t, "[access]\nadmin_keys = [\"ssh-ed25519 nope\"]\n")
+	if _, err := configured(t, "--config", bad); err == nil || !strings.Contains(err.Error(), "access.admin_keys[0]") {
+		t.Errorf("a bad admin key: %v", err)
 	}
 }

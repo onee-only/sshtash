@@ -35,3 +35,21 @@ idle_timeout = "30m"
 # Left out, fixture repositories are served from memory and every change
 # is lost on exit.
 # data = "/var/lib/sshtash"
+
+[access]
+# Who the admin is: whoever authenticates with one of admin_keys, or
+# connects from one of admin_addrs. The admin may create, change, delete
+# and push to repositories, and sees the private ones; everyone else may
+# only read the public ones. Left out, nobody is the admin.
+#
+# The admin's public keys, each as a line of an authorized_keys file. A
+# client offers its keys in turn and is let in with the first it has: if
+# that is not an admin key, it is anonymous. Pick the admin key for this
+# server with IdentityFile and IdentitiesOnly in ~/.ssh/config.
+# admin_keys = ["ssh-ed25519 AAAA... laptop"]
+#
+# Addresses the admin connects from, each an IP address or a CIDR prefix:
+# a client from one is the admin, whatever key it has, or none. Behind a
+# proxy, or Docker's port forwarding, every client seems to connect from
+# the proxy's address: do not list it.
+# admin_addrs = ["127.0.0.1", "::1", "192.168.0.0/24"]

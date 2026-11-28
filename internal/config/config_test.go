@@ -6,6 +6,7 @@ package config_test
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ func write(t *testing.T, body string) string {
 // TestLoad checks every key is read, and relative paths are taken from the
 // file's directory.
 func TestLoad(t *testing.T) {
+	key := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 	path := write(t, `
 [server]
 host = "0.0.0.0"
@@ -41,6 +43,10 @@ idle_timeout = "1h"
 
 [storage]
 data = "data"
+
+[access]
+admin_keys = ["`+key+` laptop"]
+admin_addrs = ["127.0.0.1", "192.168.0.0/24"]
 `)
 	c, err := config.Load(path)
 	if err != nil {
@@ -60,8 +66,12 @@ data = "data"
 			IdleTimeout:         config.Duration(time.Hour),
 		},
 		Storage: config.Storage{Data: filepath.Join(dir, "data")},
+		Access: config.Access{
+			AdminKeys:  []string{key + " laptop"},
+			AdminAddrs: []string{"127.0.0.1", "192.168.0.0/24"},
+		},
 	}
-	if c != want {
+	if !reflect.DeepEqual(c, want) {
 		t.Errorf("Load =\n%+v\nwant\n%+v", c, want)
 	}
 	if got := c.Server.Addr(); got != "0.0.0.0:2222" {
@@ -80,7 +90,7 @@ func TestLoadDefaults(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Load(%q): %v", body, err)
 		}
-		if c != config.Default() {
+		if !reflect.DeepEqual(c, config.Default()) {
 			t.Errorf("Load(%q) = %+v, want the defaults %+v", body, c, config.Default())
 		}
 	}
@@ -115,6 +125,9 @@ func TestLoadRefuses(t *testing.T) {
 		{"[server]\npublic_addr = \"example.com\"\n", "public_addr"},
 		{"[server]\npublic_addr = \":22\"\n", "public_addr"},
 		{"[server]\npublic_addr = \"example.com:ssh\"\n", "public_addr"},
+		{"[access]\nadmin_keys = [\"ssh-rsa nope\"]\n", "access.admin_keys[0]"},
+		{"[access]\nadmin_addrs = [\"10.0.0.1\", \"example.com\"]\n", "access.admin_addrs[1]"},
+		{"[access]\nadmin_addrs = \"10.0.0.1\"\n", "sshtash.toml:2"},
 		{"not toml", "sshtash.toml:1"},
 	} {
 		_, err := config.Load(write(t, c.body))
@@ -154,7 +167,7 @@ func TestExample(t *testing.T) {
 	}
 	want := config.Default()
 	want.Server.HostKey = filepath.Join(filepath.Dir(path), want.Server.HostKey)
-	if c != want {
+	if !reflect.DeepEqual(c, want) {
 		t.Errorf("the example says\n%+v\nwant the defaults\n%+v", c, want)
 	}
 }
