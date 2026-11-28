@@ -10,6 +10,8 @@
 //	public_addr = "git.example.com:22"
 //	shutdown_timeout = "30s"
 //	handshake_timeout = "10s"
+//	max_connections = 64
+//	max_connections_per_ip = 16
 //
 //	[storage]
 //	data = "/var/lib/sshtash"
@@ -61,6 +63,11 @@ type Server struct {
 	// HandshakeTimeout is how long a client is given to connect: to finish
 	// the SSH handshake and authenticate. One that takes longer is cut.
 	HandshakeTimeout Duration `toml:"handshake_timeout"`
+	// MaxConnections is how many connections may be open at once, and
+	// MaxConnectionsPerIP how many from one IP address. A connection over
+	// either is closed at once.
+	MaxConnections      int `toml:"max_connections"`
+	MaxConnectionsPerIP int `toml:"max_connections_per_ip"`
 }
 
 // Storage configures where repositories are kept, for "sshtash serve" and
@@ -90,11 +97,13 @@ func (d *Duration) UnmarshalText(text []byte) error {
 func Default() Config {
 	return Config{
 		Server: Server{
-			Host:             "localhost",
-			Port:             23234,
-			HostKey:          ".ssh/id_ed25519",
-			ShutdownTimeout:  Duration(30 * time.Second),
-			HandshakeTimeout: Duration(10 * time.Second),
+			Host:                "localhost",
+			Port:                23234,
+			HostKey:             ".ssh/id_ed25519",
+			ShutdownTimeout:     Duration(30 * time.Second),
+			HandshakeTimeout:    Duration(10 * time.Second),
+			MaxConnections:      64,
+			MaxConnectionsPerIP: 16,
 		},
 	}
 }
@@ -167,6 +176,12 @@ func (c Config) withDefaults() Config {
 	if c.Server.HandshakeTimeout == 0 {
 		c.Server.HandshakeTimeout = d.Server.HandshakeTimeout
 	}
+	if c.Server.MaxConnections == 0 {
+		c.Server.MaxConnections = d.Server.MaxConnections
+	}
+	if c.Server.MaxConnectionsPerIP == 0 {
+		c.Server.MaxConnectionsPerIP = d.Server.MaxConnectionsPerIP
+	}
 	return c
 }
 
@@ -182,6 +197,10 @@ func (c Config) Validate() error {
 		return fmt.Errorf("config: server.shutdown_timeout %v is not positive", time.Duration(s.ShutdownTimeout))
 	case s.HandshakeTimeout <= 0:
 		return fmt.Errorf("config: server.handshake_timeout %v is not positive", time.Duration(s.HandshakeTimeout))
+	case s.MaxConnections < 1:
+		return fmt.Errorf("config: server.max_connections %d is not positive", s.MaxConnections)
+	case s.MaxConnectionsPerIP < 1:
+		return fmt.Errorf("config: server.max_connections_per_ip %d is not positive", s.MaxConnectionsPerIP)
 	}
 	if s.PublicAddr != "" {
 		host, port, err := net.SplitHostPort(s.PublicAddr)

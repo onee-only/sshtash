@@ -35,6 +35,8 @@ host_key = "keys/host"
 public_addr = "git.example.com:22"
 shutdown_timeout = "1m30s"
 handshake_timeout = "5s"
+max_connections = 10
+max_connections_per_ip = 2
 
 [storage]
 data = "data"
@@ -46,12 +48,14 @@ data = "data"
 	dir := filepath.Dir(path)
 	want := config.Config{
 		Server: config.Server{
-			Host:             "0.0.0.0",
-			Port:             2222,
-			HostKey:          filepath.Join(dir, "keys/host"),
-			PublicAddr:       "git.example.com:22",
-			ShutdownTimeout:  config.Duration(90 * time.Second),
-			HandshakeTimeout: config.Duration(5 * time.Second),
+			Host:                "0.0.0.0",
+			Port:                2222,
+			HostKey:             filepath.Join(dir, "keys/host"),
+			PublicAddr:          "git.example.com:22",
+			ShutdownTimeout:     config.Duration(90 * time.Second),
+			HandshakeTimeout:    config.Duration(5 * time.Second),
+			MaxConnections:      10,
+			MaxConnectionsPerIP: 2,
 		},
 		Storage: config.Storage{Data: filepath.Join(dir, "data")},
 	}
@@ -103,6 +107,8 @@ func TestLoadRefuses(t *testing.T) {
 		{"[server]\nshutdown_timeout = \"soon\"\n", "soon"},
 		{"[server]\nshutdown_timeout = \"-1s\"\n", "shutdown_timeout"},
 		{"[server]\nhandshake_timeout = \"-1s\"\n", "handshake_timeout"},
+		{"[server]\nmax_connections = -1\n", "server.max_connections -1"},
+		{"[server]\nmax_connections_per_ip = -1\n", "server.max_connections_per_ip -1"},
 		{"[server]\npublic_addr = \"example.com\"\n", "public_addr"},
 		{"[server]\npublic_addr = \":22\"\n", "public_addr"},
 		{"[server]\npublic_addr = \"example.com:ssh\"\n", "public_addr"},

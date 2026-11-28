@@ -41,6 +41,10 @@ type Options struct {
 	// HandshakeTimeout is how long a client is given to finish the SSH
 	// handshake; zero gives it forever.
 	HandshakeTimeout time.Duration
+	// MaxConns is how many connections may be open at once, and
+	// MaxConnsPerAddr how many from one IP address; zero is no limit. A
+	// connection over either is closed as it is accepted.
+	MaxConns, MaxConnsPerAddr int
 
 	// Repos is the catalog, shared by every session. A repository is
 	// reachable only under its catalog Name.
@@ -74,6 +78,9 @@ func New(opts Options) (*Server, error) {
 		func(srv *ssh.Server) error {
 			srv.HandshakeTimeout = opts.HandshakeTimeout
 			srv.ConnectionFailedCallback = connectionFailed
+			if opts.MaxConns > 0 || opts.MaxConnsPerAddr > 0 {
+				srv.ConnCallback = newConnLimit(opts.MaxConns, opts.MaxConnsPerAddr).accept
+			}
 			return nil
 		},
 		wish.WithMiddleware(

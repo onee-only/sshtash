@@ -21,6 +21,11 @@ shutdown_timeout = "30s"
 # How long a client is given to connect and authenticate before it is cut.
 handshake_timeout = "10s"
 
+# How many connections may be open at once, in all and from one IP
+# address. One over either is closed at once.
+max_connections = 64
+max_connections_per_ip = 16
+
 [storage]
 # Where the catalog (sshtash.db) and the repositories (repos/) are kept.
 # Left out, fixture repositories are served from memory and every change
