@@ -152,14 +152,61 @@ func TestValidate(t *testing.T) {
 		t.Errorf("the defaults: %v", err)
 	}
 	c := config.Default()
-	c.Server.HostKey = ""
-	if err := c.Validate(); err == nil {
-		t.Error("no host key validated")
-	}
-	c = config.Default()
 	c.Server.ShutdownTimeout = 0
 	if err := c.Validate(); err == nil {
 		t.Error("no shutdown timeout validated")
+	}
+}
+
+// TestLimitsZero checks a limit set to zero is no limit, while one left out
+// is its default; and that the limit per address may not be over the one
+// in all.
+func TestLimitsZero(t *testing.T) {
+	c, err := config.Load(write(t, "[server]\nmax_connections = 0\nmax_connections_per_ip = 0\nmax_sessions_per_connection = 0\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := c.Server; s.MaxConnections != 0 || s.MaxConnectionsPerIP != 0 || s.MaxSessionsPerConnection != 0 {
+		t.Errorf("set to 0: %+v", s)
+	}
+	c, err = config.Load(write(t, "[server]\nmax_connections = 0\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := config.Default().Server; c.Server.MaxConnectionsPerIP != d.MaxConnectionsPerIP || c.Server.MaxSessionsPerConnection != d.MaxSessionsPerConnection {
+		t.Errorf("left out: %+v", c.Server)
+	}
+	if _, err := config.Load(write(t, "[server]\nmax_connections = 4\nmax_connections_per_ip = 5\n")); err == nil || !strings.Contains(err.Error(), "over server.max_connections") {
+		t.Errorf("per address over all: %v", err)
+	}
+	if _, err := config.Load(write(t, "[server]\nmax_connections = 0\nmax_connections_per_ip = 5\n")); err != nil {
+		t.Errorf("per address under no limit: %v", err)
+	}
+}
+
+// TestHostKeyPath checks the host key is the one set, else in the data
+// directory, else under .ssh.
+func TestHostKeyPath(t *testing.T) {
+	c := config.Default()
+	if got := c.HostKeyPath(); got != filepath.Join(".ssh", "id_ed25519") {
+		t.Errorf("without data: %s", got)
+	}
+	c.Storage.Data = "/srv/sshtash"
+	if got := c.HostKeyPath(); got != "/srv/sshtash/host_ed25519" {
+		t.Errorf("with data: %s", got)
+	}
+	c.Server.HostKey = "/etc/key"
+	if got := c.HostKeyPath(); got != "/etc/key" {
+		t.Errorf("set: %s", got)
+	}
+}
+
+// TestListensEverywhere checks which hosts are every address.
+func TestListensEverywhere(t *testing.T) {
+	for host, want := range map[string]bool{"0.0.0.0": true, "::": true, "": true, "localhost": false, "127.0.0.1": false, "git.example.com": false} {
+		if got := (config.Server{Host: host}).ListensEverywhere(); got != want {
+			t.Errorf("%q: %v, want %v", host, got, want)
+		}
 	}
 }
 
@@ -171,9 +218,7 @@ func TestExample(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	want := config.Default()
-	want.Server.HostKey = filepath.Join(filepath.Dir(path), want.Server.HostKey)
-	if !reflect.DeepEqual(c, want) {
+	if want := config.Default(); !reflect.DeepEqual(c, want) {
 		t.Errorf("the example says\n%+v\nwant the defaults\n%+v", c, want)
 	}
 }

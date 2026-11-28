@@ -43,7 +43,7 @@ func NewCmd() *cobra.Command {
 	f := cmd.Flags()
 	f.String("host", d.Server.Host, "host to listen on")
 	f.Int("port", d.Server.Port, "port to listen on")
-	f.String("host-key", d.Server.HostKey, "path to the SSH host key")
+	f.String("host-key", "", "path to the SSH host key, created if missing (default: host_ed25519 in the data directory, or .ssh/id_ed25519 without one)")
 	f.String("public-addr", "", "host:port clients reach the server at, for clone addresses (default: where it listens)")
 	f.String("data", "", storage.FlagUsage)
 	return cmd
@@ -101,13 +101,17 @@ func run(ctx context.Context, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	if cfg.Server.ListensEverywhere() && cfg.Server.PublicAddr == "" {
+		log.Warn("Listening on every address without server.public_addr: the clone addresses shown name "+cfg.Server.Addr()+", which clients cannot reach",
+			"host", cfg.Server.Host)
+	}
 	if !policy.HasAdmin() {
 		log.Warn("No admin is configured (access.admin_keys, access.admin_addrs): everyone is anonymous")
 	}
 
 	s, err := server.New(server.Options{ //nolint:contextcheck // each session runs in its own SSH session context
 		Addr:        cfg.Server.Addr(),
-		HostKeyPath: cfg.Server.HostKey,
+		HostKeyPath: cfg.HostKeyPath(),
 		CloneAddr:   cfg.Server.CloneAddr(),
 		Repos:       svc,
 		Pool:        pool,
@@ -146,14 +150,21 @@ func run(ctx context.Context, cfg config.Config) error {
 	case <-done:
 	case <-ctx.Done():
 	}
+	// Another interrupt now ends the process at once, as one does.
+	signal.Stop(done)
 
-	log.Info("Stopping SSH server")
+	log.Info("Stopping SSH server", "timeout", time.Duration(cfg.Server.ShutdownTimeout))
 	// A fresh context is intentional: the incoming ctx may already be
 	// cancelled (that is often what triggered shutdown), but we still want to
 	// give in-flight sessions a bounded window to drain.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.Server.ShutdownTimeout))
 	defer cancel()
-	if err := s.Shutdown(shutdownCtx); err != nil && !errors.Is(err, ssh.ErrServerClosed) { //nolint:contextcheck
+	err = s.Shutdown(shutdownCtx) //nolint:contextcheck
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		// Stopped all the same: what was cut is the clients'.
+		log.Warn("Sessions still open after the shutdown timeout were cut")
+	case err != nil && !errors.Is(err, ssh.ErrServerClosed):
 		return err
 	}
 	return nil

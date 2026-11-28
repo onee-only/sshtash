@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"charm.land/log/v2"
@@ -48,6 +49,9 @@ type gitServer struct {
 	// idle is how long a command may go without data before it is ended
 	// (see gitWatch); zero leaves it.
 	idle time.Duration
+	// running counts the commands being served, so that the server can
+	// wait for them to be done with the catalog (see Server.Shutdown).
+	running sync.WaitGroup
 }
 
 // errNotFound is what a client is told of a repository it cannot have, so it
@@ -57,6 +61,8 @@ var errNotFound = errors.New("repository not found")
 
 // serve runs the git command cmd. Its error is what the client is told.
 func (g *gitServer) serve(sess ssh.Session, cmd []string) error {
+	g.running.Add(1)
+	defer g.running.Done()
 	var push bool
 	switch cmd[0] {
 	case "git-upload-pack":

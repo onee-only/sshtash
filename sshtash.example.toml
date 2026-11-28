@@ -8,8 +8,10 @@
 host = "localhost"
 port = 23234
 
-# The server's private key, created there if missing.
-host_key = ".ssh/id_ed25519"
+# The server's private key, created there if missing. Left out, it is
+# host_ed25519 in the data directory below, or, without one, .ssh/id_ed25519
+# where sshtash runs.
+# host_key = "keys/host_ed25519"
 
 # How clients reach the server, as host:port, for the clone addresses
 # shown. Left out, it is host:port above.
@@ -24,12 +26,13 @@ handshake_timeout = "10s"
 
 # How many connections may be open at once, in all and from one IP address
 # (an IPv6 one counted with the rest of its /64). One over either is closed
-# at once. Connections from the admin's addresses are not counted.
+# at once; 0 is no limit. Connections from the admin's addresses are not
+# counted.
 max_connections = 64
 max_connections_per_ip = 16
 
 # How many sessions (a TUI, a git command) one connection may have open at
-# once. One more is refused.
+# once. One more is refused; 0 is no limit.
 max_sessions_per_connection = 4
 
 # How long a TUI session may go without a key pressed before it is closed.
@@ -61,5 +64,7 @@ git_idle_timeout = "1m"
 # Addresses the admin connects from, each an IP address or a CIDR prefix:
 # a client from one is the admin, whatever key it has, or none. Behind a
 # proxy, or Docker's port forwarding, every client seems to connect from
-# the proxy's address: do not list it.
+# the proxy's address: do not list it. That goes for 127.0.0.1 and ::1
+# too, behind a proxy on this machine (sslh, stunnel, an SSH tunnel,
+# cloudflared): every client would be the admin.
 # admin_addrs = ["127.0.0.1", "::1", "192.168.0.0/24"]

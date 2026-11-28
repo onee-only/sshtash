@@ -94,6 +94,10 @@ func TestNewRefuses(t *testing.T) {
 		{nil, []string{"localhost"}, "admin_addrs[0]"},
 		{nil, []string{"10.0.0.0/33"}, "admin_addrs[0]"},
 		{nil, []string{"::ffff:0.0.0.0/64"}, "wider"},
+		{nil, []string{"10.0.0.1", "0.0.0.0/0"}, "admin_addrs[1]: \"0.0.0.0/0\" is every address"},
+		{nil, []string{"::/0"}, "every address"},
+		{nil, []string{"::ffff:0:0/96"}, "every address"},
+		{nil, []string{"fe80::1%eth0"}, "zone"},
 	} {
 		if _, err := access.New(c.keys, c.addrs); err == nil || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("New(%q, %q) = %v, want an error saying %q", c.keys, c.addrs, err, c.says)

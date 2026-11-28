@@ -532,6 +532,36 @@ func TestShutdownTimesOut(t *testing.T) {
 	}
 }
 
+// TestStopWaitsForGit checks Shutdown and Close return only once the git
+// commands are done, so that the catalog they record pushes in is not
+// closed under them.
+func TestStopWaitsForGit(t *testing.T) {
+	for name, stop := range map[string]func(*Server) error{
+		"Shutdown": func(s *Server) error {
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			return s.Shutdown(ctx)
+		},
+		"Close": (*Server).Close,
+	} {
+		f := start(t)
+		f.srv.git.running.Add(1) // as a command still recording its push
+		stopped := make(chan struct{})
+		go func() { _ = stop(f.srv); close(stopped) }()
+		select {
+		case <-stopped:
+			t.Errorf("%s returned with a command running", name)
+		case <-time.After(200 * time.Millisecond):
+		}
+		f.srv.git.running.Done()
+		select {
+		case <-stopped:
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s did not return once the command was done", name)
+		}
+	}
+}
+
 // run runs cmd in a session without a terminal, with stdin as its input, as
 // an anonymous client.
 func (f *fixture) run(t *testing.T, cmd, stdin string) (stdout, stderr string, status int) {

@@ -137,3 +137,19 @@ admin_addrs = ["10.0.0.0/8"]
 		t.Errorf("a bad admin key: %v", err)
 	}
 }
+
+// TestHostKeyInData checks the host key is kept in the data directory the
+// flags name, unless one is named.
+func TestHostKeyInData(t *testing.T) {
+	t.Setenv(conf.Env, "")
+	c, err := configured(t, "--data", "/srv/data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.HostKeyPath(); got != "/srv/data/host_ed25519" {
+		t.Errorf("HostKeyPath = %s", got)
+	}
+	if c, _ = configured(t, "--data", "/srv/data", "--host-key", "k"); c.HostKeyPath() != "k" {
+		t.Errorf("named, HostKeyPath = %s", c.HostKeyPath())
+	}
+}

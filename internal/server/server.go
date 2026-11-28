@@ -147,21 +147,28 @@ func (s *Server) ListenAndServe() error { return s.ssh.ListenAndServe() }
 func (s *Server) Serve(l net.Listener) error { return s.ssh.Serve(l) }
 
 // Shutdown stops listening and ends every TUI session at once: they hold
-// nothing that would be lost. Git fetches are left to finish until ctx is
-// done; then every connection still open is closed, and ctx's error returned.
+// nothing that would be lost. Git commands are left to finish until ctx is
+// done; then every connection still open is closed, and ctx's error
+// returned. Either way, it returns once the git commands are done with the
+// catalog, so that it can be closed: a push that was cut still records
+// what it wrote.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.endTUI()
 	err := s.ssh.Shutdown(ctx)
 	if ctx.Err() != nil {
 		_ = s.ssh.Close()
 	}
+	s.git.running.Wait()
 	return err
 }
 
-// Close closes the listeners and every connection at once.
+// Close closes the listeners and every connection at once, and returns once
+// the git commands are done with the catalog, as Shutdown does.
 func (s *Server) Close() error {
 	s.endTUI()
-	return s.ssh.Close()
+	err := s.ssh.Close()
+	s.git.running.Wait()
+	return err
 }
 
 // teaHandler maps a session with a terminal to the root model. The model is

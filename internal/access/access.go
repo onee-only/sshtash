@@ -60,6 +60,10 @@ func ParseKey(line string) (gossh.PublicKey, error) {
 // ParseAddr reads an IP address ("192.0.2.1", the one address) or a CIDR
 // prefix ("192.0.2.0/24"). An IPv4 address mapped into IPv6 is taken as the
 // IPv4 one.
+//
+// A prefix of every address ("0.0.0.0/0", "::/0") is refused: it would make
+// everyone the admin. So is an address with a zone ("fe80::1%eth0"), which
+// the address would match on every interface regardless.
 func ParseAddr(s string) (netip.Prefix, error) {
 	if prefix, err := netip.ParsePrefix(s); err == nil {
 		if prefix.Addr().Is4In6() {
@@ -69,11 +73,17 @@ func ParseAddr(s string) (netip.Prefix, error) {
 			}
 			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), bits)
 		}
+		if prefix.Bits() == 0 {
+			return netip.Prefix{}, fmt.Errorf("%q is every address: everyone would be the admin", s)
+		}
 		return prefix.Masked(), nil
 	}
 	addr, err := netip.ParseAddr(s)
 	if err != nil {
 		return netip.Prefix{}, fmt.Errorf("%q is not an IP address or a CIDR prefix", s)
+	}
+	if addr.Zone() != "" {
+		return netip.Prefix{}, fmt.Errorf("%q has a zone, which is not matched: leave it out", s)
 	}
 	addr = addr.Unmap()
 	return netip.PrefixFrom(addr, addr.BitLen()), nil

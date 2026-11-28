@@ -35,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -59,7 +60,8 @@ type Server struct {
 	// Port is the port to listen on.
 	Port int `toml:"port"`
 	// HostKey is the path of the server's private key, created there if
-	// missing.
+	// missing. Empty, it is host_ed25519 in the data directory (see
+	// Config.HostKeyPath).
 	HostKey string `toml:"host_key"`
 	// PublicAddr is how clients reach the server, as host:port: the clone
 	// addresses offered are built from it. Empty, it is Host and Port, which
@@ -74,11 +76,13 @@ type Server struct {
 	HandshakeTimeout Duration `toml:"handshake_timeout"`
 	// MaxConnections is how many connections may be open at once, and
 	// MaxConnectionsPerIP how many from one IP address. A connection over
-	// either is closed at once.
+	// either is closed at once. Zero is no limit; left out of a file, each
+	// is its default.
 	MaxConnections      int `toml:"max_connections"`
 	MaxConnectionsPerIP int `toml:"max_connections_per_ip"`
 	// MaxSessionsPerConnection is how many sessions (a TUI, a git command)
-	// one connection may have open at once. One more is refused.
+	// one connection may have open at once. One more is refused. Zero is no
+	// limit, as for MaxConnections.
 	MaxSessionsPerConnection int `toml:"max_sessions_per_connection"`
 	// IdleTimeout ends a TUI session that goes this long without a key
 	// pressed.
@@ -140,7 +144,6 @@ func Default() Config {
 		Server: Server{
 			Host:                     "localhost",
 			Port:                     23234,
-			HostKey:                  ".ssh/id_ed25519",
 			ShutdownTimeout:          Duration(30 * time.Second),
 			HandshakeTimeout:         Duration(10 * time.Second),
 			MaxConnections:           64,
@@ -160,14 +163,15 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
-	var c Config
+	// Over the defaults: what the file leaves out keeps its default, and
+	// what it sets to zero, a limit, is zero.
+	c := Default()
 	dec := toml.NewDecoder(bytes.NewReader(raw)).DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
 		return Config{}, decodeError(path, err)
 	}
 
-	// The file's paths are relative to it; the defaults' are not, so they
-	// are filled in after.
+	// The file's paths are relative to it. (No default is a path.)
 	dir := filepath.Dir(path)
 	c.Server.HostKey = under(dir, c.Server.HostKey)
 	c.Storage.Data = under(dir, c.Storage.Data)
@@ -211,23 +215,11 @@ func (c Config) withDefaults() Config {
 	if c.Server.Port == 0 {
 		c.Server.Port = d.Server.Port
 	}
-	if c.Server.HostKey == "" {
-		c.Server.HostKey = d.Server.HostKey
-	}
 	if c.Server.ShutdownTimeout == 0 {
 		c.Server.ShutdownTimeout = d.Server.ShutdownTimeout
 	}
 	if c.Server.HandshakeTimeout == 0 {
 		c.Server.HandshakeTimeout = d.Server.HandshakeTimeout
-	}
-	if c.Server.MaxConnections == 0 {
-		c.Server.MaxConnections = d.Server.MaxConnections
-	}
-	if c.Server.MaxConnectionsPerIP == 0 {
-		c.Server.MaxConnectionsPerIP = d.Server.MaxConnectionsPerIP
-	}
-	if c.Server.MaxSessionsPerConnection == 0 {
-		c.Server.MaxSessionsPerConnection = d.Server.MaxSessionsPerConnection
 	}
 	if c.Server.IdleTimeout == 0 {
 		c.Server.IdleTimeout = d.Server.IdleTimeout
@@ -244,18 +236,19 @@ func (c Config) Validate() error {
 	switch {
 	case s.Port < 1 || s.Port > 65535:
 		return fmt.Errorf("config: server.port %d is not a port (1–65535)", s.Port)
-	case s.HostKey == "":
-		return errors.New("config: server.host_key is required")
 	case s.ShutdownTimeout <= 0:
 		return fmt.Errorf("config: server.shutdown_timeout %v is not positive", time.Duration(s.ShutdownTimeout))
 	case s.HandshakeTimeout <= 0:
 		return fmt.Errorf("config: server.handshake_timeout %v is not positive", time.Duration(s.HandshakeTimeout))
-	case s.MaxConnections < 1:
-		return fmt.Errorf("config: server.max_connections %d is not positive", s.MaxConnections)
-	case s.MaxConnectionsPerIP < 1:
-		return fmt.Errorf("config: server.max_connections_per_ip %d is not positive", s.MaxConnectionsPerIP)
-	case s.MaxSessionsPerConnection < 1:
-		return fmt.Errorf("config: server.max_sessions_per_connection %d is not positive", s.MaxSessionsPerConnection)
+	case s.MaxConnections < 0:
+		return fmt.Errorf("config: server.max_connections %d is negative", s.MaxConnections)
+	case s.MaxConnectionsPerIP < 0:
+		return fmt.Errorf("config: server.max_connections_per_ip %d is negative", s.MaxConnectionsPerIP)
+	case s.MaxConnections > 0 && s.MaxConnectionsPerIP > s.MaxConnections:
+		return fmt.Errorf("config: server.max_connections_per_ip %d is over server.max_connections %d",
+			s.MaxConnectionsPerIP, s.MaxConnections)
+	case s.MaxSessionsPerConnection < 0:
+		return fmt.Errorf("config: server.max_sessions_per_connection %d is negative", s.MaxSessionsPerConnection)
 	case s.IdleTimeout <= 0:
 		return fmt.Errorf("config: server.idle_timeout %v is not positive", time.Duration(s.IdleTimeout))
 	case s.GitIdleTimeout <= 0:
@@ -274,6 +267,27 @@ func (c Config) Validate() error {
 		}
 	}
 	return nil
+}
+
+// HostKeyPath is the server's private key: Server.HostKey, or else
+// host_ed25519 in the data directory, or, without one, .ssh/id_ed25519
+// where sshtash runs.
+func (c Config) HostKeyPath() string {
+	switch {
+	case c.Server.HostKey != "":
+		return c.Server.HostKey
+	case c.Storage.Data != "":
+		return filepath.Join(c.Storage.Data, "host_ed25519")
+	}
+	return filepath.Join(".ssh", "id_ed25519")
+}
+
+// ListensEverywhere reports whether the server listens on every address
+// ("0.0.0.0", "::", ""), where clients cannot be sent: the clone addresses
+// need PublicAddr then.
+func (s Server) ListensEverywhere() bool {
+	ip, err := netip.ParseAddr(s.Host)
+	return s.Host == "" || (err == nil && ip.IsUnspecified())
 }
 
 // Addr is the address the server listens on, as host:port.
