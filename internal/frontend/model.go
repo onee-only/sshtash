@@ -38,6 +38,9 @@ type Options struct {
 	// so the frontend depends only on the service, not on how repository
 	// metadata is stored.
 	Repos *metadata.Service
+	// Private lists the private repositories too: for the admin. Without
+	// it, only the public ones are listed, and so can be opened.
+	Private bool
 
 	// Open opens the git reader for a selected repository, used by the detail
 	// screen. It is injected by the transport, which knows where repositories
@@ -118,13 +121,14 @@ type Model struct {
 
 // New builds the root model from the given options.
 func New(opts Options) Model {
-	ctx, svc := opts.Context, opts.Repos
+	ctx, svc, private := opts.Context, opts.Repos, opts.Private
 
 	// The loader bridges the blocking, context-aware service call into the
 	// index screen's simple Loader signature. It runs off the UI goroutine
 	// inside a tea.Cmd, in the session's context: a listing still running
 	// when the session ends gives up.
 	loader := func(opts metadata.ListOptions) ([]metadata.Repo, error) {
+		opts.PublicOnly = opts.PublicOnly || !private
 		return svc.List(ctx, opts)
 	}
 	var create index.Creator

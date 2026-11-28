@@ -64,6 +64,10 @@ func serveGit(sess ssh.Session, cmd []string, repos *metadata.Service, open func
 		}
 		return errNotFound
 	}
+	// To anyone but the admin, a private repository does not exist.
+	if repo.Private && !isAdmin(ctx) {
+		return errNotFound
+	}
 	r, err := open(repo)
 	if err != nil {
 		log.Error("opening repository", "name", name, "error", err)

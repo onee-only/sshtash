@@ -48,6 +48,7 @@ func openManagedWith(t *testing.T, wrap func(*repos.Manager) Manager) (Model, *r
 	m := New(Options{
 		Context: t.Context(),
 		Repos:   svc,
+		Private: true,
 		Open:    func(r metadata.Repo) (detail.Git, error) { return git.Open(fs, r.Path) },
 		Manage:  wrap(manage),
 		RemoteAddr: func(r metadata.Repo) string {
@@ -143,6 +144,29 @@ func TestCreateOpensRepository(t *testing.T) {
 
 	if m = drive.Press(tea.Model(m), "n", "esc").(Model); m.screen != screenIndex || m.index.Typing() {
 		t.Errorf("esc in the form: screen %d, typing %v; want the form closed", m.screen, m.index.Typing())
+	}
+}
+
+// TestPrivate checks the private repositories are listed only with
+// Options.Private.
+func TestPrivate(t *testing.T) {
+	fs, store, err := stub.Build()
+	if err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	svc := metadata.NewService(store)
+	if _, err := repos.New(svc, fs).Create(t.Context(), repos.Change{Name: "hidden-one", Private: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []bool{false, true} {
+		m := New(Options{Context: t.Context(), Repos: svc, Private: private})
+		tm := drive.Run(tea.Model(m), m.Init())
+		tm = drive.Send(tm, tea.WindowSizeMsg{Width: 100, Height: 30})
+		tm = drive.Press(tm, "enter", ":")
+		tm = drive.Press(typeText(tm, "hidden"), "enter")
+		if got := strings.Contains(plain(tm), "hidden-one"); got != private {
+			t.Errorf("Private %v: listed %v:\n%s", private, got, plain(tm))
+		}
 	}
 }
 

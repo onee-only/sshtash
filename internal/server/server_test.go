@@ -11,7 +11,6 @@ import (
 	"io"
 	"net"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +23,7 @@ import (
 	"github.com/go-git/go-billy/v6/memfs"
 	gossh "golang.org/x/crypto/ssh"
 
+	"github.com/onee-only/sshtash/internal/access"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
@@ -34,8 +34,14 @@ import (
 // options.
 type catalog []metadata.Repo
 
-func (c catalog) List(context.Context, metadata.ListOptions) ([]metadata.Repo, error) {
-	return slices.Clone(c), nil
+func (c catalog) List(_ context.Context, opts metadata.ListOptions) ([]metadata.Repo, error) {
+	var kept []metadata.Repo
+	for _, r := range c {
+		if opts.Keeps(r) {
+			kept = append(kept, r)
+		}
+	}
+	return kept, nil
 }
 
 func (c catalog) Get(_ context.Context, name string) (metadata.Repo, error) {
@@ -51,13 +57,16 @@ func (catalog) Create(context.Context, metadata.Repo) error         { return nil
 func (catalog) Update(context.Context, string, metadata.Repo) error { return nil }
 func (catalog) Delete(context.Context, string) error                { return nil }
 
-// fixture is a running server over three repositories, each catalogued under
-// a name that is not its path: "team/linear", "tagged" and "empty".
+// fixture is a running server over four repositories, each catalogued under
+// a name that is not its path: "team/linear", "tagged" and "empty", and
+// "hidden", which is private. Its admin has the key admin.
 type fixture struct {
 	srv  *Server
 	addr string
 	// heads maps a repository's name to its HEAD commit.
 	heads map[string]string
+	// admin is the admin's key, for a fixture made by start.
+	admin clientKey
 }
 
 func start(t *testing.T) *fixture {
@@ -67,6 +76,7 @@ func start(t *testing.T) *fixture {
 	for name, build := range map[string]func(billy.Filesystem, string) *git_util.Builder{
 		"team/linear": git_util.LinearHistory,
 		"tagged":      git_util.Tagged,
+		"hidden":      git_util.LinearHistory,
 	} {
 		b := build(fs, "repos/"+name)
 		if err := b.Err(); err != nil {
@@ -79,17 +89,27 @@ func start(t *testing.T) *fixture {
 	}
 
 	var listed catalog
-	for _, name := range []string{"team/linear", "tagged", "empty"} {
-		listed = append(listed, metadata.Repo{Name: name, Path: "repos/" + name, Description: "the " + name + " fixture"})
+	for _, name := range []string{"team/linear", "tagged", "empty", "hidden"} {
+		listed = append(listed, metadata.Repo{Name: name, Path: "repos/" + name, Description: "the " + name + " fixture", Private: name == "hidden"})
 	}
 
+	admin := newClientKey(t)
+	policy, err := access.New([]string{admin.line}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := metadata.NewService(listed)
 	f := serve(t, Options{
-		Repos: metadata.NewService(listed),
+		Access: policy,
+		Repos:  svc,
+		// The catalog changes nothing, but sessions offered to change it
+		// show so.
+		Manage: repos.New(svc, fs),
 		Open: func(repo metadata.Repo) (*git.Repository, error) {
 			return git.Open(fs, repo.Path)
 		},
 	})
-	f.heads = heads
+	f.heads, f.admin = heads, admin
 	return f
 }
 
@@ -175,10 +195,11 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-// openTUI starts the TUI in a 120x40 terminal, as an anonymous client.
-func (f *fixture) openTUI(t *testing.T) (*gossh.Session, *gossh.Client, *terminal) {
+// openTUI starts the TUI in a 120x40 terminal, authenticating with auth
+// (see dial).
+func (f *fixture) openTUI(t *testing.T, auth ...gossh.AuthMethod) (*gossh.Session, *gossh.Client, *terminal) {
 	t.Helper()
-	sess, client := f.session(t)
+	sess, client := f.session(t, auth...)
 	if err := sess.RequestPty("xterm-256color", 40, 120, gossh.TerminalModes{}); err != nil {
 		t.Fatalf("pty: %v", err)
 	}
@@ -372,8 +393,8 @@ func TestTUI(t *testing.T) {
 	}
 }
 
-// TestTUICreates checks a session changes the catalog when the server lets
-// it: a repository created on the index is catalogued, stored and opened.
+// TestTUICreates checks the admin's session changes the catalog: a
+// repository created on the index is catalogued, stored and opened.
 func TestTUICreates(t *testing.T) {
 	store, err := metadata.OpenBolt(filepath.Join(t.TempDir(), "sshtash.db"))
 	if err != nil {
@@ -381,7 +402,13 @@ func TestTUICreates(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	svc, fs := metadata.NewService(store), memfs.New()
+	// The test's clients connect from 127.0.0.1: the admin's address.
+	policy, err := access.New(nil, []string{"127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := serve(t, Options{
+		Access: policy,
 		Repos:  svc,
 		Open:   func(repo metadata.Repo) (*git.Repository, error) { return git.Open(fs, repo.Path) },
 		Manage: repos.New(svc, fs),
@@ -400,6 +427,33 @@ func TestTUICreates(t *testing.T) {
 	}
 	if _, err := git.Open(fs, repo.Path); err != nil {
 		t.Errorf("Open: %v", err)
+	}
+}
+
+// TestTUIAccess checks only the admin sees the private repositories and
+// may change the catalog.
+func TestTUIAccess(t *testing.T) {
+	f := start(t)
+	for _, c := range []struct {
+		who  string
+		auth []gossh.AuthMethod
+	}{
+		{"anonymous", []gossh.AuthMethod{anonymous}},
+		{"another key", []gossh.AuthMethod{newClientKey(t).auth()}},
+		{"admin", []gossh.AuthMethod{f.admin.auth()}},
+	} {
+		_, _, term := f.openTUI(t, c.auth...)
+		term.waitFor(t, shows("TTY diagnostics"), "(querying…)")
+		term.press(t, "\r")
+		term.waitFor(t, shows("Repositories", "the team/linear fixture"))
+		screen := term.screen()
+		admin := c.who == "admin"
+		if got := strings.Contains(screen, "the hidden fixture"); got != admin {
+			t.Errorf("%s: the private repository listed %v:\n%s", c.who, got, screen)
+		}
+		if got := strings.Contains(screen, "n new"); got != admin {
+			t.Errorf("%s: creating offered %v:\n%s", c.who, got, screen)
+		}
 	}
 }
 
@@ -494,6 +548,8 @@ func TestUploadPackRefused(t *testing.T) {
 	f := start(t)
 	for _, tc := range []struct{ cmd, stderr string }{
 		{"git-upload-pack /nope.git", "sshtash: repository not found"},
+		// To anyone but the admin, a private repository does not exist.
+		{"git-upload-pack /hidden.git", "sshtash: repository not found"},
 		// A repository is reached by its name, never its path.
 		{"git-upload-pack /repos/team/linear.git", "sshtash: repository not found"},
 		{"git-upload-pack /../repos/team/linear.git", "sshtash: repository not found"},
@@ -508,5 +564,19 @@ func TestUploadPackRefused(t *testing.T) {
 		if status != 1 || got != tc.stderr {
 			t.Errorf("%s: status %d, output %q; want 1, %q", tc.cmd, status, got, tc.stderr)
 		}
+	}
+}
+
+// TestUploadPackPrivate checks the admin fetches a private repository, and
+// a client with another key is told it does not exist.
+func TestUploadPackPrivate(t *testing.T) {
+	f := start(t)
+	ref := f.heads["hidden"] + " HEAD"
+	if out, errOut, status := f.runAs(t, f.admin.auth(), "git-upload-pack /hidden.git", "0000"); status != 0 || !strings.Contains(out, ref) {
+		t.Errorf("the admin: status %d, stderr %q, stdout %q", status, errOut, out)
+	}
+	out, errOut, status := f.runAs(t, newClientKey(t).auth(), "git-upload-pack /hidden.git", "0000")
+	if got := strings.TrimSpace(errOut + out); status != 1 || got != "sshtash: repository not found" {
+		t.Errorf("another key: status %d, output %q", status, got)
 	}
 }

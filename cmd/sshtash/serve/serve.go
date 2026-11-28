@@ -112,8 +112,7 @@ func run(ctx context.Context, cfg config.Config) error {
 		MaxConnsPerAddr:  cfg.Server.MaxConnectionsPerIP,
 		IdleTimeout:      time.Duration(cfg.Server.IdleTimeout),
 		Access:           policy,
-		// Every session may change the catalog: there is no access
-		// control yet.
+		// The admin's sessions change the catalog.
 		Manage: repos.New(svc, fs),
 	})
 	if err != nil {

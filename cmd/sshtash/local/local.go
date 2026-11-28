@@ -50,6 +50,9 @@ func NewCmd() *cobra.Command {
 				Context: cmd.Context(),
 				Repos:   svc,
 				Open:    open,
+				// Whoever runs sshtash locally has its data: they are the
+				// admin.
+				Private: true,
 				Manage:  repos.New(svc, fs),
 			})
 			p := tea.NewProgram(

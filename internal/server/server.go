@@ -62,7 +62,7 @@ type Options struct {
 	// Open opens a catalogued repository.
 	Open func(metadata.Repo) (*git.Repository, error)
 	// Manage creates, updates and deletes repositories from the TUI, for
-	// every session; nil leaves the catalog browsed only.
+	// the admin; nil leaves the catalog browsed only.
 	Manage frontend.Manager
 }
 
@@ -156,6 +156,13 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 	}
 	return func(sess ssh.Session) (tea.Model, []tea.ProgramOption) {
 		pty, _, _ := sess.Pty()
+		// Anonymous clients see the public repositories, and change
+		// nothing.
+		admin := isAdmin(sess.Context())
+		var manage frontend.Manager
+		if admin {
+			manage = opts.Manage
+		}
 		var m tea.Model = frontend.New(frontend.Options{
 			// The session's context ends when the client hangs up, the
 			// TUI's (s.tui) when the server shuts down; the session's ends
@@ -165,9 +172,10 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 			Width:      pty.Window.Width,
 			Height:     pty.Window.Height,
 			Repos:      opts.Repos,
+			Private:    admin,
 			Open:       open,
 			RemoteAddr: cloneURL(opts.CloneAddr),
-			Manage:     opts.Manage,
+			Manage:     manage,
 		})
 		if opts.IdleTimeout > 0 {
 			idled := new(atomic.Bool)

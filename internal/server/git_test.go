@@ -133,6 +133,21 @@ func TestGitCloneEmpty(t *testing.T) {
 	}
 }
 
+// TestGitClonePrivate checks the admin clones a private repository with
+// git, and anyone else is told it does not exist.
+func TestGitClonePrivate(t *testing.T) {
+	f := start(t)
+	admin := newGitClientWith(t, f, f.admin)
+	admin.mustGit(t, "", "clone", "-q", admin.url("hidden"), "hidden")
+	if got := admin.mustGit(t, "hidden", "rev-parse", "HEAD"); got != f.heads["hidden"] {
+		t.Errorf("HEAD = %s, want %s", got, f.heads["hidden"])
+	}
+	c := newGitClient(t, f)
+	if out, err := c.git(t, "", "clone", c.url("hidden"), "hidden"); err == nil || !strings.Contains(out, "sshtash: repository not found") {
+		t.Errorf("clone by another key: %v, %q", err, out)
+	}
+}
+
 func TestGitLsRemote(t *testing.T) {
 	f := start(t)
 	c := newGitClient(t, f)
