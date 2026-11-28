@@ -102,6 +102,7 @@ func run(ctx context.Context, cfg config.Config) error {
 		HandshakeTimeout: time.Duration(cfg.Server.HandshakeTimeout),
 		MaxConns:         cfg.Server.MaxConnections,
 		MaxConnsPerAddr:  cfg.Server.MaxConnectionsPerIP,
+		IdleTimeout:      time.Duration(cfg.Server.IdleTimeout),
 		// Every session may change the catalog: there is no access
 		// control yet.
 		Manage: repos.New(svc, fs),

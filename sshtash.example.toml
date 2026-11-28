@@ -26,6 +26,10 @@ handshake_timeout = "10s"
 max_connections = 64
 max_connections_per_ip = 16
 
+# How long a TUI session may go without a key pressed before it is closed.
+# Git commands are not timed.
+idle_timeout = "30m"
+
 [storage]
 # Where the catalog (sshtash.db) and the repositories (repos/) are kept.
 # Left out, fixture repositories are served from memory and every change

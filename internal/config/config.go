@@ -12,6 +12,7 @@
 //	handshake_timeout = "10s"
 //	max_connections = 64
 //	max_connections_per_ip = 16
+//	idle_timeout = "30m"
 //
 //	[storage]
 //	data = "/var/lib/sshtash"
@@ -68,6 +69,9 @@ type Server struct {
 	// either is closed at once.
 	MaxConnections      int `toml:"max_connections"`
 	MaxConnectionsPerIP int `toml:"max_connections_per_ip"`
+	// IdleTimeout ends a TUI session that goes this long without a key
+	// pressed. Git commands are not timed.
+	IdleTimeout Duration `toml:"idle_timeout"`
 }
 
 // Storage configures where repositories are kept, for "sshtash serve" and
@@ -104,6 +108,7 @@ func Default() Config {
 			HandshakeTimeout:    Duration(10 * time.Second),
 			MaxConnections:      64,
 			MaxConnectionsPerIP: 16,
+			IdleTimeout:         Duration(30 * time.Minute),
 		},
 	}
 }
@@ -182,6 +187,9 @@ func (c Config) withDefaults() Config {
 	if c.Server.MaxConnectionsPerIP == 0 {
 		c.Server.MaxConnectionsPerIP = d.Server.MaxConnectionsPerIP
 	}
+	if c.Server.IdleTimeout == 0 {
+		c.Server.IdleTimeout = d.Server.IdleTimeout
+	}
 	return c
 }
 
@@ -201,6 +209,8 @@ func (c Config) Validate() error {
 		return fmt.Errorf("config: server.max_connections %d is not positive", s.MaxConnections)
 	case s.MaxConnectionsPerIP < 1:
 		return fmt.Errorf("config: server.max_connections_per_ip %d is not positive", s.MaxConnectionsPerIP)
+	case s.IdleTimeout <= 0:
+		return fmt.Errorf("config: server.idle_timeout %v is not positive", time.Duration(s.IdleTimeout))
 	}
 	if s.PublicAddr != "" {
 		host, port, err := net.SplitHostPort(s.PublicAddr)

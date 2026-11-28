@@ -13,6 +13,7 @@ import (
 	"context"
 	"net"
 	"net/url"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -45,6 +46,9 @@ type Options struct {
 	// MaxConnsPerAddr how many from one IP address; zero is no limit. A
 	// connection over either is closed as it is accepted.
 	MaxConns, MaxConnsPerAddr int
+	// IdleTimeout ends a TUI session that goes this long without a key
+	// pressed; zero lets it stay. Git commands are not timed.
+	IdleTimeout time.Duration
 
 	// Repos is the catalog, shared by every session. A repository is
 	// reachable only under its catalog Name.
@@ -89,6 +93,7 @@ func New(opts Options) (*Server, error) {
 			// terminal, and what is left of them is the TUI. (A session that
 			// panics is ended by the ssh package, with exit status 1.)
 			bubbletea.Middleware(s.teaHandler(opts)),
+			idleNotice(opts.IdleTimeout),
 			activeterm.Middleware(),
 			uploadPack(opts.Repos, opts.Open),
 			logging.Middleware(),
@@ -142,7 +147,7 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 	}
 	return func(sess ssh.Session) (tea.Model, []tea.ProgramOption) {
 		pty, _, _ := sess.Pty()
-		m := frontend.New(frontend.Options{
+		var m tea.Model = frontend.New(frontend.Options{
 			// The session's context ends when the client hangs up, the
 			// TUI's (s.tui) when the server shuts down; the session's ends
 			// then too, once the program has.
@@ -155,6 +160,11 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 			RemoteAddr: cloneURL(opts.CloneAddr),
 			Manage:     opts.Manage,
 		})
+		if opts.IdleTimeout > 0 {
+			idled := new(atomic.Bool)
+			sess.Context().SetValue(idledKey{}, idled)
+			m = withIdleTimeout(m, opts.IdleTimeout, idled)
+		}
 		return m, []tea.ProgramOption{
 			tea.WithContext(s.tui),
 			// Signals are the server process's, not the session's: left
