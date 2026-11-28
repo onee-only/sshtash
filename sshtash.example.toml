@@ -1,0 +1,25 @@
+# sshtash configuration. Run with: sshtash serve --config sshtash.toml
+# (or SSHTASH_CONFIG=sshtash.toml). Every key is optional; the values below
+# are the defaults. Flags given on the command line override the file.
+# Relative paths are relative to this file's directory.
+
+[server]
+# Where to listen. "0.0.0.0" listens on every interface.
+host = "localhost"
+port = 23234
+
+# The server's private key, created there if missing.
+host_key = ".ssh/id_ed25519"
+
+# How clients reach the server, as host:port, for the clone addresses
+# shown. Left out, it is host:port above.
+# public_addr = "git.example.com:22"
+
+# How long sessions are given to end on shutdown.
+shutdown_timeout = "30s"
+
+[storage]
+# Where the catalog (sshtash.db) and the repositories (repos/) are kept.
+# Left out, fixture repositories are served from memory and every change
+# is lost on exit.
+# data = "/var/lib/sshtash"

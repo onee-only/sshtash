@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
 
+	"github.com/onee-only/sshtash/cmd/sshtash/conf"
 	"github.com/onee-only/sshtash/cmd/sshtash/storage"
 	"github.com/onee-only/sshtash/internal/frontend"
 	"github.com/onee-only/sshtash/internal/frontend/detail"
@@ -24,10 +25,17 @@ func NewCmd() *cobra.Command {
 		Short: "Run the application in the local terminal",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// The catalog and the repositories, on disk under data or else
-			// the in-memory stub. The same filesystem the catalog points
+			// The catalog and the repositories, on disk under the data
+			// directory or else the in-memory stub. The same filesystem the catalog points
 			// into is what the detail screen opens repositories from.
-			st, err := storage.Open(data)
+			cfg, err := conf.Load(cmd)
+			if err != nil {
+				return err
+			}
+			if cmd.Flags().Changed("data") {
+				cfg.Storage.Data = data
+			}
+			st, err := storage.Open(cfg.Storage.Data)
 			if err != nil {
 				return err
 			}

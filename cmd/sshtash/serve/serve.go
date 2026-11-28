@@ -7,7 +7,6 @@ package serve
 import (
 	"context"
 	"errors"
-	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -17,7 +16,9 @@ import (
 	"charm.land/ssh"
 	"github.com/spf13/cobra"
 
+	"github.com/onee-only/sshtash/cmd/sshtash/conf"
 	"github.com/onee-only/sshtash/cmd/sshtash/storage"
+	"github.com/onee-only/sshtash/internal/config"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
@@ -26,33 +27,58 @@ import (
 
 // NewCmd returns the "serve" subcommand.
 func NewCmd() *cobra.Command {
-	var (
-		host        string
-		port        string
-		hostKeyPath string
-		data        string
-	)
-
 	cmd := &cobra.Command{
 		Use:  "serve",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return run(cmd.Context(), host, port, hostKeyPath, data)
+			cfg, err := Configure(cmd)
+			if err != nil {
+				return err
+			}
+			return run(cmd.Context(), cfg)
 		},
 	}
 
-	cmd.Flags().StringVar(&host, "host", "localhost", "host to listen on")
-	cmd.Flags().StringVar(&port, "port", "23234", "port to listen on")
-	cmd.Flags().StringVar(&hostKeyPath, "host-key", ".ssh/id_ed25519", "path to the SSH host key")
-	cmd.Flags().StringVar(&data, "data", "", storage.FlagUsage)
-
+	d := config.Default()
+	f := cmd.Flags()
+	f.String("host", d.Server.Host, "host to listen on")
+	f.Int("port", d.Server.Port, "port to listen on")
+	f.String("host-key", d.Server.HostKey, "path to the SSH host key")
+	f.String("public-addr", "", "host:port clients reach the server at, for clone addresses (default: where it listens)")
+	f.String("data", "", storage.FlagUsage)
 	return cmd
 }
 
-func run(ctx context.Context, host, port, hostKeyPath, data string) error {
-	// The catalog and the repositories, on disk under data or else the
-	// in-memory stub. One metadata service is shared across all sessions.
-	st, err := storage.Open(data) //nolint:contextcheck // one-time startup; no request context exists yet
+// Configure is the configuration cmd, the "serve" subcommand, runs with:
+// its configuration file (see conf.Load) with the flags it was given set
+// over it, validated.
+func Configure(cmd *cobra.Command) (config.Config, error) {
+	cfg, err := conf.Load(cmd)
+	if err != nil {
+		return config.Config{}, err
+	}
+	f := cmd.Flags()
+	for name, to := range map[string]*string{
+		"host":        &cfg.Server.Host,
+		"host-key":    &cfg.Server.HostKey,
+		"public-addr": &cfg.Server.PublicAddr,
+		"data":        &cfg.Storage.Data,
+	} {
+		if f.Changed(name) {
+			*to, _ = f.GetString(name)
+		}
+	}
+	if f.Changed("port") {
+		cfg.Server.Port, _ = f.GetInt("port")
+	}
+	return cfg, cfg.Validate()
+}
+
+func run(ctx context.Context, cfg config.Config) error {
+	// The catalog and the repositories, on disk under the data directory or
+	// else the in-memory stub. One metadata service is shared across all
+	// sessions.
+	st, err := storage.Open(cfg.Storage.Data) //nolint:contextcheck // one-time startup; no request context exists yet
 	if err != nil {
 		return err
 	}
@@ -66,11 +92,10 @@ func run(ctx context.Context, host, port, hostKeyPath, data string) error {
 		return git.Open(fs, repo.Path)
 	}
 
-	addr := net.JoinHostPort(host, port)
 	s, err := server.New(server.Options{ //nolint:contextcheck // each session runs in its own SSH session context
-		Addr:        addr,
-		HostKeyPath: hostKeyPath,
-		CloneAddr:   addr,
+		Addr:        cfg.Server.Addr(),
+		HostKeyPath: cfg.Server.HostKey,
+		CloneAddr:   cfg.Server.CloneAddr(),
 		Repos:       svc,
 		Open:        open,
 		// Every session may change the catalog: there is no access
@@ -84,7 +109,7 @@ func run(ctx context.Context, host, port, hostKeyPath, data string) error {
 	done := make(chan os.Signal, 1)
 	signal.Notify(done, os.Interrupt, syscall.SIGINT, syscall.SIGTERM)
 
-	log.Info("Starting SSH server", "host", host, "port", port)
+	log.Info("Starting SSH server", "addr", cfg.Server.Addr(), "clone", cfg.Server.CloneAddr(), "data", cfg.Storage.Data)
 	errCh := make(chan error, 1)
 	go func() {
 		if err := s.ListenAndServe(); err != nil && !errors.Is(err, ssh.ErrServerClosed) {
@@ -103,7 +128,7 @@ func run(ctx context.Context, host, port, hostKeyPath, data string) error {
 	// A fresh context is intentional: the incoming ctx may already be
 	// cancelled (that is often what triggered shutdown), but we still want to
 	// give in-flight sessions a bounded window to drain.
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.Server.ShutdownTimeout))
 	defer cancel()
 	if err := s.Shutdown(shutdownCtx); err != nil && !errors.Is(err, ssh.ErrServerClosed) { //nolint:contextcheck
 		return err

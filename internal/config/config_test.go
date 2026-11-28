@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+package config_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/onee-only/sshtash/internal/config"
+)
+
+// write puts a configuration file holding body in a fresh directory, and
+// returns its path.
+func write(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "sshtash.toml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestLoad checks every key is read, and relative paths are taken from the
+// file's directory.
+func TestLoad(t *testing.T) {
+	path := write(t, `
+[server]
+host = "0.0.0.0"
+port = 2222
+host_key = "keys/host"
+public_addr = "git.example.com:22"
+shutdown_timeout = "1m30s"
+
+[storage]
+data = "data"
+`)
+	c, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	dir := filepath.Dir(path)
+	want := config.Config{
+		Server: config.Server{
+			Host:            "0.0.0.0",
+			Port:            2222,
+			HostKey:         filepath.Join(dir, "keys/host"),
+			PublicAddr:      "git.example.com:22",
+			ShutdownTimeout: config.Duration(90 * time.Second),
+		},
+		Storage: config.Storage{Data: filepath.Join(dir, "data")},
+	}
+	if c != want {
+		t.Errorf("Load =\n%+v\nwant\n%+v", c, want)
+	}
+	if got := c.Server.Addr(); got != "0.0.0.0:2222" {
+		t.Errorf("Addr = %q", got)
+	}
+	if got := c.Server.CloneAddr(); got != "git.example.com:22" {
+		t.Errorf("CloneAddr = %q, want public_addr", got)
+	}
+}
+
+// TestLoadDefaults checks what a file leaves out, or sets empty, takes its
+// default; and that absolute paths stay as written.
+func TestLoadDefaults(t *testing.T) {
+	for _, body := range []string{"", "[server]\n[storage]\n", "[server]\nhost = \"\"\nport = 0\n"} {
+		c, err := config.Load(write(t, body))
+		if err != nil {
+			t.Fatalf("Load(%q): %v", body, err)
+		}
+		if c != config.Default() {
+			t.Errorf("Load(%q) = %+v, want the defaults %+v", body, c, config.Default())
+		}
+	}
+	abs := filepath.Join(t.TempDir(), "elsewhere")
+	c, err := config.Load(write(t, "[server]\nhost_key = \""+abs+"/key\"\n[storage]\ndata = \""+abs+"\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Server.HostKey != abs+"/key" || c.Storage.Data != abs {
+		t.Errorf("absolute paths moved: %+v", c)
+	}
+	if got := config.Default().Server.CloneAddr(); got != "localhost:23234" {
+		t.Errorf("CloneAddr without public_addr = %q, want where it listens", got)
+	}
+}
+
+// TestLoadRefuses checks a file sshtash cannot run with is refused, saying
+// what is wrong and where.
+func TestLoadRefuses(t *testing.T) {
+	for _, c := range []struct{ body, says string }{
+		{"[server]\nprot = 22\n", "prot"},
+		{"[sever]\nport = 22\n", "sever"},
+		{"[server]\nport = \"22\"\n", "sshtash.toml:2"},
+		{"[server]\nport = 70000\n", "server.port 70000"},
+		{"[server]\nport = -1\n", "server.port -1"},
+		{"[server]\nshutdown_timeout = \"soon\"\n", "soon"},
+		{"[server]\nshutdown_timeout = \"-1s\"\n", "shutdown_timeout"},
+		{"[server]\npublic_addr = \"example.com\"\n", "public_addr"},
+		{"[server]\npublic_addr = \":22\"\n", "public_addr"},
+		{"[server]\npublic_addr = \"example.com:ssh\"\n", "public_addr"},
+		{"not toml", "sshtash.toml:1"},
+	} {
+		_, err := config.Load(write(t, c.body))
+		if err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("Load(%q) err = %v, want one saying %q", c.body, err, c.says)
+		}
+	}
+	if _, err := config.Load(filepath.Join(t.TempDir(), "missing.toml")); err == nil {
+		t.Error("a missing file loaded")
+	}
+}
+
+// TestValidate checks what the flags may set over a file is checked too.
+func TestValidate(t *testing.T) {
+	if err := config.Default().Validate(); err != nil {
+		t.Errorf("the defaults: %v", err)
+	}
+	c := config.Default()
+	c.Server.HostKey = ""
+	if err := c.Validate(); err == nil {
+		t.Error("no host key validated")
+	}
+	c = config.Default()
+	c.Server.ShutdownTimeout = 0
+	if err := c.Validate(); err == nil {
+		t.Error("no shutdown timeout validated")
+	}
+}
+
+// TestExample checks the example file in the repository loads, and says
+// the defaults.
+func TestExample(t *testing.T) {
+	path := filepath.Join("..", "..", "sshtash.example.toml")
+	c, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := config.Default()
+	want.Server.HostKey = filepath.Join(filepath.Dir(path), want.Server.HostKey)
+	if c != want {
+		t.Errorf("the example says\n%+v\nwant the defaults\n%+v", c, want)
+	}
+}

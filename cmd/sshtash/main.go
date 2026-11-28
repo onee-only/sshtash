@@ -9,6 +9,7 @@ import (
 	"charm.land/log/v2"
 	"github.com/spf13/cobra"
 
+	"github.com/onee-only/sshtash/cmd/sshtash/conf"
 	"github.com/onee-only/sshtash/cmd/sshtash/local"
 	"github.com/onee-only/sshtash/cmd/sshtash/serve"
 )
@@ -19,6 +20,7 @@ func newRootCmd() *cobra.Command {
 		SilenceUsage: true,
 	}
 
+	conf.Register(root)
 	root.AddCommand(local.NewCmd())
 	root.AddCommand(serve.NewCmd())
 

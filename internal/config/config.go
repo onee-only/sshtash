@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+// Package config reads sshtash's configuration from a TOML file:
+//
+//	[server]
+//	host = "0.0.0.0"
+//	port = 23234
+//	host_key = "keys/host_ed25519"
+//	public_addr = "git.example.com:22"
+//	shutdown_timeout = "30s"
+//
+//	[storage]
+//	data = "/var/lib/sshtash"
+//
+// Every key is optional: one left out, or set empty, takes its default
+// (Default). A key the file has that sshtash does not know is an error, so a
+// misspelt one is not silently ignored. Relative paths in the file are
+// relative to the file's directory, not to wherever sshtash was started.
+//
+// The package knows nothing of flags: the commands read a Config, then set
+// over it the flags given on the command line, and Validate the result.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+// Config is the whole configuration.
+type Config struct {
+	Server  Server  `toml:"server"`
+	Storage Storage `toml:"storage"`
+}
+
+// Server configures "sshtash serve".
+type Server struct {
+	// Host is the address to listen on.
+	Host string `toml:"host"`
+	// Port is the port to listen on.
+	Port int `toml:"port"`
+	// HostKey is the path of the server's private key, created there if
+	// missing.
+	HostKey string `toml:"host_key"`
+	// PublicAddr is how clients reach the server, as host:port: the clone
+	// addresses offered are built from it. Empty, it is Host and Port, which
+	// is right only when clients reach the server where it listens.
+	PublicAddr string `toml:"public_addr"`
+	// ShutdownTimeout is how long sessions are given to end on shutdown,
+	// before they are cut.
+	ShutdownTimeout Duration `toml:"shutdown_timeout"`
+}
+
+// Storage configures where repositories are kept, for "sshtash serve" and
+// "sshtash local".
+type Storage struct {
+	// Data is the directory the catalog (sshtash.db) and the repositories
+	// (repos/) are kept in. Empty, fixture repositories are served from
+	// memory, and every change is lost on exit.
+	Data string `toml:"data"`
+}
+
+// Duration is a time.Duration written as time.ParseDuration reads it:
+// "30s", "1m30s".
+type Duration time.Duration
+
+// UnmarshalText reads a Duration.
+func (d *Duration) UnmarshalText(text []byte) error {
+	v, err := time.ParseDuration(string(text))
+	if err != nil {
+		return err
+	}
+	*d = Duration(v)
+	return nil
+}
+
+// Default is the configuration with nothing set.
+func Default() Config {
+	return Config{
+		Server: Server{
+			Host:            "localhost",
+			Port:            23234,
+			HostKey:         ".ssh/id_ed25519",
+			ShutdownTimeout: Duration(30 * time.Second),
+		},
+	}
+}
+
+// Load reads the configuration file at path over Default, and validates it.
+// A file that is missing, is not TOML, has keys sshtash does not know or
+// values of the wrong kind is an error saying where.
+func Load(path string) (Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("config: %w", err)
+	}
+	var c Config
+	dec := toml.NewDecoder(bytes.NewReader(raw)).DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return Config{}, decodeError(path, err)
+	}
+
+	// The file's paths are relative to it; the defaults' are not, so they
+	// are filled in after.
+	dir := filepath.Dir(path)
+	c.Server.HostKey = under(dir, c.Server.HostKey)
+	c.Storage.Data = under(dir, c.Storage.Data)
+	c = c.withDefaults()
+
+	if err := c.Validate(); err != nil {
+		return Config{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, nil
+}
+
+// decodeError is err, from decoding the file at path, said with where in
+// the file it is.
+func decodeError(path string, err error) error {
+	var strict *toml.StrictMissingError
+	if errors.As(err, &strict) {
+		return fmt.Errorf("config: %s: unknown keys:\n%s", path, strict.String())
+	}
+	var de *toml.DecodeError
+	if errors.As(err, &de) {
+		row, col := de.Position()
+		return fmt.Errorf("config: %s:%d:%d: %s\n%s", path, row, col, de.Error(), de.String())
+	}
+	return fmt.Errorf("config: %s: %w", path, err)
+}
+
+// under is p relative to dir, if it is relative and set.
+func under(dir, p string) string {
+	if p == "" || filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(dir, p)
+}
+
+// withDefaults is c with what is left unset taken from Default.
+func (c Config) withDefaults() Config {
+	d := Default()
+	if c.Server.Host == "" {
+		c.Server.Host = d.Server.Host
+	}
+	if c.Server.Port == 0 {
+		c.Server.Port = d.Server.Port
+	}
+	if c.Server.HostKey == "" {
+		c.Server.HostKey = d.Server.HostKey
+	}
+	if c.Server.ShutdownTimeout == 0 {
+		c.Server.ShutdownTimeout = d.Server.ShutdownTimeout
+	}
+	return c
+}
+
+// Validate reports whether c can be run with.
+func (c Config) Validate() error {
+	s := c.Server
+	switch {
+	case s.Port < 1 || s.Port > 65535:
+		return fmt.Errorf("config: server.port %d is not a port (1–65535)", s.Port)
+	case s.HostKey == "":
+		return errors.New("config: server.host_key is required")
+	case s.ShutdownTimeout <= 0:
+		return fmt.Errorf("config: server.shutdown_timeout %v is not positive", time.Duration(s.ShutdownTimeout))
+	}
+	if s.PublicAddr != "" {
+		host, port, err := net.SplitHostPort(s.PublicAddr)
+		if err != nil {
+			return fmt.Errorf("config: server.public_addr %q is not host:port: %w", s.PublicAddr, err)
+		}
+		if n, err := strconv.Atoi(port); host == "" || err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("config: server.public_addr %q is not host:port", s.PublicAddr)
+		}
+	}
+	return nil
+}
+
+// Addr is the address the server listens on, as host:port.
+func (s Server) Addr() string {
+	return net.JoinHostPort(s.Host, strconv.Itoa(s.Port))
+}
+
+// CloneAddr is how clients reach the server, as host:port: PublicAddr, or
+// else Addr.
+func (s Server) CloneAddr() string {
+	if s.PublicAddr != "" {
+		return s.PublicAddr
+	}
+	return s.Addr()
+}
