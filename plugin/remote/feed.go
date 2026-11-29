@@ -5,11 +5,14 @@ package remote
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -72,8 +75,12 @@ const feedKeep = 1024
 // Feed is a daemon's events, for sshtash to follow (Client.Follow): the
 // last of them kept in memory, numbered. A follower further behind than
 // the feed keeps is given what it keeps; one asking after the last waits
-// for the next. Its zero value is not usable; build it with NewFeed.
+// for the next. A cursor is of one feed, of one run of the daemon: a
+// follower with another's, of the daemon before it restarted, is given
+// what this one keeps, from its start. Its zero value is not usable; build
+// it with NewFeed.
 type Feed struct {
+	epoch  string // this feed's, in its cursors
 	mu     sync.Mutex
 	events []Event
 	next   uint64        // the next event's number
@@ -81,7 +88,11 @@ type Feed struct {
 }
 
 // NewFeed is an empty feed.
-func NewFeed() *Feed { return &Feed{next: 1, more: make(chan struct{})} }
+func NewFeed() *Feed {
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	return &Feed{epoch: hex.EncodeToString(b[:]), next: 1, more: make(chan struct{})}
+}
 
 // Publish adds data, as JSON, to the feed, and returns its cursor.
 func (f *Feed) Publish(data any) (string, error) {
@@ -91,7 +102,7 @@ func (f *Feed) Publish(data any) (string, error) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	cursor := strconv.FormatUint(f.next, 10)
+	cursor := f.epoch + "." + strconv.FormatUint(f.next, 10)
 	f.next++
 	f.events = append(f.events, Event{Cursor: cursor, Data: raw})
 	if len(f.events) > feedKeep {
@@ -109,25 +120,30 @@ func (f *Feed) after(cursor uint64) ([]Event, <-chan struct{}) {
 	defer f.mu.Unlock()
 	var out []Event
 	for _, e := range f.events {
-		if n, _ := strconv.ParseUint(e.Cursor, 10, 64); n > cursor {
+		if f.number(e.Cursor) > cursor {
 			out = append(out, e)
 		}
 	}
 	return out, f.more
 }
 
+// number is the number of the cursor, 0 (before the first) if it is not
+// this feed's.
+func (f *Feed) number(cursor string) uint64 {
+	epoch, num, ok := strings.Cut(cursor, ".")
+	if !ok || epoch != f.epoch {
+		return 0
+	}
+	n, _ := strconv.ParseUint(num, 10, 64)
+	return n
+}
+
 // Handler answers a follower, GET ?after=<cursor>: the events after it, or,
-// if there are none, the next, waiting up to feedWait for one.
+// if there are none, the next, waiting up to feedWait for one. A cursor not
+// of this feed (or "") is before its first event.
 func (f *Feed) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var cursor uint64
-		if after := r.URL.Query().Get("after"); after != "" {
-			var err error
-			if cursor, err = strconv.ParseUint(after, 10, 64); err != nil {
-				http.Error(w, "after: not a cursor", http.StatusBadRequest)
-				return
-			}
-		}
+		cursor := f.number(r.URL.Query().Get("after"))
 		ctx, cancel := context.WithTimeout(r.Context(), feedWait)
 		defer cancel()
 		events, more := f.after(cursor)

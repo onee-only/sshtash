@@ -137,6 +137,34 @@ func TestFollow(t *testing.T) {
 	}
 }
 
+// TestFollowRestarted checks a follower whose cursor is of the daemon
+// before it restarted is given the new one's events from their start.
+func TestFollowRestarted(t *testing.T) {
+	old := remote.NewFeed()
+	for range 5 {
+		_, _ = old.Publish("old")
+	}
+	cursor, _ := old.Publish("old")
+
+	feed := remote.NewFeed()
+	mux := http.NewServeMux()
+	mux.Handle("/events", feed.Handler())
+	c := dial(t, daemon(t, mux))
+	_, _ = feed.Publish("new")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var got string
+	err := c.Follow(ctx, "/events", cursor, func(e remote.Event) (string, error) {
+		_ = json.Unmarshal(e.Data, &got)
+		cancel()
+		return e.Cursor, nil
+	})
+	if err != nil || got != "new" {
+		t.Errorf("followed %q, %v", got, err)
+	}
+}
+
 // TestListenReplaces checks a socket left behind is replaced, and one a
 // daemon listens on is not.
 func TestListenReplaces(t *testing.T) {

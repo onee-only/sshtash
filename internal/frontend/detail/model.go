@@ -477,6 +477,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 
 	switch msg.String() {
 	case "esc", "q": // a step back, the same with either
+		if i, ok := m.pluginNested(); ok {
+			return m.updatePlugin(i, msg)
+		}
 		if m.diff.IsOpen() {
 			var cmd tea.Cmd
 			m.diff, cmd = m.diff.Update(msg)

@@ -85,6 +85,7 @@ func (m Model) theme() plugin.Theme {
 	return plugin.Theme{
 		Dark: m.dark, Note: s.dim, Subject: s.subject, Hash: s.hash, Cursor: s.cursor,
 		Rule: s.tabRule, Add: s.diffAdd, Delete: s.diffDelete,
+		Path: s.diff.Path, File: s.diff.File, Renamed: s.diff.Renamed, Hunk: s.diff.Hunk, LineNumber: s.diff.LineNumber,
 	}
 }
 
@@ -96,6 +97,17 @@ func (m Model) pluginShown() (int, bool) {
 		return 0, false
 	}
 	return i, true
+}
+
+// pluginNested is the index of the plugin tab shown, if it is a Nester
+// with a view open within it, which esc and q step back from.
+func (m Model) pluginNested() (int, bool) {
+	i, ok := m.pluginShown()
+	if !ok {
+		return 0, false
+	}
+	n, ok := m.plugins[i].tab.(plugin.Nester)
+	return i, ok && n.Nested()
 }
 
 // updatePlugin hands msg to the plugin tab i.

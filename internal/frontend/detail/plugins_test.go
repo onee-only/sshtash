@@ -32,6 +32,7 @@ type fakeTab struct {
 	commit        string
 	typing        bool
 	started       bool
+	nested        bool // "n" opens a view within it, esc steps out of
 }
 
 // started is a fake tab's Init reply.
@@ -42,6 +43,7 @@ func (f fakeTab) Title() string               { return f.title }
 func (f fakeTab) SetSize(w, h int) plugin.Tab { f.width, f.height = w, h; return f }
 func (f fakeTab) Hints() []plugin.Hint        { return []plugin.Hint{plugin.Bind("p", "ping")} }
 func (f fakeTab) Typing() bool                { return f.typing }
+func (f fakeTab) Nested() bool                { return f.nested }
 func (f fakeTab) View() string {
 	return f.title + " started=" + strconv.FormatBool(f.started) + " keys=" + strings.Join(f.keys, ",") + " pongs=" + itoa(f.pongs) + " rev=" + f.commit
 }
@@ -56,6 +58,10 @@ func (f fakeTab) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
 		case f.typing:
 		case msg.String() == "i":
 			f.typing = true
+		case msg.String() == "n":
+			f.nested = true
+		case f.nested && (msg.String() == "esc" || msg.String() == "q"):
+			f.nested = false
 		case msg.String() == "p":
 			n := f.pongs
 			return f, tea.Batch(func() tea.Msg { return pong{n + 1} })
@@ -155,6 +161,23 @@ func TestPluginTabTyping(t *testing.T) {
 	m = drive.Press(m, "enter", "q")
 	if !m.closed {
 		t.Error("q did not leave once the tab stopped typing")
+	}
+}
+
+// TestPluginTabNested checks a tab with a view open within it takes esc
+// and q, to step out of it, and the screen has them again once it has.
+func TestPluginTabNested(t *testing.T) {
+	var seen plugin.TabContext
+	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "poem", Path: "repo"}, withFakeTabs(plugin.Viewer{}, &seen))
+	m = drive.Press(m, "tab", "tab", "tab", "n", "esc", "n", "q")
+	if m.closed {
+		t.Fatal("esc or q left the screen while the tab was nested")
+	}
+	if !strings.Contains(plainView(m), "keys=n,esc,n,q") {
+		t.Errorf("keys %s", plainView(m))
+	}
+	if m = drive.Press(m, "q"); !m.closed {
+		t.Error("q did not leave once the tab stepped out")
 	}
 }
 

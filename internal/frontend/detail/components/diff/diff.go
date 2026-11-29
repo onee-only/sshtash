@@ -91,6 +91,10 @@ type Model struct {
 	git    Reader
 	commit string // "" while closed
 	tipOf  string // the ref the commit is the tip of, if any, to name it by
+	// title, if set, is what the diff is of, in place of a commit and what
+	// it is compared with: a diff opened with OpenFixed, of files that are
+	// no commit's, compared with nothing else.
+	title string
 
 	// base is the ref the commit is compared against; Full "" compares it
 	// with its first parent. twoDot compares the trees directly rather
@@ -170,10 +174,21 @@ func (m Model) Open(r Reader, commit, focus, tipOf string) (Model, tea.Cmd) {
 	return m.show(Model{commit: commit, focus: focus, focusOpen: focus != ""})
 }
 
+// OpenFixed shows the diff r lists for no commit (Compare is asked with
+// head "fixed"), as title says it is: a diff of what is not a commit, which
+// is compared with nothing else, b and . doing nothing, and closes from its
+// list.
+func (m Model) OpenFixed(r Reader, title string) (Model, tea.Cmd) {
+	m.git, m.tipOf = r, ""
+	m, cmd := m.show(Model{commit: "fixed"})
+	m.title = title
+	return m, cmd
+}
+
 // CompareWith compares the commit against base, keeping the cursor (or the
 // open file) on the same path if the comparison has it.
 func (m Model) CompareWith(base git.Ref) (Model, tea.Cmd) {
-	if m.commit == "" {
+	if m.commit == "" || m.title != "" {
 		return m, nil
 	}
 	next := Model{commit: m.commit, base: base, twoDot: m.twoDot, own: m.own, wrap: m.wrap}
@@ -205,7 +220,7 @@ func (m Model) show(d Model) (Model, tea.Cmd) {
 // Close closes the diff, cancelling its job.
 func (m Model) Close() Model {
 	m = m.stopJob()
-	m.commit, m.base, m.twoDot, m.own = "", git.Ref{}, false, 0
+	m.commit, m.base, m.twoDot, m.own, m.title = "", git.Ref{}, false, 0, ""
 	m.listed, m.cmp, m.changes, m.files, m.err = false, git.Comparison{}, nil, nil, nil
 	m.cursor, m.scroll, m.open, m.focus, m.focusOpen, m.wrap = 0, 0, false, "", false, false
 	m.oldNo, m.newNo, m.shown = nil, nil, -1
@@ -372,6 +387,9 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "esc", "q":
 		return m.back()
 	case "b":
+		if m.title != "" {
+			return m, nil
+		}
 		return m, func() tea.Msg { return CompareMsg{} }
 	case ".":
 		if !m.dotsMatter() {
@@ -617,6 +635,17 @@ func (m Model) fileOpen() bool {
 func (m Model) compareLine(tail string) string {
 	st := m.styles
 	listed := m.listed && m.err == nil
+	if m.title != "" {
+		line := st.Subject.Render(m.title)
+		if listed {
+			files := fmt.Sprintf("%d files", len(m.changes))
+			if len(m.changes) == 1 {
+				files = "1 file"
+			}
+			line += st.Note.Render("  " + files)
+		}
+		return line + tail
+	}
 	side := func(name, hash string) string {
 		switch {
 		case hash == "":
@@ -770,7 +799,10 @@ func (m Model) Hints() []keyhint.Binding {
 	if m.listed && len(m.changes) > 0 {
 		hints = append(hints, keyhint.Bind("↑/↓", "move"), keyhint.Bind("enter", "diff"))
 	}
-	if m.base.Full == "" {
+	switch {
+	case m.title != "":
+		return append(hints, keyhint.Bind("esc/q", "close"))
+	case m.base.Full == "":
 		return append(hints, keyhint.Bind("b", "compare").Dropped(2), keyhint.Bind("esc/q", "close"))
 	}
 	hints = append(hints, keyhint.Bind("b", "base").Dropped(2))

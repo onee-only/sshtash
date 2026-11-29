@@ -365,6 +365,20 @@ func (r *Repository) FileDiff(ctx context.Context, c Change, maxSize int64) (Fil
 	return d, nil
 }
 
+// DiffContent diffs two versions of a file that are not a repository's
+// blobs, before and after, nil where the file is not: as FileDiff does
+// blobs, a side over maxSize bytes (if positive) making it TooLarge.
+func DiffContent(before, after []byte, maxSize int64) FileDiff {
+	switch {
+	case maxSize > 0 && (int64(len(before)) > maxSize || int64(len(after)) > maxSize):
+		return FileDiff{TooLarge: true}
+	case IsBinary(before) || IsBinary(after):
+		return FileDiff{Binary: true}
+	}
+	// Not cancellable (see the top of this file).
+	return hunksOf(diff.Do(string(before), string(after)))
+}
+
 // diffContent is one side of a file diff.
 type diffContent struct {
 	text             string

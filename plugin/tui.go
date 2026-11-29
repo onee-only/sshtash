@@ -40,6 +40,13 @@ type Theme struct {
 	Rule    lipgloss.Style // a rule across the screen
 	Add     lipgloss.Style // something added, or good
 	Delete  lipgloss.Style // something removed, or failed
+
+	// The diff's own (see DiffView).
+	Path       lipgloss.Style // a file's path, open
+	File       lipgloss.Style // a file's path, listed
+	Renamed    lipgloss.Style // a renamed file's letter
+	Hunk       lipgloss.Style // a hunk's "@@" header
+	LineNumber lipgloss.Style // the gutter
 }
 
 // Hint is a key and what it does, for the key hints at the bottom.
@@ -55,12 +62,12 @@ func Bind(key, desc string) Hint { return keyhint.Bind(key, desc) }
 //
 // The screen keeps its keys: tab and shift+tab move between tabs, b opens
 // the branch picker, c copies the clone address, ? folds the hints, and
-// esc and q step back; the tab has the others. While it Typing, it has
-// every key.
+// esc and q step back (but in a tab that is Nested, see Nester); the tab
+// has the others. While it Typing, it has every key.
 //
-// What a tab's commands reply comes back to that tab alone: a tab is not
-// told other tabs' or the screen's messages, but for tea.BackgroundColorMsg
-// and RevMsg. A reply to a tea.Sequence is not delivered: use tea.Batch.
+// What a tab's commands reply comes back to that tab alone, a batch's and
+// a sequence's too: a tab is not told other tabs' or the screen's
+// messages, but for tea.BackgroundColorMsg and RevMsg.
 type Tab interface {
 	// Init is the tab's first command, run as the screen opens.
 	Init() tea.Cmd
@@ -77,6 +84,14 @@ type Tab interface {
 	// Typing reports whether the tab takes every key: a text input of it
 	// has the cursor.
 	Typing() bool
+}
+
+// Nester is a Tab with views within it, a list's item opened, say, that
+// esc and q step back from: while it is Nested, they are its, not the
+// screen's.
+type Nester interface {
+	Tab
+	Nested() bool
 }
 
 // RevMsg tells the tabs of the revision the screen shows, when it pins one:
