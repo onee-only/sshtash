@@ -48,10 +48,61 @@ var dropped = []string{
 	"Precedence", "X-Sshtash-Loop", "Received-SPF", "Return-Receipt-To", "Disposition-Notification-To",
 }
 
-// relay is the message raw, of thread t of the repository repo, as it is
-// mailed on to the thread's subscribers: from the thread's address, in
-// the name of its sender, replies to the thread, and its body untouched.
-func (d *Daemon) relay(raw []byte, repo string, t *threadRec, from api.Person, verified bool) ([]byte, error) {
+// letter is a mail of a thread to write, and to whom: a message relayed,
+// or a notice of the daemon's own. It is queued in the outbox, in the
+// transaction that files what it is of, and written as the outbox comes
+// to it, out of any: reading the message, signing and keeping what is
+// sent hold up no one.
+type letter struct {
+	Repo string `json:"repo"` // the repository's name
+	Num  int    `json:"num"`
+	// Root is the thread's first Message-ID, and Subject what a notice
+	// replies to.
+	Root    string `json:"root,omitempty"`
+	Subject string `json:"subject,omitempty"`
+
+	// A message relayed: its hash, in raw, its sender and whether it is
+	// verified.
+	Hash     string     `json:"hash,omitempty"`
+	From     api.Person `json:"from"`
+	Verified bool       `json:"verified,omitempty"`
+	// A notice: its text, and the address it is to (the thread's own, for
+	// one to its subscribers).
+	Text string `json:"text,omitempty"`
+	Addr string `json:"addr,omitempty"`
+
+	// To are the addresses it is sent to.
+	To []string `json:"to"`
+}
+
+// letterOf is a letter of thread t of the repository repo, to to.
+func letterOf(repo string, t *threadRec, to []string) letter {
+	return letter{Repo: repo, Num: t.Num, Root: t.Root, Subject: subjectOf(t), To: to}
+}
+
+// write writes l, and keeps it in sent: its hash.
+func (d *Daemon) write(l letter) (string, error) {
+	var out []byte
+	var err error
+	if l.Hash != "" {
+		raw, rerr := d.store.read("raw", l.Hash)
+		if rerr != nil {
+			return "", permanent{rerr}
+		}
+		out, err = d.relay(raw, l)
+	} else {
+		out, err = d.notice(l, d.now())
+	}
+	if err != nil {
+		return "", permanent{err} // it would not be written the next time either
+	}
+	return d.store.keep("sent", out)
+}
+
+// relay is the message raw, of the letter l, as it is mailed on to the
+// thread's subscribers: from the thread's address, in the name of its
+// sender, replies to the thread, and its body untouched.
+func (d *Daemon) relay(raw []byte, l letter) ([]byte, error) {
 	br := bufio.NewReader(bytes.NewReader(raw))
 	h, err := textproto.ReadHeader(br)
 	if err != nil {
@@ -60,18 +111,18 @@ func (d *Daemon) relay(raw []byte, repo string, t *threadRec, from api.Person, v
 	for _, k := range dropped {
 		h.Del(k)
 	}
-	list := d.addr(repo, t.Num, "")
+	list := d.addr(l.Repo, l.Num, "")
 	mh := mail.Header{}
 	mh.Header.Header = h
-	name := from.String() + " via " + repo
-	if !verified {
-		name = from.String() + " (unverified) via " + repo
+	name := l.From.String() + " via " + l.Repo
+	if !l.Verified {
+		name = l.From.String() + " (unverified) via " + l.Repo
 	}
 	mh.SetAddressList("From", []*mail.Address{{Name: name, Address: list}})
 	mh.SetAddressList("Reply-To", []*mail.Address{{Address: list}})
-	mh.SetAddressList("To", []*mail.Address{{Name: repo + " #" + strconv.Itoa(t.Num), Address: list}})
-	d.listFields(&mh, repo, t.Num)
-	mh.Set("X-Original-From", (&mail.Address{Name: from.Name, Address: from.Addr}).String())
+	mh.SetAddressList("To", []*mail.Address{{Name: l.Repo + " #" + strconv.Itoa(l.Num), Address: list}})
+	d.listFields(&mh, l.Repo, l.Num)
+	mh.Set("X-Original-From", (&mail.Address{Name: l.From.Name, Address: l.From.Addr}).String())
 	var b bytes.Buffer
 	if err := textproto.WriteHeader(&b, mh.Header.Header); err != nil {
 		return nil, err
@@ -92,32 +143,32 @@ func (d *Daemon) listFields(h *mail.Header, repo string, num int) {
 	h.Set("X-Sshtash-Loop", d.listID(repo))
 }
 
-// notice is a mail of the daemon's own about thread t, to to: its text, in
-// reply to the thread's first message.
-func (d *Daemon) notice(repo string, t *threadRec, to string, text string, now time.Time) ([]byte, error) {
+// notice is the letter l, a notice of the daemon's own: its text, in reply
+// to the thread's first message.
+func (d *Daemon) notice(l letter, now time.Time) ([]byte, error) {
 	var h mail.Header
-	list := d.addr(repo, t.Num, "")
-	h.SetAddressList("From", []*mail.Address{{Name: repo, Address: list}})
-	h.SetAddressList("To", []*mail.Address{{Address: to}})
+	list := d.addr(l.Repo, l.Num, "")
+	h.SetAddressList("From", []*mail.Address{{Name: l.Repo, Address: list}})
+	h.SetAddressList("To", []*mail.Address{{Address: l.Addr}})
 	h.SetAddressList("Reply-To", []*mail.Address{{Address: list}})
-	h.SetSubject("Re: " + subjectOf(t))
+	h.SetSubject("Re: " + l.Subject)
 	h.SetDate(now)
 	if err := h.GenerateMessageIDWithHostname(d.conf.Domain); err != nil {
 		return nil, err
 	}
-	if t.Root != "" && !strings.HasPrefix(t.Root, "sha256:") {
-		h.SetMsgIDList("In-Reply-To", []string{t.Root})
-		h.SetMsgIDList("References", []string{t.Root})
+	if l.Root != "" && !strings.HasPrefix(l.Root, "sha256:") {
+		h.SetMsgIDList("In-Reply-To", []string{l.Root})
+		h.SetMsgIDList("References", []string{l.Root})
 	}
 	h.Set("Auto-Submitted", "auto-generated")
-	d.listFields(&h, repo, t.Num)
+	d.listFields(&h, l.Repo, l.Num)
 	h.SetContentType("text/plain", map[string]string{"charset": "utf-8"})
 	var b bytes.Buffer
 	w, err := mail.CreateSingleInlineWriter(&b, h)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := io.WriteString(w, strings.ReplaceAll(text, "\n", "\r\n")); err != nil {
+	if _, err := io.WriteString(w, strings.ReplaceAll(l.Text, "\n", "\r\n")); err != nil {
 		return nil, err
 	}
 	if err := w.Close(); err != nil {

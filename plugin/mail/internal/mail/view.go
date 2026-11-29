@@ -10,9 +10,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/onee-only/sshtash/plugin"
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
-	"github.com/onee-only/sshtash/plugin/mail/internal/patch"
 )
 
 // view draws the tab: the list, or the thread open.
@@ -23,12 +21,8 @@ func (t *tab) view() string {
 			return o.diff.View()
 		}
 		lines = t.threadLines()
-		room := max(t.height, 1)
-		if t.note != "" || o.confirm {
-			room--
-		}
-		o.scroll = min(o.scroll, max(len(lines)-room, 0))
-		lines = lines[min(o.scroll, len(lines)):]
+		room := t.threadRoom()
+		lines = lines[min(o.scroll, max(len(lines)-room, 0)):]
 		lines = lines[:min(len(lines), room)]
 	} else {
 		lines = t.listLines()
@@ -75,17 +69,50 @@ func (t *tab) listLines() []string {
 		}
 		return append(lines, th.Note.Render(what+kind+"."))
 	}
-	room := max(t.height-len(lines)-1, 1)
-	if t.note == "" {
-		room++
-	}
-	t.scroll = min(max(t.scroll, t.cursor-room+1), t.cursor)
-	t.scroll = max(min(t.scroll, len(items)-room), 0)
+	room := t.listRoom()
 	now := time.Now()
 	for i := t.scroll; i < min(t.scroll+room, len(items)); i++ {
 		lines = append(lines, t.row(items[i], i == t.cursor, now))
 	}
 	return lines
+}
+
+// listHead is how many lines the list has above its rows.
+const listHead = 2
+
+// listRoom is how many rows of the list fit, under its head and over the
+// note, if there is one.
+func (t *tab) listRoom() int {
+	room := max(t.height-listHead, 1)
+	if t.note != "" {
+		room = max(room-1, 1)
+	}
+	return room
+}
+
+// threadRoom is how many lines of the open thread fit, over the note or
+// the question, if there is one.
+func (t *tab) threadRoom() int {
+	room := max(t.height, 1)
+	if t.note != "" || t.open.confirm {
+		room = max(room-1, 1)
+	}
+	return room
+}
+
+// keepInView scrolls the list to keep the cursor's row in it, moving no
+// more than it must, or the open thread to keep within it: in Update, not
+// View, which sees a copy of the tab.
+func (t *tab) keepInView() {
+	if o := t.open; o != nil {
+		if o.diff == nil && o.scroll > 0 {
+			o.scroll = min(o.scroll, max(len(t.threadLines())-t.threadRoom(), 0))
+		}
+		return
+	}
+	room, n := t.listRoom(), len(t.shown())
+	t.scroll = min(max(t.scroll, t.cursor-room+1), t.cursor)
+	t.scroll = max(min(t.scroll, n-room), 0)
 }
 
 // row is a thread, listed.
@@ -258,7 +285,7 @@ func (t *tab) seriesLines() []string {
 			}
 		}
 		lines = append(lines, line)
-		lines = append(lines, t.resultLines(a.result, tg.Branch.Name)...)
+		lines = append(lines, t.resultLines(a, tg.Branch.Name)...)
 	}
 	lines = append(lines, "")
 	for _, p := range s.s.Patches {
@@ -269,17 +296,12 @@ func (t *tab) seriesLines() []string {
 
 // resultLines says how the series applied: the files it changes, or the
 // hunk that did not apply, and where it was looked for.
-func (t *tab) resultLines(r patch.Result, branch string) []string {
-	th := t.theme
+func (t *tab) resultLines(a *applied, branch string) []string {
+	th, r := t.theme, a.result
 	f := r.Failure
 	if f == nil {
-		added, deleted := 0, 0
-		for _, file := range r.Files {
-			a, d := counted(file)
-			added, deleted = added+a, deleted+d
-		}
 		line := th.Add.Render(fmt.Sprintf("✓ Applies to %s: %s", branch, plural(len(r.Files), "file"))) + " " +
-			th.Add.Render(fmt.Sprintf("+%d", added)) + " " + th.Delete.Render(fmt.Sprintf("−%d", deleted))
+			th.Add.Render(fmt.Sprintf("+%d", a.added)) + " " + th.Delete.Render(fmt.Sprintf("−%d", a.deleted))
 		if r.Moved > 0 {
 			line += th.Note.Render(fmt.Sprintf(" · %s moved", plural(r.Moved, "hunk")))
 		}
@@ -298,9 +320,6 @@ func (t *tab) resultLines(r patch.Result, branch string) []string {
 	}
 	return lines
 }
-
-// counted is the lines a file's change adds and deletes.
-func counted(f patch.File) (added, deleted int) { return plugin.DiffCount(f.Old, f.New, maxFile) }
 
 // rawLines is the shown version's patches as they were sent.
 func (t *tab) rawLines() []string {

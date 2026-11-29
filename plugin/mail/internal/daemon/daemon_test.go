@@ -28,6 +28,7 @@ import (
 
 	"github.com/emersion/go-msgauth/dkim"
 	"github.com/emersion/go-smtp"
+	bolt "go.etcd.io/bbolt"
 
 	"github.com/onee-only/sshtash/plugin"
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
@@ -188,9 +189,14 @@ func (f *fixture) deliver(raw []byte, to ...string) {
 	}
 }
 
-// flush sends what is due, and returns what was sent since the last flush.
+// flush sends what is due, letters written and then sent, and returns
+// what was sent since the last flush.
 func (f *fixture) flush() []sent {
-	f.d.sendDue(f.t.Context())
+	for range 10 {
+		if next := f.d.sendDue(f.t.Context()); next.IsZero() || next.After(f.d.now()) {
+			break
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := f.sent
@@ -539,6 +545,37 @@ func TestSMTP(t *testing.T) {
 	raw, _ := f.d.store.read("raw", th.Messages[0].ID)
 	if !strings.HasPrefix(string(raw), "Received: from ") || !strings.Contains(string(raw), "spf=none") {
 		t.Errorf("kept as\n%s", raw)
+	}
+}
+
+// TestOldStore checks a store kept before its indexes were is indexed as
+// it is opened: its repositories found by name, and its outbox sent.
+func TestOldStore(t *testing.T) {
+	f := newFixture(t, nil)
+	f.deliver(f.mail("Alice <alice@example.org>", "One", "Message-ID: <a@example.org>\n", "x\n"), "proj@forge.example")
+	err := f.d.store.db.Update(func(tx *bolt.Tx) error {
+		return errors.Join(tx.DeleteBucket(bucketNames), tx.DeleteBucket(bucketDue), tx.DeleteBucket(bucketHookKeys))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := f.d
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d, err := New(old.conf, old.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	d.resolver, d.now, d.send = old.resolver, old.now, old.send
+	f.d = d
+
+	if r, err := d.recipient("Proj+1@forge.example"); err != nil || r.Repo != "id-proj" {
+		t.Errorf("by name: %+v %v", r, err)
+	}
+	if out := f.flush(); len(out) != 1 || out[0].to != "alice@example.org" {
+		t.Errorf("sent %+v", out)
 	}
 }
 

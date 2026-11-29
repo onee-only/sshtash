@@ -115,16 +115,21 @@ func (d *Daemon) putRepos(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			rec.Name, rec.Public, rec.Gone = rp.Name, rp.Public, false
+			if rec.Counts == nil {
+				c, err := counts(tx, rp.ID)
+				if err != nil {
+					return err
+				}
+				rec.Counts = &c
+			}
 			if err := putJSON(b, []byte(rp.ID), rec); err != nil {
 				return err
 			}
 			if rp.Public {
-				if out.Counts[rp.ID], err = counts(tx, rp.ID); err != nil {
-					return err
-				}
+				out.Counts[rp.ID] = *rec.Counts
 			}
 		}
-		return nil
+		return indexNames(tx)
 	})
 	reply(w, out, err)
 }
@@ -243,8 +248,8 @@ func (d *Daemon) getVersion(w http.ResponseWriter, r *http.Request) {
 		if hash == "" {
 			continue
 		}
-		ref := t.Messages[slices.IndexFunc(t.Messages, func(m msgRef) bool { return m.Hash == hash })]
-		if ref.Hidden != "" && !q.admin {
+		i := slices.IndexFunc(t.Messages, func(m msgRef) bool { return m.Hash == hash })
+		if i < 0 || (t.Messages[i].Hidden != "" && !q.admin) {
 			continue
 		}
 		raw, err := d.store.read("raw", hash)
@@ -282,11 +287,9 @@ func (d *Daemon) postState(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		what := map[api.State]string{api.Open: "reopened", api.Closed: "closed"}[req.State]
-		out, err := d.notice(rec.Name, t, d.addr(rec.Name, t.Num, ""), fmt.Sprintf("#%d was %s.\n", t.Num, what), d.now())
-		if err != nil {
-			return err
-		}
-		return d.mailTo(tx, out, t.Subscribers, d.now())
+		l := letterOf(rec.Name, t, t.Subscribers)
+		l.Text, l.Addr = fmt.Sprintf("#%d was %s.\n", t.Num, what), d.addr(rec.Name, t.Num, "")
+		return d.queueLetter(tx, l, d.now())
 	})
 }
 

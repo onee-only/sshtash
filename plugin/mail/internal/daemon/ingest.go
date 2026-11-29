@@ -248,7 +248,7 @@ func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash stri
 
 // event is the feed's event of what happened to t.
 func (d *Daemon) event(tx *bolt.Tx, repo string, t *threadRec, name string) (*api.Event, error) {
-	c, err := counts(tx, repo)
+	c, err := recount(tx, repo)
 	if err != nil {
 		return nil, err
 	}

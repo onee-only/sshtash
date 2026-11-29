@@ -25,18 +25,24 @@ import (
 // in a file named by its hash (raw), and what was sent, the same (sent):
 //
 //	repos     repository ID → repoRec
+//	names     a repository's name, lower-case → its IDs, of those not gone
 //	threads   repository ID → (number → threadRec)
 //	msgids    repository ID NUL Message-ID → thread number
 //	senders   address → senderRec
 //	outbox    job ID → job
+//	due       when a job is due, its ID → nothing (see putJob)
+//	hookkeys  the key a hook's events merge by → the job they merge into
 //	tokens    VERP token → address mailed, for bounces
 var (
-	bucketRepos   = []byte("repos")
-	bucketThreads = []byte("threads")
-	bucketMsgIDs  = []byte("msgids")
-	bucketSenders = []byte("senders")
-	bucketOutbox  = []byte("outbox")
-	bucketTokens  = []byte("tokens")
+	bucketRepos    = []byte("repos")
+	bucketNames    = []byte("names")
+	bucketThreads  = []byte("threads")
+	bucketMsgIDs   = []byte("msgids")
+	bucketSenders  = []byte("senders")
+	bucketOutbox   = []byte("outbox")
+	bucketDue      = []byte("due")
+	bucketHookKeys = []byte("hookkeys")
+	bucketTokens   = []byte("tokens")
 )
 
 type store struct {
@@ -45,12 +51,14 @@ type store struct {
 }
 
 // repoRec is a repository, as sshtash last said; Gone once it said no more
-// of it. Next is its next thread's number.
+// of it. Next is its next thread's number, and Counts its counts as its
+// threads last changed, nil if they are not known.
 type repoRec struct {
-	Name   string `json:"name"`
-	Public bool   `json:"public"`
-	Gone   bool   `json:"gone,omitempty"`
-	Next   int    `json:"next"`
+	Name   string      `json:"name"`
+	Public bool        `json:"public"`
+	Gone   bool        `json:"gone,omitempty"`
+	Next   int         `json:"next"`
+	Counts *api.Counts `json:"counts,omitempty"`
 }
 
 // threadRec is a thread.
@@ -111,10 +119,18 @@ func openStore(dir string) (*store, error) {
 		return nil, fmt.Errorf("%s: %w (is another sshtash-mail running?)", dir, err)
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bucketRepos, bucketThreads, bucketMsgIDs, bucketSenders, bucketOutbox, bucketTokens} {
+		// The indexes, kept since the store was first made: made afresh
+		// for one kept before them.
+		fresh := tx.Bucket(bucketRepos) == nil
+		unindexed := !fresh && tx.Bucket(bucketNames) == nil
+		for _, b := range [][]byte{bucketRepos, bucketNames, bucketThreads, bucketMsgIDs, bucketSenders, bucketOutbox,
+			bucketDue, bucketHookKeys, bucketTokens} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
+		}
+		if unindexed {
+			return errors.Join(indexNames(tx), indexJobs(tx))
 		}
 		return nil
 	})
@@ -199,36 +215,53 @@ func getRepo(tx *bolt.Tx, id string) (repoRec, bool, error) {
 // repoByName is the repository named name, as it is or else as it is in
 // another case, if one alone is: a mail's address is not case-sensitive.
 func repoByName(tx *bolt.Tx, name string) (string, repoRec, bool, error) {
-	var folded []string
-	var exact string
-	recs := map[string]repoRec{}
-	err := tx.Bucket(bucketRepos).ForEach(func(k, v []byte) error {
+	var ids []string
+	if _, err := getJSON(tx.Bucket(bucketNames), []byte(strings.ToLower(name)), &ids); err != nil {
+		return "", repoRec{}, false, err
+	}
+	var found []repoRec
+	for _, id := range ids {
+		r, ok, err := getRepo(tx, id)
+		if err != nil {
+			return "", repoRec{}, false, err
+		}
+		if ok && r.Name == name {
+			return id, r, true, nil
+		}
+		found = append(found, r)
+	}
+	if len(ids) == 1 && len(found) == 1 {
+		return ids[0], found[0], true, nil
+	}
+	return "", repoRec{}, false, nil
+}
+
+// indexNames indexes the repositories not gone by their names afresh.
+func indexNames(tx *bolt.Tx) error {
+	if tx.Bucket(bucketNames) != nil {
+		if err := tx.DeleteBucket(bucketNames); err != nil {
+			return err
+		}
+	}
+	names, err := tx.CreateBucket(bucketNames)
+	if err != nil {
+		return err
+	}
+	byName := map[string][]string{}
+	err = tx.Bucket(bucketRepos).ForEach(func(k, v []byte) error {
 		var r repoRec
 		if err := json.Unmarshal(v, &r); err != nil {
 			return err
 		}
-		if r.Gone {
-			return nil
-		}
-		id := string(k)
-		recs[id] = r
-		switch {
-		case r.Name == name:
-			exact = id
-		case strings.EqualFold(r.Name, name):
-			folded = append(folded, id)
+		if !r.Gone {
+			byName[strings.ToLower(r.Name)] = append(byName[strings.ToLower(r.Name)], string(k))
 		}
 		return nil
 	})
-	switch {
-	case err != nil:
-		return "", repoRec{}, false, err
-	case exact != "":
-		return exact, recs[exact], true, nil
-	case len(folded) == 1:
-		return folded[0], recs[folded[0]], true, nil
+	for name, ids := range byName {
+		err = errors.Join(err, putJSON(names, []byte(name), ids))
 	}
-	return "", repoRec{}, false, nil
+	return err
 }
 
 // threads is the repository id's bucket of threads.
@@ -311,7 +344,22 @@ func putSender(tx *bolt.Tx, addr string, s senderRec) error {
 	return putJSON(b, []byte(strings.ToLower(addr)), s)
 }
 
-// counts are the repository id's counts.
+// recount counts the repository id's threads, and keeps the counts with
+// it: as its threads change.
+func recount(tx *bolt.Tx, id string) (api.Counts, error) {
+	c, err := counts(tx, id)
+	if err != nil {
+		return c, err
+	}
+	rec, ok, err := getRepo(tx, id)
+	if err != nil || !ok {
+		return c, err
+	}
+	rec.Counts = &c
+	return c, putJSON(tx.Bucket(bucketRepos), []byte(id), rec)
+}
+
+// counts are the repository id's counts, counted.
 func counts(tx *bolt.Tx, id string) (api.Counts, error) {
 	var c api.Counts
 	err := forThreads(tx, id, func(t *threadRec) error {

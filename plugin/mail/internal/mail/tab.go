@@ -102,11 +102,13 @@ type series struct {
 
 // applied is a series applied to a target.
 type applied struct {
-	branch  string // the target asked for, "" for the series' own
-	target  target
-	result  patch.Result
-	err     error
-	working bool
+	branch string // the target asked for, "" for the series' own
+	target target
+	result patch.Result
+	// added and deleted are the lines the result's files add and delete.
+	added, deleted int
+	err            error
+	working        bool
 }
 
 // Tab is the tab, a value.
@@ -137,6 +139,8 @@ type (
 		target   target
 		branches []plugin.Ref
 		result   patch.Result
+		added    int
+		deleted  int
 		err      error
 	}
 	actedMsg struct {
@@ -162,12 +166,15 @@ func (v Tab) Title() string {
 
 func (v Tab) SetSize(width, height int) plugin.Tab {
 	v.t.width, v.t.height = width, height
-	if o := v.t.open; o != nil && o.diff != nil {
-		c := *o
-		d := c.diff.SetSize(width, height)
-		c.diff = &d
+	if o := v.t.open; o != nil {
+		c := *o // a copy, as in Update
+		if c.diff != nil {
+			d := c.diff.SetSize(width, height)
+			c.diff = &d
+		}
 		v.t.open = &c
 	}
+	v.t.keepInView()
 	return v
 }
 
@@ -184,6 +191,7 @@ func (v Tab) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
 		t.open = &o
 	}
 	cmd := t.update(msg)
+	t.keepInView()
 	return t.value(), cmd
 }
 
@@ -218,7 +226,9 @@ func (t *tab) update(msg tea.Msg) tea.Cmd {
 		if o := t.open; o != nil && o.num == msg.num {
 			if s := o.series[msg.n]; s != nil && s.applied != nil && s.applied.branch == msg.branch {
 				o.series = maps.Clone(o.series)
-				o.series[msg.n] = &series{s: s.s, applied: &applied{branch: msg.branch, target: msg.target, result: msg.result, err: msg.err}}
+				o.series[msg.n] = &series{s: s.s, applied: &applied{
+					branch: msg.branch, target: msg.target, result: msg.result, added: msg.added, deleted: msg.deleted, err: msg.err,
+				}}
 				o.branches = msg.branches
 			}
 		}
@@ -435,6 +445,10 @@ func (t *tab) apply() tea.Cmd {
 			patches = append(patches, patch.Patch{Index: p.Index, Title: p.Title, Diff: p.Diff})
 		}
 		msg.result = patch.Apply(t.ctx, newTreeSource(r, tg.Branch.Hash), patches)
+		for _, f := range msg.result.Files {
+			a, d := plugin.DiffCount(f.Old, f.New, maxFile)
+			msg.added, msg.deleted = msg.added+a, msg.deleted+d
+		}
 		return msg
 	}
 }

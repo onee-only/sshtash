@@ -5,6 +5,7 @@ package mail_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -249,5 +250,33 @@ func TestPatches(t *testing.T) {
 	}, "#2 came")
 	if v := view(drive.Press(tab, "enter")); !strings.Contains(v, "#2 main: greet all") || !strings.Contains(v, "(the default branch)") {
 		t.Errorf("#2:\n%s", v)
+	}
+}
+
+// TestListScroll checks the list scrolls no more than it must to keep the
+// cursor's row in it: up from the bottom, it stays put.
+func TestListScroll(t *testing.T) {
+	s := serve(t)
+	for i := 1; i <= 12; i++ {
+		s.mail(t, fmt.Sprintf("From: A <a@elsewhere.example>\nSubject: Issue %d\nMessage-ID: <i%d@x>\n\nx\n", i, i))
+	}
+	s.wait(t, func() bool { return s.h.Labels("proj", plugin.Viewer{})[0].Tag == "12 issues" }, "the issues were counted")
+	tab := drive.Press(tabNamed(t, s.h, "Issues", plugin.Viewer{}).SetSize(120, 8), "r", "G")
+	first := func() string {
+		for _, l := range strings.Split(view(tab), "\n") {
+			if f := strings.Fields(strings.TrimPrefix(l, ">")); len(f) > 0 && strings.HasPrefix(f[0], "#") {
+				return f[0]
+			}
+		}
+		return ""
+	}
+	if got := first(); got != "#6" {
+		t.Fatalf("at the bottom, the first row is %s:\n%s", got, view(tab))
+	}
+	if tab = drive.Press(tab, "k"); first() != "#6" {
+		t.Errorf("up from the bottom, the first row is %s:\n%s", first(), view(tab))
+	}
+	if tab = drive.Press(tab, "k", "k", "k", "k", "k", "k"); first() != "#8" {
+		t.Errorf("at the top of the view, the first row is %s:\n%s", first(), view(tab))
 	}
 }

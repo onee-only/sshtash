@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,8 +29,8 @@ import (
 	"github.com/onee-only/sshtash/plugin/mail/internal/message"
 )
 
-// The outbox is what is to be sent: a mail to one address, or an event to
-// a hook. What fails is tried again, a minute later, then longer each time
+// The outbox is what is to be sent: a letter to write, a mail to one
+// address, or an event to a hook. What fails is tried again, a minute later, then longer each time
 // up to an hour, for jobGiveUp; a mail the server refuses for good is not.
 const (
 	jobGiveUp   = 48 * time.Hour
@@ -38,9 +39,11 @@ const (
 	tokenKeep   = 14 * 24 * time.Hour // how long a bounce is told to its mail
 )
 
-// job is a mail to send, or an event to tell a hook.
+// job is a letter to write, a mail to send, or an event to tell a hook.
 type job struct {
 	ID uint64 `json:"id"`
+	// A letter: written, it is a mail to each of its addresses.
+	Letter *letter `json:"letter,omitempty"`
 	// A mail: the hash it is kept under in sent, and its address.
 	File string `json:"file,omitempty"`
 	To   string `json:"to,omitempty"`
@@ -140,34 +143,28 @@ func (d *Daemon) mailOut(tx *bolt.Tx, repo *repoRec, t *threadRec, ref msgRef, v
 		}
 	}
 	if len(to) > 0 {
-		raw, err := d.store.read("raw", ref.Hash)
-		if err != nil {
-			return err
-		}
-		out, err := d.relay(raw, repo.Name, t, ref.From, verified)
-		if err != nil {
-			return err
-		}
-		if err := d.mailTo(tx, out, to, now); err != nil {
+		l := letterOf(repo.Name, t, to)
+		l.Hash, l.From, l.Verified = ref.Hash, ref.From, verified
+		if err := d.queueLetter(tx, l, now); err != nil {
 			return err
 		}
 	}
 	if verified && len(t.Messages) == 1 {
-		out, err := d.notice(repo.Name, t, sender, d.opened(repo.Name, t), now)
-		if err != nil {
-			return err
-		}
-		return d.mailTo(tx, out, []string{sender}, now)
+		l := letterOf(repo.Name, t, []string{sender})
+		l.Text, l.Addr = d.opened(repo.Name, t), sender
+		return d.queueLetter(tx, l, now)
 	}
 	return nil
 }
 
-// mailTo keeps out, and queues it to each of to that may be mailed.
-func (d *Daemon) mailTo(tx *bolt.Tx, out []byte, to []string, now time.Time) error {
-	hash, err := d.store.keep("sent", out)
-	if err != nil {
-		return err
-	}
+// queueLetter queues the letter l, to be written.
+func (d *Daemon) queueLetter(tx *bolt.Tx, l letter, now time.Time) error {
+	return d.enqueue(tx, job{Letter: &l, Created: now, Due: now})
+}
+
+// queueMail queues the mail hash, kept in sent, to each of to that may be
+// mailed.
+func (d *Daemon) queueMail(tx *bolt.Tx, hash string, to []string, now time.Time) error {
 	for _, addr := range to {
 		s, err := getSender(tx, addr)
 		if err != nil {
@@ -184,44 +181,104 @@ func (d *Daemon) mailTo(tx *bolt.Tx, out []byte, to []string, now time.Time) err
 }
 
 func (d *Daemon) enqueue(tx *bolt.Tx, j job) error {
-	b := tx.Bucket(bucketOutbox)
-	id, err := b.NextSequence()
+	id, err := tx.Bucket(bucketOutbox).NextSequence()
 	if err != nil {
 		return err
 	}
 	j.ID = id
-	return putJSON(b, idKey(id), j)
+	return putJob(tx, j, nil)
+}
+
+// The outbox's jobs are kept by ID, and indexed: by when they are due
+// (bucketDue), and a hook's event not yet tried by the key events merge by
+// (bucketHookKeys), which a job leaves as it is tried.
+
+// dueKey is j's key in the due index: when it is due, then its ID.
+func dueKey(j job) []byte {
+	k := make([]byte, 16)
+	binary.BigEndian.PutUint64(k, uint64(max(j.Due.UnixNano(), 0)))
+	binary.BigEndian.PutUint64(k[8:], j.ID)
+	return k
+}
+
+// putJob keeps j, and indexes it; was, if not nil, is j as it was kept.
+func putJob(tx *bolt.Tx, j job, was *job) error {
+	due := tx.Bucket(bucketDue)
+	if was != nil {
+		if err := due.Delete(dueKey(*was)); err != nil {
+			return err
+		}
+	}
+	if err := putJSON(tx.Bucket(bucketOutbox), idKey(j.ID), j); err != nil {
+		return err
+	}
+	if err := due.Put(dueKey(j), nil); err != nil {
+		return err
+	}
+	if j.Key != "" && j.Tries == 0 {
+		return tx.Bucket(bucketHookKeys).Put([]byte(j.Key), idKey(j.ID))
+	}
+	return unhook(tx, j)
+}
+
+// dropJob forgets j.
+func dropJob(tx *bolt.Tx, j job) error {
+	return errors.Join(tx.Bucket(bucketOutbox).Delete(idKey(j.ID)), tx.Bucket(bucketDue).Delete(dueKey(j)), unhook(tx, j))
+}
+
+// unhook takes j out of the index of events to merge into, if it is in.
+func unhook(tx *bolt.Tx, j job) error {
+	b := tx.Bucket(bucketHookKeys)
+	if j.Key == "" || !bytes.Equal(b.Get([]byte(j.Key)), idKey(j.ID)) {
+		return nil
+	}
+	return b.Delete([]byte(j.Key))
+}
+
+// indexJobs indexes the outbox afresh: for a store kept before it was.
+func indexJobs(tx *bolt.Tx) error {
+	for _, name := range [][]byte{bucketDue, bucketHookKeys} {
+		if tx.Bucket(name) != nil {
+			if err := tx.DeleteBucket(name); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.CreateBucket(name); err != nil {
+			return err
+		}
+	}
+	return tx.Bucket(bucketOutbox).ForEach(func(_, v []byte) error {
+		var j job
+		if err := json.Unmarshal(v, &j); err != nil {
+			return err
+		}
+		return putJob(tx, j, nil)
+	})
 }
 
 // coalesce queues j, a hook's event, or merges it into the one queued of
-// its key: the latest event, counted, due when that one is, or now if
-// complete says it is whole.
+// its key and not yet tried: the latest event, counted, due when that one
+// is, or now if complete says it is whole.
 func (d *Daemon) coalesce(tx *bolt.Tx, j job, complete bool) error {
-	b := tx.Bucket(bucketOutbox)
-	var found *job
-	err := b.ForEach(func(_, v []byte) error {
-		var q job
-		if err := json.Unmarshal(v, &q); err != nil {
+	var found job
+	ok := false
+	if id := tx.Bucket(bucketHookKeys).Get([]byte(j.Key)); id != nil {
+		var err error
+		if ok, err = getJSON(tx.Bucket(bucketOutbox), id, &found); err != nil {
 			return err
 		}
-		if found == nil && q.Key == j.Key && q.Tries == 0 {
-			found = &q
-		}
-		return nil
-	})
-	if err != nil {
-		return err
 	}
-	if found == nil {
+	if !ok || found.Tries != 0 {
 		return d.enqueue(tx, j)
 	}
+	was := found
 	count := found.Event.Count + 1
 	found.Event = j.Event
 	found.Event.Count = count
 	if complete && j.Due.Before(found.Due) {
 		found.Due = j.Due
 	}
-	return putJSON(b, idKey(found.ID), found)
+	return putJob(tx, found, &was)
 }
 
 // wakeOutbox has the outbox looked at now.
@@ -259,18 +316,22 @@ func (d *Daemon) sendDue(ctx context.Context) time.Time {
 	var next time.Time
 	now := d.now()
 	err := d.store.db.View(func(tx *bolt.Tx) error {
-		return tx.Bucket(bucketOutbox).ForEach(func(_, v []byte) error {
+		jobs := tx.Bucket(bucketOutbox)
+		c := tx.Bucket(bucketDue).Cursor()
+		for k, _ := c.First(); k != nil; k, _ = c.Next() {
+			at := time.Unix(0, int64(binary.BigEndian.Uint64(k))) //nolint:gosec // written from a time
+			if at.After(now) {
+				next = at
+				break
+			}
 			var j job
-			if err := json.Unmarshal(v, &j); err != nil {
+			if ok, err := getJSON(jobs, k[8:], &j); err != nil {
 				return err
-			}
-			if !j.Due.After(now) {
+			} else if ok {
 				due = append(due, j)
-			} else if next.IsZero() || j.Due.Before(next) {
-				next = j.Due
 			}
-			return nil
-		})
+		}
+		return nil
 	})
 	if err != nil {
 		d.log.Error("Could not read the outbox", "error", err)
@@ -296,10 +357,18 @@ func (d *Daemon) run(ctx context.Context, j job) {
 	ctx, cancel := context.WithTimeout(ctx, jobTimeout)
 	defer cancel()
 	var err error
-	if j.File != "" {
+	var written string // the letter j, written
+	switch {
+	case j.Letter != nil:
+		written, err = d.write(*j.Letter)
+	case j.File != "":
 		err = d.sendMail(ctx, j)
-	} else {
-		err = d.runHook(ctx, j)
+	default:
+		// Events that come while it is told are merged into another: this
+		// one is told as it was.
+		if err = d.store.db.Update(func(tx *bolt.Tx) error { return unhook(tx, j) }); err == nil {
+			err = d.runHook(ctx, j)
+		}
 	}
 	if ctx.Err() != nil && err != nil && errors.Is(err, context.Canceled) {
 		return // stopping: done as the daemon starts again
@@ -308,19 +377,24 @@ func (d *Daemon) run(ctx context.Context, j job) {
 	var perm permanent
 	gaveUp := err != nil && (errors.As(err, &perm) || d.now().Sub(j.Created) > jobGiveUp)
 	err2 := d.store.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketOutbox)
 		if err == nil || gaveUp {
 			if gaveUp && j.File != "" {
 				if err := d.countBounce(tx, j.To); err != nil {
 					return err
 				}
 			}
-			return b.Delete(idKey(j.ID))
+			if err == nil && j.Letter != nil {
+				if err := d.queueMail(tx, written, j.Letter.To, d.now()); err != nil {
+					return err
+				}
+			}
+			return dropJob(tx, j)
 		}
+		was := j
 		j.Tries++
 		j.Err = err.Error()
 		j.Due = d.now().Add(min(time.Minute<<min(j.Tries-1, 10), time.Hour))
-		return putJSON(b, idKey(j.ID), j)
+		return putJob(tx, j, &was)
 	})
 	switch {
 	case err2 != nil:
