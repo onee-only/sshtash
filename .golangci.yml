@@ -22,12 +22,11 @@ linters:
     depguard:
       rules:
         # A plugin uses sshtash through package plugin alone (and its own
-        # internal packages), never sshtash's internals: plugin/plugintest,
-        # which runs sshtash's plugin host, is the one exception.
+        # internal packages), never sshtash's internals; its tests may run
+        # it on sshtash's plugin host, through tests/utils/plugin.
         plugins:
           files:
             - "**/plugin/*/**"
-            - "!**/plugin/plugintest/**"
           deny:
             - pkg: github.com/onee-only/sshtash/internal
               desc: plugins use sshtash through github.com/onee-only/sshtash/plugin

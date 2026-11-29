@@ -18,10 +18,10 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/onee-only/sshtash/plugin"
-	"github.com/onee-only/sshtash/plugin/plugintest"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 	"github.com/onee-only/sshtash/tests/utils/gitserver"
+	plugin_util "github.com/onee-only/sshtash/tests/utils/plugin"
 )
 
 // remote is a repository served over https, at URL, asking for u and p
@@ -107,7 +107,7 @@ func same(a, b map[string]string) bool {
 }
 
 // started runs the plugin over h, with table, and returns it and its Host.
-func started(t *testing.T, h *plugintest.Harness, table map[string]any) (*Mirror, plugin.Host) {
+func started(t *testing.T, h *plugin_util.Harness, table map[string]any) (*Mirror, plugin.Host) {
 	t.Helper()
 	m := New().(*Mirror)
 	m.tick = time.Hour // due is called by the tests
@@ -117,7 +117,7 @@ func started(t *testing.T, h *plugintest.Harness, table map[string]any) (*Mirror
 
 // settle waits for the plugin to be told of every change, and to sync
 // what that queued.
-func settle(t *testing.T, h *plugintest.Harness, m *Mirror) {
+func settle(t *testing.T, h *plugin_util.Harness, m *Mirror) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -140,7 +140,7 @@ func settle(t *testing.T, h *plugintest.Harness, m *Mirror) {
 // over.
 func TestPull(t *testing.T) {
 	up := serve(t, git_util.Branched, "", "")
-	h := plugintest.New(t)
+	h := plugin_util.New(t)
 	repo := h.AddRepo("mirror", nil)
 	m, host := started(t, h, map[string]any{"ca_files": []any{up.CA}})
 
@@ -198,8 +198,8 @@ func pushTable(t *testing.T, up *remote) map[string]any {
 // with a credential not offered to its host is not.
 func TestPush(t *testing.T) {
 	up := serve(t, nil, "u", "p")
-	h := plugintest.New(t)
-	repo := h.AddRepo("proj", git_util.LinearHistory)
+	h := plugin_util.New(t)
+	repo := h.AddRepo("proj", plugin_util.Linear)
 	m, host := started(t, h, pushTable(t, up))
 	settle(t, h, m)
 
@@ -239,8 +239,8 @@ func TestPush(t *testing.T) {
 
 // TestTrust checks a host met is trusted, its line added to known_hosts.
 func TestTrust(t *testing.T) {
-	h := plugintest.New(t)
-	repo := h.AddRepo("proj", git_util.LinearHistory)
+	h := plugin_util.New(t)
+	repo := h.AddRepo("proj", plugin_util.Linear)
 	m, _ := started(t, h, nil)
 	p, _ := m.store.addPush(repo.Path, Push{URL: "ssh://git@host.example/x.git"}, time.Now())
 	j := job{id: repo.Path, push: p.ID}
@@ -294,8 +294,8 @@ func TestConfig(t *testing.T) {
 // remote checked, then saved.
 func TestTabAddPush(t *testing.T) {
 	up := serve(t, git_util.Tagged, "u", "p")
-	h := plugintest.New(t)
-	repo := h.AddRepo("proj", git_util.LinearHistory)
+	h := plugin_util.New(t)
+	repo := h.AddRepo("proj", plugin_util.Linear)
 	h.SetMode(plugin.Local) // the tab alone: nothing syncs
 	m, _ := started(t, h, pushTable(t, up))
 
@@ -343,8 +343,8 @@ func TestTabAddPush(t *testing.T) {
 // mirror of, when it needs no credentials.
 func TestTabPullConfirm(t *testing.T) {
 	up := serve(t, git_util.Branched, "", "")
-	h := plugintest.New(t)
-	repo := h.AddRepo("proj", git_util.LinearHistory)
+	h := plugin_util.New(t)
+	repo := h.AddRepo("proj", plugin_util.Linear)
 	h.SetMode(plugin.Local)
 	m, _ := started(t, h, map[string]any{"ca_files": []any{up.CA}})
 
@@ -385,7 +385,7 @@ func TestTabPullConfirm(t *testing.T) {
 // TestLabelsHideCredentialed checks what a repository is a mirror of is not
 // said to anyone but the admin when it is reached with credentials.
 func TestLabelsHideCredentialed(t *testing.T) {
-	h := plugintest.New(t)
+	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", nil)
 	m, _ := started(t, h, nil)
 	_ = m.store.setPull(repo.Path, Pull{URL: "https://example.com/private.git", Credential: "tok"})
@@ -400,7 +400,7 @@ func TestLabelsHideCredentialed(t *testing.T) {
 // TestTabScrolls checks a tab too short for its mirrors shows the one
 // selected, saying what is above and below.
 func TestTabScrolls(t *testing.T) {
-	h := plugintest.New(t)
+	h := plugin_util.New(t)
 	h.SetMode(plugin.Local)
 	repo := h.AddRepo("proj", nil)
 	m, _ := started(t, h, nil)
@@ -423,8 +423,8 @@ func TestTabScrolls(t *testing.T) {
 // refused by a host it does not know, which is waiting to be trusted, then
 // pushed to once it is.
 func TestSSH(t *testing.T) {
-	h := plugintest.New(t)
-	repo := h.AddRepo("proj", git_util.LinearHistory)
+	h := plugin_util.New(t)
+	repo := h.AddRepo("proj", plugin_util.Linear)
 	key := filepath.Join(t.TempDir(), "keys", "mirror")
 	m, host := started(t, h, map[string]any{"credentials": map[string]any{
 		"deploy": map[string]any{"hosts": []any{"127.0.0.1"}, "ssh_key": key},

@@ -22,7 +22,7 @@ import (
 type pong struct{ n int }
 
 // fakeTab is a plugin's tab: it shows what it was told, replies to "p"
-// with a pong, takes every key after "i" until enter, and asks for the
+// with a pong, and to "s" with a sequence of two, takes every key after "i" until enter, and asks for the
 // clipboard on "y".
 type fakeTab struct {
 	title         string
@@ -61,6 +61,9 @@ func (f fakeTab) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
 			return f, tea.Batch(func() tea.Msg { return pong{n + 1} })
 		case msg.String() == "y":
 			return f, tea.SetClipboard("copied")
+		case msg.String() == "s":
+			n := f.pongs
+			return f, tea.Sequence(func() tea.Msg { return pong{n + 1} }, func() tea.Msg { return pong{n + 2} })
 		}
 	case started:
 		f.started = true
@@ -113,6 +116,10 @@ func TestPluginTabs(t *testing.T) {
 	m = drive.Press(m, "x", "p", "p")
 	if !strings.Contains(plainView(m), "Alpha started=true keys=x,p,p pongs=||") {
 		t.Errorf("keys or replies lost:\n%s", plainView(m))
+	}
+	m = drive.Press(m, "s")
+	if !strings.Contains(plainView(m), "keys=x,p,p,s pongs=||||") {
+		t.Errorf("a sequence's replies lost:\n%s", plainView(m))
 	}
 	// Beta was told nothing of Alpha's.
 	m = drive.Press(m, "tab")

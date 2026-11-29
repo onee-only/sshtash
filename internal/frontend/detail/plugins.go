@@ -137,32 +137,41 @@ func (m Model) replyToPlugin(msg tabMsg) (Model, tea.Cmd) {
 // teaPkg is bubbletea's package: its messages are the runtime's.
 var teaPkg = reflect.TypeFor[tea.BatchMsg]().PkgPath()
 
+// cmdType is tea.Cmd's type: the runtime's batches and sequences are
+// slices of it.
+var cmdType = reflect.TypeFor[tea.Cmd]()
+
 // wrapTab is cmd, a plugin tab's, replying for the tab id alone (tabMsg).
-// Batches are wrapped within; the runtime's own messages (a clipboard to
-// set, a sequence to run) are left for it.
+// Batches and sequences are wrapped within, keeping their kind; the
+// runtime's other messages (a clipboard to set, a window title) are left
+// for it.
 func wrapTab(id uint64, cmd tea.Cmd) tea.Cmd {
 	if cmd == nil {
 		return nil
 	}
 	return func() tea.Msg {
 		msg := cmd()
-		switch msg := msg.(type) {
-		case nil:
+		if msg == nil {
 			return nil
-		case tea.BatchMsg:
-			out := make(tea.BatchMsg, len(msg))
-			for i, c := range msg {
-				out[i] = wrapTab(id, c)
-			}
-			return out
 		}
-		t := reflect.TypeOf(msg)
+		v := reflect.ValueOf(msg)
+		t := v.Type()
 		for t.Kind() == reflect.Pointer {
 			t = t.Elem()
 		}
-		if t.PkgPath() == teaPkg {
-			return msg
+		if t.PkgPath() != teaPkg {
+			return tabMsg{id: id, msg: msg}
 		}
-		return tabMsg{id: id, msg: msg}
+		// tea.BatchMsg, and the sequence tea.Sequence makes, whose type
+		// is the runtime's own: the same, of the commands wrapped.
+		if v.Kind() == reflect.Slice && v.Type().Elem() == cmdType {
+			out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+			for i := range v.Len() {
+				c, _ := v.Index(i).Interface().(tea.Cmd)
+				out.Index(i).Set(reflect.ValueOf(wrapTab(id, c)))
+			}
+			return out.Interface()
+		}
+		return msg
 	}
 }

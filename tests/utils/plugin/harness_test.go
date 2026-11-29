@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-package plugintest_test
+package plugin_util_test
 
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/onee-only/sshtash/plugin"
-	"github.com/onee-only/sshtash/plugin/plugintest"
-	git_util "github.com/onee-only/sshtash/tests/utils/git"
+	plugin_util "github.com/onee-only/sshtash/tests/utils/plugin"
 )
 
 // heads is a plugin that keeps each repository's HEAD commit, as it is
@@ -48,10 +48,10 @@ func (p *heads) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 // TestHarness checks a plugin runs over the harness's repositories, is
 // told of them, reads them, keeps what it read, and checks pushes.
 func TestHarness(t *testing.T) {
-	h := plugintest.New(t)
-	before := h.AddRepo("before", git_util.LinearHistory)
+	h := plugin_util.New(t)
+	before := h.AddRepo("before", plugin_util.Linear)
 	host := h.Start(plugin.Manifest{Name: "heads", New: func() plugin.Plugin { return &heads{} }}, map[string]any{"refuse": "refs/heads/locked"})
-	after := h.AddRepo("after", git_util.Tagged)
+	after := h.AddRepo("after", plugin_util.Tagged)
 	h.Settle()
 
 	kept := map[string]string{}
@@ -76,5 +76,27 @@ func TestHarness(t *testing.T) {
 	}
 	if err := h.PreReceive("before", plugin.RefUpdate{Name: "refs/heads/main"}); err != nil {
 		t.Errorf("PreReceive = %v", err)
+	}
+}
+
+// TestOwnFixture checks a repository a test makes itself, at the directory
+// it is given, is catalogued and read as any other.
+func TestOwnFixture(t *testing.T) {
+	h := plugin_util.New(t)
+	host := h.Start(plugin.Manifest{Name: "heads", New: func() plugin.Plugin { return &heads{} }}, nil)
+	var made string
+	repo := h.AddRepo("own", func(dir string) error {
+		made = dir
+		return plugin_util.Branched(dir)
+	})
+	if filepath.Base(made) != repo.Path {
+		t.Errorf("made at %q, catalogued at %q", made, repo.Path)
+	}
+	r, err := host.Open(t.Context(), repo.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref, err := r.HeadRef(t.Context()); err != nil || ref.Full != "refs/heads/feature/widget" {
+		t.Errorf("HEAD %+v, %v", ref, err)
 	}
 }

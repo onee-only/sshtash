@@ -4,7 +4,8 @@
 // Package plugin is what a plugin of sshtash is written against: how it is
 // registered, started and stopped, the hooks sshtash calls it through, and
 // the Host it calls sshtash through. It is the one package of sshtash a
-// plugin imports (with its own subpackages, remote and plugintest).
+// plugin imports (with its subpackage remote); its tests run it with
+// tests/utils/plugin.
 //
 // A plugin lives in plugin/<name>, its implementation under
 // plugin/<name>/internal, out of the other plugins' reach. Its register.go,

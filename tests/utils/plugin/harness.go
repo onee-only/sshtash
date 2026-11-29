@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-// Package plugintest runs a plugin as sshtash does, for its tests: over a
+// Package plugin_util runs a plugin as sshtash does, for its tests: over a
 // catalog and repositories of the test's own, on disk, with sshtash's own
 // plugin host.
 //
-//	h := plugintest.New(t)
-//	h.AddRepo("proj", git_util.LinearHistory)
+//	h := plugin_util.New(t)
+//	h.AddRepo("proj", plugin_util.Linear)
 //	h.Start(mine.Manifest, map[string]any{"key": "value"})
 //	h.Changed("proj")
 //	h.Settle()
-package plugintest
+package plugin_util
 
 import (
 	"context"
@@ -30,8 +30,27 @@ import (
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
-// Fixture builds a repository at rel in fs (see tests/utils/git's).
-type Fixture func(fs billy.Filesystem, rel string) *git_util.Builder
+// Fixture makes a bare repository at dir, which does not exist yet, as a
+// test wants it: with go-git, git, or one of those here.
+type Fixture func(dir string) error
+
+// Fixtures of sshtash's own tests, made with fixed times and authors.
+var (
+	// Linear is one branch, main, of a few commits.
+	Linear Fixture = fixture(git_util.LinearHistory)
+	// Branched is main and a feature branch off it, feature/widget
+	// checked out (HEAD).
+	Branched Fixture = fixture(git_util.Branched)
+	// Tagged is a few commits, with lightweight and annotated tags.
+	Tagged Fixture = fixture(git_util.Tagged)
+)
+
+// fixture is a Fixture of one of tests/utils/git's.
+func fixture(build func(billy.Filesystem, string) *git_util.Builder) Fixture {
+	return func(dir string) error {
+		return build(osfs.New(filepath.Dir(dir), osfs.WithBoundOS()), filepath.Base(dir)).Err()
+	}
+}
 
 // Harness is a catalog and its repositories, and a plugin run over them.
 type Harness struct {
@@ -41,6 +60,7 @@ type Harness struct {
 	svc   *metadata.Service
 	pool  *git.Pool
 	fs    billy.Filesystem
+	root  string // fs's directory
 	host  *pluginhost.Host
 	mode  plugin.Mode
 }
@@ -60,7 +80,7 @@ func New(t testing.TB) *Harness {
 		t.Fatal(err)
 	}
 	fs := osfs.New(root, osfs.WithBoundOS())
-	return &Harness{t: t, data: data, store: store, svc: metadata.NewService(store), pool: git.NewPool(fs, 0), fs: fs}
+	return &Harness{t: t, data: data, store: store, svc: metadata.NewService(store), pool: git.NewPool(fs, 0), fs: fs, root: root}
 }
 
 // AddRepo catalogs a repository named name, as build makes it (nil for an
@@ -72,8 +92,8 @@ func (h *Harness) AddRepo(name string, build Fixture) plugin.Repo {
 		if err := git.Init(h.fs, rel); err != nil {
 			h.t.Fatal(err)
 		}
-	} else if err := build(h.fs, rel).Err(); err != nil {
-		h.t.Fatalf("plugintest: %s: %v", name, err)
+	} else if err := build(filepath.Join(h.root, rel)); err != nil {
+		h.t.Fatalf("plugin_util: %s: %v", name, err)
 	}
 	now := time.Now()
 	repo := metadata.Repo{Name: name, Path: rel, Created: now, LastUpdate: now}
@@ -162,7 +182,7 @@ func (h *Harness) Settle() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := h.host.Settle(ctx); err != nil {
-		h.t.Fatal("plugintest: the plugin did not settle")
+		h.t.Fatal("plugin_util: the plugin did not settle")
 	}
 }
 

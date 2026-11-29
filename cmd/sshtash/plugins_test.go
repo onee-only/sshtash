@@ -102,7 +102,7 @@ func checkPlugins(root string, imported, registered, tags []string) []error {
 			continue
 		}
 		if _, err := os.Stat(reg); errors.Is(err, os.ErrNotExist) {
-			continue // remote, plugintest: not plugins
+			continue // remote: not a plugin
 		}
 		name := e.Name()
 		plugins = append(plugins, name)
