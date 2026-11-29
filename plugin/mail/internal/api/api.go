@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+// Package api is what the mail plugin and its daemon, sshtash-mail, say to
+// each other: the paths the daemon answers, over HTTP (see plugin/remote),
+// and what is sent along them, as JSON. sshtash asks; the daemon answers.
+package api
+
+import "time"
+
+// Plugin and Protocol are what the daemon answers Hello with.
+const (
+	Plugin   = "mail"
+	Protocol = 1
+)
+
+// The paths the daemon answers.
+const (
+	// PathRepos, PUT []Repo: the repositories there are, all of them, as
+	// sshtash has them; answered with Repos.
+	PathRepos = "/v1/repos"
+	// PathFeed is the daemon's events (Event), to follow.
+	PathFeed = "/v1/feed"
+	// PathThreads, GET ?repo=&kind=&admin=: a repository's threads of a
+	// kind, newest first ([]Summary).
+	PathThreads = "/v1/threads"
+	// PathThread, GET ?repo=&num=&admin=: a thread (Thread).
+	PathThread = "/v1/thread"
+	// PathVersion, GET ?repo=&num=&version=&admin=: a version of a patch
+	// thread's series (Series).
+	PathVersion = "/v1/version"
+	// PathState, POST StateRequest: the admin opens or closes a thread.
+	PathState = "/v1/state"
+	// PathHide, POST HideRequest: the admin hides a thread or a message of
+	// it, or shows it again.
+	PathHide = "/v1/hide"
+	// PathRead, POST ReadRequest: the admin has read a thread.
+	PathRead = "/v1/read"
+)
+
+// Repo is a repository, as sshtash tells the daemon of it. Only a public
+// one is mailed to.
+type Repo struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Public bool   `json:"public"`
+}
+
+// Repos is the daemon's answer to PathRepos: the domain it is mailed at,
+// and each repository's counts, by ID.
+type Repos struct {
+	Domain string            `json:"domain"`
+	Counts map[string]Counts `json:"counts"`
+}
+
+// Counts is how many open threads a repository has, of those anyone may
+// see, and how many threads the admin has not read.
+type Counts struct {
+	Issues  int `json:"issues"`
+	Patches int `json:"patches"`
+	Unread  int `json:"unread"`
+}
+
+// Kind is what a thread is.
+type Kind string
+
+const (
+	Issue Kind = "issue"
+	Patch Kind = "patch"
+)
+
+// State is whether a thread is open.
+type State string
+
+const (
+	Open   State = "open"
+	Closed State = "closed"
+)
+
+// Hidden is why a thread or a message is hidden from anyone but the admin:
+// "" for not hidden.
+type Hidden string
+
+const (
+	// Unwanted is hidden, that is all.
+	Unwanted Hidden = "unwanted"
+	// Spam is hidden, and so is what its sender mails from then on.
+	Spam Hidden = "spam"
+)
+
+// Person is someone who mailed.
+type Person struct {
+	Name string `json:"name,omitempty"`
+	Addr string `json:"addr"`
+}
+
+// String is the person as a mail address is written: the name, or the
+// address if there is none.
+func (p Person) String() string {
+	if p.Name != "" {
+		return p.Name
+	}
+	return p.Addr
+}
+
+// Summary is a thread, as listed.
+type Summary struct {
+	Num     int       `json:"num"`
+	Kind    Kind      `json:"kind"`
+	Title   string    `json:"title"`
+	Author  Person    `json:"author"`
+	Opened  time.Time `json:"opened"`
+	Updated time.Time `json:"updated"`
+	State   State     `json:"state"`
+	Hidden  Hidden    `json:"hidden,omitempty"`
+	// Verified is whether the mail that opened it is the sender's, as
+	// DKIM or SPF says.
+	Verified bool `json:"verified"`
+	// Comments is how many messages it has besides its opening and the
+	// patches.
+	Comments int `json:"comments"`
+	// Versions is how many versions of the series a patch thread has, and
+	// Patches how many patches the latest one has.
+	Versions int `json:"versions,omitempty"`
+	Patches  int `json:"patches,omitempty"`
+	// Unread is whether the admin has not read it since its last message.
+	Unread bool `json:"unread,omitempty"`
+}
+
+// Thread is a thread, with its messages.
+type Thread struct {
+	Summary
+	// Address is where to mail it: a reply there joins it.
+	Address  string    `json:"address"`
+	Messages []Message `json:"messages"`
+	Versions []Version `json:"versions,omitempty"`
+}
+
+// MessageKind is what a message is to its thread.
+type MessageKind string
+
+const (
+	// Opening is the message that opened an issue.
+	Opening MessageKind = "opening"
+	// Comment is a reply.
+	Comment MessageKind = "comment"
+	// Cover is a series' cover letter ([PATCH 0/n]).
+	Cover MessageKind = "cover"
+	// PatchMessage is a patch of a series.
+	PatchMessage MessageKind = "patch"
+	// Auto is a message no one wrote: an auto-reply, a bounce.
+	Auto MessageKind = "auto"
+)
+
+// Message is a message of a thread.
+type Message struct {
+	ID       string      `json:"id"` // the hash it is kept under
+	Kind     MessageKind `json:"kind"`
+	From     Person      `json:"from"`
+	Date     time.Time   `json:"date"`
+	Subject  string      `json:"subject"`
+	Text     string      `json:"text"` // its text, decoded
+	Verified bool        `json:"verified"`
+	Admin    bool        `json:"admin,omitempty"`
+	Hidden   Hidden      `json:"hidden,omitempty"`
+	// Version and Index are a patch's or a cover's, in its series.
+	Version int `json:"version,omitempty"`
+	Index   int `json:"index,omitempty"`
+}
+
+// Version is a version of a series.
+type Version struct {
+	N int `json:"n"`
+	// Total is how many patches it has, and Have how many of them came.
+	Total int `json:"total"`
+	Have  int `json:"have"`
+	// Tags are the words of its subject prefix that are not PATCH, RFC,
+	// vN or i/n: a branch to apply it to, perhaps.
+	Tags []string `json:"tags,omitempty"`
+	// Base is the commit it says it applies to (base-commit:), if it does.
+	Base     string    `json:"base,omitempty"`
+	Received time.Time `json:"received"`
+}
+
+// Series is a version of a series, its patches as they came.
+type Series struct {
+	Version
+	Patches []SeriesPatch `json:"patches"`
+}
+
+// SeriesPatch is a patch of a series.
+type SeriesPatch struct {
+	Index   int       `json:"index"`
+	Title   string    `json:"title"`
+	Author  Person    `json:"author"`
+	Date    time.Time `json:"date"`
+	Message string    `json:"message"` // its commit message
+	Diff    string    `json:"diff"`    // the diff, as mailed
+}
+
+// Event is what happened in the daemon, on its feed.
+type Event struct {
+	Repo  string `json:"repo"`
+	Num   int    `json:"num"`
+	Kind  Kind   `json:"kind"`
+	Event string `json:"event"` // opened, commented, revised, state, hidden, read
+	// Counts are the repository's, after it.
+	Counts Counts `json:"counts"`
+}
+
+// The events.
+const (
+	Opened    = "opened"
+	Commented = "commented"
+	Revised   = "revised"
+	Changed   = "state"
+	Hid       = "hidden"
+	Read      = "read"
+)
+
+// StateRequest opens or closes a thread.
+type StateRequest struct {
+	Repo  string `json:"repo"`
+	Num   int    `json:"num"`
+	State State  `json:"state"`
+}
+
+// HideRequest hides a thread, or one of its messages if Message is set, or
+// with Hidden "" shows it again.
+type HideRequest struct {
+	Repo    string `json:"repo"`
+	Num     int    `json:"num"`
+	Message string `json:"message,omitempty"`
+	Hidden  Hidden `json:"hidden"`
+}
+
+// ReadRequest marks a thread read.
+type ReadRequest struct {
+	Repo string `json:"repo"`
+	Num  int    `json:"num"`
+}

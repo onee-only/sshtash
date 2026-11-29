@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+package daemon
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/mail/internal/api"
+)
+
+// Config is sshtash-mail's configuration file.
+type Config struct {
+	// Socket is where sshtash asks the daemon: "unix:///path", as the
+	// plugin's endpoint says.
+	Socket string `toml:"socket"`
+	// Data is where the mail is kept: every message, as it came.
+	Data plugin.Path `toml:"data"`
+	// Domain is the domain repositories are mailed at: <repo>@<domain>.
+	Domain string `toml:"domain"`
+	// Admins are the admin's addresses: a message from one, verified, is
+	// the admin's.
+	Admins []string `toml:"admins"`
+	// MaxSize is how large a message may be.
+	MaxSize plugin.Size `toml:"max_size"`
+
+	SMTP   SMTP     `toml:"smtp"`
+	Send   *Send    `toml:"send"`
+	Notify []Notify `toml:"notify"`
+}
+
+// SMTP is how mail comes in.
+type SMTP struct {
+	// Listen is the address SMTP is taken at, ":25" most often: mail
+	// straight from the senders, checked with SPF and DKIM.
+	Listen string `toml:"listen"`
+	// LMTP is the address LMTP is taken at, from a mail server that took
+	// the mail (and is trusted to have): checked with DKIM alone. A
+	// "unix:///path" is a socket.
+	LMTP string `toml:"lmtp"`
+	// TLSCert and TLSKey, PEM files, offer STARTTLS over SMTP.
+	TLSCert plugin.Path `toml:"tls_cert"`
+	TLSKey  plugin.Path `toml:"tls_key"`
+	// MaxConnections is how many connections one address may have at once.
+	MaxConnections int `toml:"max_connections"`
+	// Timeout is how long a connection may wait on its client.
+	Timeout plugin.Duration `toml:"timeout"`
+}
+
+// Send is how mail goes out: through a mail server that sends it on (a
+// smarthost), over submission. With none, nothing is mailed.
+type Send struct {
+	// Addr is the server's host:port.
+	Addr string `toml:"addr"`
+	// TLS is "starttls" (port 587, the default), "tls" (465), or "none",
+	// for a server on this host alone.
+	TLS          string      `toml:"tls"`
+	Username     string      `toml:"username"`
+	PasswordFile plugin.Path `toml:"password_file"`
+	// DKIM, if set, signs what is sent: for a server that does not.
+	DKIM *DKIM `toml:"dkim"`
+}
+
+// DKIM is a key to sign with, published at <selector>._domainkey.<domain>.
+type DKIM struct {
+	Selector string      `toml:"selector"`
+	KeyFile  plugin.Path `toml:"key_file"` // PEM, PKCS#8 (ed25519 or RSA) or PKCS#1
+}
+
+// Notify is someone told of what comes in: by mail, every message; by a
+// webhook or a command, an event, for what came in a while merged.
+type Notify struct {
+	// On is the events: opened, commented, revised; all if empty.
+	On []string `toml:"on"`
+	// Kinds is issue, patch, or both if empty.
+	Kinds []string `toml:"kinds"`
+	// Repos is the repositories' names; all if empty.
+	Repos []string `toml:"repos"`
+
+	// One of Mail, Webhook and Exec.
+	Mail    string   `toml:"mail"`
+	Webhook string   `toml:"webhook"`
+	Exec    []string `toml:"exec"`
+}
+
+// defaults is the configuration a file leaves as it is.
+func defaults() Config {
+	return Config{
+		MaxSize: 10 << 20,
+		SMTP:    SMTP{MaxConnections: 10, Timeout: plugin.Duration(5 * time.Minute)},
+	}
+}
+
+// Load reads the configuration file at path. Relative paths in it are of
+// its directory.
+func Load(path string) (*Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	c := defaults()
+	dec := toml.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		var strict *toml.StrictMissingError
+		if errors.As(err, &strict) {
+			return nil, fmt.Errorf("%s: %s", path, strict.String())
+		}
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	c.resolve(filepath.Dir(path))
+	if err := c.Validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &c, nil
+}
+
+// resolve makes the paths relative to dir absolute.
+func (c *Config) resolve(dir string) {
+	abs := func(p *plugin.Path) {
+		if *p != "" && !filepath.IsAbs(string(*p)) {
+			*p = plugin.Path(filepath.Join(dir, string(*p)))
+		}
+	}
+	abs(&c.Data)
+	abs(&c.SMTP.TLSCert)
+	abs(&c.SMTP.TLSKey)
+	if c.Send != nil {
+		abs(&c.Send.PasswordFile)
+		if c.Send.DKIM != nil {
+			abs(&c.Send.DKIM.KeyFile)
+		}
+	}
+}
+
+var events = []string{api.Opened, api.Commented, api.Revised}
+
+// Validate checks the configuration.
+func (c *Config) Validate() error {
+	c.Domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(c.Domain), "."))
+	for i, a := range c.Admins {
+		c.Admins[i] = strings.ToLower(strings.TrimSpace(a))
+	}
+	switch {
+	case c.Socket == "":
+		return errors.New("socket is not set: where sshtash asks, unix:///path")
+	case c.Data == "":
+		return errors.New("data is not set: where the mail is kept")
+	case c.Domain == "" || strings.ContainsAny(c.Domain, "@/ "):
+		return fmt.Errorf("domain %q is not a domain", c.Domain)
+	case len(c.Admins) == 0:
+		return errors.New("admins is empty: the admin's addresses")
+	case c.MaxSize <= 0:
+		return errors.New("max_size is not positive")
+	case c.SMTP.Listen == "" && c.SMTP.LMTP == "":
+		return errors.New("smtp has neither listen nor lmtp: no mail would come")
+	case (c.SMTP.TLSCert == "") != (c.SMTP.TLSKey == ""):
+		return errors.New("smtp: tls_cert and tls_key go together")
+	case c.SMTP.MaxConnections < 1:
+		return errors.New("smtp.max_connections is under 1")
+	case c.SMTP.Timeout <= 0:
+		return errors.New("smtp.timeout is not positive")
+	}
+	for _, a := range c.Admins {
+		if !strings.Contains(a, "@") {
+			return fmt.Errorf("admins: %q is not an address", a)
+		}
+	}
+	if u, err := url.Parse(c.Socket); err != nil || (u.Scheme != "unix" && u.Scheme != "http") {
+		return fmt.Errorf("socket %q is not unix:///path (or http://host:port)", c.Socket)
+	}
+	if s := c.Send; s != nil {
+		if s.TLS == "" {
+			s.TLS = "starttls"
+		}
+		switch {
+		case s.Addr == "" || !strings.Contains(s.Addr, ":"):
+			return fmt.Errorf("send.addr %q is not host:port", s.Addr)
+		case !slices.Contains([]string{"starttls", "tls", "none"}, s.TLS):
+			return fmt.Errorf("send.tls %q is not starttls, tls or none", s.TLS)
+		case (s.Username == "") != (s.PasswordFile == ""):
+			return errors.New("send: username and password_file go together")
+		case s.DKIM != nil && (s.DKIM.Selector == "" || s.DKIM.KeyFile == ""):
+			return errors.New("send.dkim needs selector and key_file")
+		}
+	}
+	for i, n := range c.Notify {
+		set := 0
+		for _, ok := range []bool{n.Mail != "", n.Webhook != "", len(n.Exec) > 0} {
+			if ok {
+				set++
+			}
+		}
+		switch {
+		case set != 1:
+			return fmt.Errorf("notify[%d]: one of mail, webhook and exec", i)
+		case n.Mail != "" && c.Send == nil:
+			return fmt.Errorf("notify[%d]: mail needs [send]", i)
+		case n.Mail != "" && !strings.Contains(n.Mail, "@"):
+			return fmt.Errorf("notify[%d]: mail %q is not an address", i, n.Mail)
+		}
+		if n.Webhook != "" {
+			if u, err := url.Parse(n.Webhook); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return fmt.Errorf("notify[%d]: webhook %q is not an http(s) URL", i, n.Webhook)
+			}
+		}
+		for _, e := range n.On {
+			if !slices.Contains(events, e) {
+				return fmt.Errorf("notify[%d]: on %q is not one of %s", i, e, strings.Join(events, ", "))
+			}
+		}
+		for _, k := range n.Kinds {
+			if k != string(api.Issue) && k != string(api.Patch) {
+				return fmt.Errorf("notify[%d]: kinds %q is not issue or patch", i, k)
+			}
+		}
+	}
+	return nil
+}
+
+// isAdmin reports whether addr is one of the admin's.
+func (c *Config) isAdmin(addr string) bool { return slices.Contains(c.Admins, strings.ToLower(addr)) }
+
+// wants reports whether n is told of event, on a thread of kind in the
+// repository named repo.
+func (n Notify) wants(event string, kind api.Kind, repo string) bool {
+	return (len(n.On) == 0 || slices.Contains(n.On, event)) &&
+		(len(n.Kinds) == 0 || slices.Contains(n.Kinds, string(kind))) &&
+		(len(n.Repos) == 0 || slices.Contains(n.Repos, repo))
+}

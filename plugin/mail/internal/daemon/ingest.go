@@ -1,0 +1,387 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+package daemon
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	bolt "go.etcd.io/bbolt"
+
+	"github.com/onee-only/sshtash/plugin/mail/internal/api"
+	"github.com/onee-only/sshtash/plugin/mail/internal/message"
+)
+
+// envelope is how a message came: from whom the SMTP session said, to
+// which of the daemon's addresses, from where.
+type envelope struct {
+	MailFrom string
+	Rcpts    []rcpt
+	IP       net.IP // nil over LMTP: SPF is not asked
+	Helo     string
+}
+
+// rcpt is an address of the daemon's a message is to:
+//
+//	<repo>@domain                 the repository: a new thread, or a reply
+//	<repo>+<n>@domain             its thread n
+//	<repo>+<n>+unsubscribe@domain no more mail of thread n to the sender
+//	<repo>+unsubscribe@domain     no more mail of the repository's threads
+//	bounces+<token>@domain        a bounce of a mail the daemon sent
+type rcpt struct {
+	Addr        string
+	Repo        string // its ID
+	Name        string
+	Num         int
+	Unsubscribe bool
+	Bounce      string // the token
+}
+
+// seriesWait is how long the hooks wait for a series' patches to come,
+// before they are told it opened, and commentWait how long they wait for
+// more comments on a thread, to be told of them at once.
+const (
+	seriesWait  = 5 * time.Minute
+	commentWait = time.Minute
+)
+
+// ingest takes a message: keeps it, as it came, and files it in the
+// threads of the repositories it is to, mailing and telling of it as it
+// should.
+func (d *Daemon) ingest(ctx context.Context, env envelope, raw []byte) error {
+	m, perr := message.Parse(raw)
+	var a auth
+	if perr == nil {
+		a = check(ctx, d.resolver, raw, m.From.Addr, env.IP, env.Helo, env.MailFrom)
+	}
+	received := d.now()
+	trace := fmt.Sprintf("Received: from %s (%s) by %s (sshtash-mail) with %s; %s\r\nAuthentication-Results: %s\r\n",
+		env.Helo, ipString(env.IP), d.conf.Domain, map[bool]string{true: "ESMTP", false: "LMTP"}[env.IP != nil],
+		received.Format(time.RFC1123Z), a.results(d.conf.Domain))
+	kept := append([]byte(trace), raw...)
+	hash, err := d.store.keep("raw", kept)
+	if err != nil {
+		return fmt.Errorf("could not keep the message: %w", err)
+	}
+	log := d.log.With("message", hash[:12], "from", env.MailFrom)
+	if perr != nil {
+		log.Warn("Kept a message that could not be read", "error", perr)
+		return nil
+	}
+	for _, r := range env.Rcpts {
+		if r.Bounce != "" {
+			d.bounced(r.Bounce, m)
+		}
+	}
+
+	var events []api.Event
+	err = d.store.db.Update(func(tx *bolt.Tx) error {
+		events = events[:0]
+		for _, r := range env.Rcpts {
+			if r.Bounce != "" {
+				continue
+			}
+			ev, err := d.file(tx, r, m, a, hash, received)
+			if err != nil {
+				return err
+			}
+			if ev != nil {
+				events = append(events, *ev)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("could not file the message: %w", err)
+	}
+	for _, ev := range events {
+		log.Info("Filed", "repo", ev.Repo, "thread", ev.Num, "event", ev.Event, "verified", a.Verified)
+		d.publish(ev)
+	}
+	d.wakeOutbox()
+	return nil
+}
+
+func ipString(ip net.IP) string {
+	if ip == nil {
+		return "local"
+	}
+	return ip.String()
+}
+
+// file files m, to r, in its repository's threads, and returns what
+// happened, nil if nothing did.
+func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash string, received time.Time) (*api.Event, error) {
+	repo, ok, err := getRepo(tx, r.Repo)
+	if err != nil || !ok || repo.Gone || !repo.Public {
+		return nil, err // made private, or gone, since the RCPT
+	}
+	if r.Unsubscribe {
+		return nil, d.unsubscribe(tx, r, m, a)
+	}
+	id := m.MessageID
+	if id == "" {
+		id = "sha256:" + hash
+	}
+	if threadOf(tx, r.Repo, id) != 0 {
+		return nil, nil // had already: sent again
+	}
+	admin := a.Verified && d.conf.isAdmin(m.From.Addr)
+	sender, err := getSender(tx, m.From.Addr)
+	if err != nil {
+		return nil, err
+	}
+	var hidden api.Hidden
+	if sender.Blocked && !admin {
+		hidden = api.Spam
+	}
+	if a.Verified && sender.Bounces > 0 { // it is there: mail it again
+		sender.Bounces = 0
+		if err := putSender(tx, m.From.Addr, sender); err != nil {
+			return nil, err
+		}
+	}
+	auto := m.Auto || m.Loop != "" || strings.Contains(m.ListID, "."+d.conf.Domain)
+
+	ref := msgRef{
+		Hash: hash, MessageID: id, Kind: api.Comment, From: m.From, Date: m.Date, Received: received,
+		Subject: m.Subject, Verified: a.Verified, Admin: admin, Hidden: hidden,
+	}
+	if ref.Date.IsZero() {
+		ref.Date = received
+	}
+	if auto {
+		ref.Kind = api.Auto
+	}
+
+	num := r.Num
+	if num == 0 {
+		num = threadOf(tx, r.Repo, append(slices.Clone(m.References), m.InReplyTo...)...)
+	}
+	var t *threadRec
+	event := ""
+	if num != 0 {
+		if t, ok, err = getThread(tx, r.Repo, num); err != nil {
+			return nil, err
+		} else if !ok {
+			t = nil
+		}
+	}
+	switch {
+	case t == nil && auto:
+		return nil, nil // an auto-reply to nothing of ours: kept, that is all
+	case t == nil && m.Patch != nil && m.Prefix.Version > 1:
+		// A new version not sent as a reply: of the open series of the
+		// same title and author, if there is one.
+		if t, err = sameSeries(tx, r.Repo, m); err != nil {
+			return nil, err
+		}
+	}
+	switch {
+	case t == nil:
+		t = newThread(&repo, m, ref, a.Verified)
+		event = api.Opened
+	case auto:
+	case m.Patch != nil && t.Kind == api.Patch:
+		if addVersion(t, m, received) {
+			event = api.Revised
+		}
+	default:
+		event = api.Commented
+	}
+	if m.Patch != nil && t.Kind == api.Patch && !auto {
+		ref.Kind, ref.Version, ref.Index = api.PatchMessage, m.Prefix.Version, max(m.Prefix.Index, 1)
+		if m.Prefix.Index == 0 && m.Prefix.Total > 0 {
+			ref.Kind, ref.Index = api.Cover, 0
+		}
+		addToSeries(t, m, hash, received)
+	} else if event == api.Opened {
+		ref.Kind = api.Opening
+	}
+	t.Messages = append(t.Messages, ref)
+	if !auto {
+		t.Updated = received
+		t.Unread = t.Unread || !admin
+	}
+	t.refresh()
+	if a.Verified && hidden == "" && !auto {
+		t.subscribe(m.From.Addr)
+		for _, p := range m.Cc {
+			if message.Domain(p.Addr) != d.conf.Domain {
+				t.subscribe(p.Addr)
+			}
+		}
+	}
+	if err := putThread(tx, r.Repo, t); err != nil {
+		return nil, err
+	}
+	if err := putJSON(tx.Bucket(bucketRepos), []byte(r.Repo), repo); err != nil {
+		return nil, err
+	}
+	if err := tx.Bucket(bucketMsgIDs).Put(msgIDKey(r.Repo, id), []byte(strconv.Itoa(t.Num))); err != nil {
+		return nil, err
+	}
+	if auto || hidden != "" {
+		return d.event(tx, r.Repo, t, api.Commented)
+	}
+
+	// The event the message is of, for the hooks: a patch of a series
+	// that opened, or was revised, is of that.
+	hookEvent := event
+	if hookEvent == "" {
+		hookEvent = api.Revised
+		if len(t.Series) == 1 {
+			hookEvent = api.Opened
+		}
+	}
+	if err := d.tell(tx, &repo, t, ref, m, hookEvent, a.Verified, received); err != nil {
+		return nil, err
+	}
+	return d.event(tx, r.Repo, t, hookEvent)
+}
+
+// event is the feed's event of what happened to t.
+func (d *Daemon) event(tx *bolt.Tx, repo string, t *threadRec, name string) (*api.Event, error) {
+	c, err := counts(tx, repo)
+	if err != nil {
+		return nil, err
+	}
+	return &api.Event{Repo: repo, Num: t.Num, Kind: t.Kind, Event: name, Counts: c}, nil
+}
+
+// newThread is a thread m opens: the repository's next number.
+func newThread(repo *repoRec, m *message.Message, ref msgRef, verified bool) *threadRec {
+	repo.Next++
+	kind := api.Issue
+	if m.Patch != nil {
+		kind = api.Patch
+	}
+	title := m.Title
+	if title == "" {
+		title = "(no subject)"
+	}
+	return &threadRec{
+		Summary: api.Summary{
+			Num: repo.Next, Kind: kind, Title: title, Author: m.From, Opened: ref.Received, Updated: ref.Received,
+			State: api.Open, Hidden: ref.Hidden, Verified: verified,
+		},
+		Root: ref.MessageID,
+	}
+}
+
+// sameSeries is the open patch thread of m's title and sender, nil if
+// there is none.
+func sameSeries(tx *bolt.Tx, repo string, m *message.Message) (*threadRec, error) {
+	var found *threadRec
+	err := forThreads(tx, repo, func(t *threadRec) error {
+		if found == nil && t.Kind == api.Patch && t.State == api.Open && strings.EqualFold(t.Title, m.Title) &&
+			strings.EqualFold(t.Author.Addr, m.From.Addr) {
+			found = t
+		}
+		return nil
+	})
+	return found, err
+}
+
+// addVersion adds m's version to t, if t has not got it, and reports
+// whether it did.
+func addVersion(t *threadRec, m *message.Message, received time.Time) bool {
+	if slices.ContainsFunc(t.Series, func(v versionRec) bool { return v.N == m.Prefix.Version }) {
+		return false
+	}
+	t.Series = append(t.Series, versionRec{Version: api.Version{N: m.Prefix.Version, Received: received}})
+	slices.SortFunc(t.Series, func(a, b versionRec) int { return a.N - b.N })
+	return true
+}
+
+// addToSeries adds the patch or cover letter m, kept as hash, to its
+// version of t's series.
+func addToSeries(t *threadRec, m *message.Message, hash string, received time.Time) {
+	addVersion(t, m, received)
+	i := slices.IndexFunc(t.Series, func(v versionRec) bool { return v.N == m.Prefix.Version })
+	v := &t.Series[i]
+	v.Total = max(v.Total, m.Prefix.Total, 1)
+	for _, tag := range m.Prefix.Tags {
+		if !slices.Contains(v.Tags, tag) {
+			v.Tags = append(v.Tags, tag)
+		}
+	}
+	if m.Patch.Base != "" && v.Base == "" {
+		v.Base = m.Patch.Base
+	}
+	if m.Prefix.Index == 0 && m.Prefix.Total > 0 {
+		v.Cover = hash
+	} else {
+		idx := max(m.Prefix.Index, 1)
+		for len(v.Patches) < max(idx, v.Total) {
+			v.Patches = append(v.Patches, "")
+		}
+		if v.Patches[idx-1] == "" {
+			v.Patches[idx-1] = hash
+		}
+	}
+	v.Have = 0
+	for _, p := range v.Patches {
+		if p != "" {
+			v.Have++
+		}
+	}
+}
+
+// refresh sets t's counts from its messages and series.
+func (t *threadRec) refresh() {
+	t.Comments = 0
+	for _, m := range t.Messages {
+		if m.Kind == api.Comment {
+			t.Comments++
+		}
+	}
+	t.Versions, t.Patches = len(t.Series), 0
+	if n := len(t.Series); n > 0 {
+		t.Patches = t.Series[n-1].Total
+	}
+}
+
+// subscribe has addr mailed what comes to t.
+func (t *threadRec) subscribe(addr string) {
+	addr = strings.ToLower(addr)
+	if addr != "" && !slices.Contains(t.Subscribers, addr) {
+		t.Subscribers = append(t.Subscribers, addr)
+	}
+}
+
+// unsubscribe has the sender of m mailed no more of r's thread, or of any
+// of its repository's.
+func (d *Daemon) unsubscribe(tx *bolt.Tx, r rcpt, m *message.Message, _ auth) error {
+	addr := strings.ToLower(m.From.Addr)
+	drop := func(t *threadRec) error {
+		if i := slices.Index(t.Subscribers, addr); i >= 0 {
+			t.Subscribers = slices.Delete(t.Subscribers, i, i+1)
+			return putThread(tx, r.Repo, t)
+		}
+		return nil
+	}
+	if r.Num != 0 {
+		t, ok, err := getThread(tx, r.Repo, r.Num)
+		if err != nil || !ok {
+			return err
+		}
+		return drop(t)
+	}
+	var all []*threadRec
+	if err := forThreads(tx, r.Repo, func(t *threadRec) error { all = append(all, t); return nil }); err != nil {
+		return err
+	}
+	for _, t := range all {
+		if err := drop(t); err != nil {
+			return err
+		}
+	}
+	return nil
+}

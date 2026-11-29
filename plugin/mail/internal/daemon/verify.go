@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"net"
+	"strings"
+	"time"
+
+	"blitiri.com.ar/go/spf"
+	"github.com/emersion/go-msgauth/dkim"
+
+	"github.com/onee-only/sshtash/plugin/mail/internal/message"
+)
+
+// verifyTimeout is how long the DNS is given to say whether a message is
+// its sender's.
+const verifyTimeout = 20 * time.Second
+
+// resolver is the DNS, as DKIM and SPF ask it; net.DefaultResolver unless
+// a test says.
+type resolver interface {
+	spf.DNSResolver
+}
+
+// auth is what DKIM and SPF said of a message.
+type auth struct {
+	// DKIM is the domains whose signatures of it are good.
+	DKIM []string
+	// SPF is what SPF said of where it came from, "" if not asked (over
+	// LMTP, where it came from is the mail server's).
+	SPF       spf.Result
+	SPFDomain string
+	// Verified is whether one of them is for the domain of its From: it
+	// is its sender's, as DMARC would have it.
+	Verified bool
+}
+
+// check checks the message raw, From from, came from its sender: by its
+// DKIM signatures, and, if ip is not nil, by SPF of where it came from.
+func check(ctx context.Context, r resolver, raw []byte, from string, ip net.IP, helo, mailFrom string) auth {
+	ctx, cancel := context.WithTimeout(ctx, verifyTimeout)
+	defer cancel()
+	var a auth
+	fromDomain := message.Domain(from)
+
+	verifications, _ := dkim.VerifyWithOptions(bytes.NewReader(raw), &dkim.VerifyOptions{
+		LookupTXT:        func(domain string) ([]string, error) { return r.LookupTXT(ctx, domain) },
+		MaxVerifications: 5,
+	})
+	for _, v := range verifications {
+		if v.Err == nil {
+			d := strings.ToLower(v.Domain)
+			a.DKIM = append(a.DKIM, d)
+			if aligned(d, fromDomain) {
+				a.Verified = true
+			}
+		}
+	}
+
+	if ip != nil {
+		a.SPFDomain = message.Domain(mailFrom)
+		if mailFrom == "" {
+			a.SPFDomain = strings.ToLower(helo)
+		}
+		a.SPF, _ = spf.CheckHostWithSender(ip, helo, mailFrom, spf.WithContext(ctx), spf.WithResolver(r))
+		if a.SPF == spf.Pass && aligned(a.SPFDomain, fromDomain) {
+			a.Verified = true
+		}
+	}
+	return a
+}
+
+// aligned reports whether the domain d vouches for from, as DMARC's relaxed
+// alignment would: the same, or one under the other.
+func aligned(d, from string) bool {
+	if d == "" || from == "" {
+		return false
+	}
+	return d == from || strings.HasSuffix(from, "."+d) || strings.HasSuffix(d, "."+from)
+}
+
+// results is the Authentication-Results header the daemon records of a.
+func (a auth) results(domain string) string {
+	var parts []string
+	if len(a.DKIM) == 0 {
+		parts = append(parts, "dkim=none")
+	}
+	for _, d := range a.DKIM {
+		parts = append(parts, "dkim=pass header.d="+d)
+	}
+	if a.SPF != "" {
+		parts = append(parts, "spf="+string(a.SPF)+" smtp.mailfrom="+a.SPFDomain)
+	}
+	return domain + "; " + strings.Join(parts, "; ")
+}
