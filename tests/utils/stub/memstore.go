@@ -96,6 +96,20 @@ func sortTime(t time.Time) time.Time {
 	return t
 }
 
+func (m *memStore) GetByPath(ctx context.Context, path string) (metadata.Repo, error) {
+	if err := ctx.Err(); err != nil {
+		return metadata.Repo{}, err
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, r := range m.repos {
+		if r.Path == path {
+			return r, nil
+		}
+	}
+	return metadata.Repo{}, metadata.ErrNotFound
+}
+
 func (m *memStore) Get(_ context.Context, name string) (metadata.Repo, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

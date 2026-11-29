@@ -42,6 +42,7 @@ type Harness struct {
 	pool  *git.Pool
 	fs    billy.Filesystem
 	host  *pluginhost.Host
+	mode  plugin.Mode
 }
 
 // New is an empty catalog, its database and repositories in a directory of
@@ -85,6 +86,27 @@ func (h *Harness) AddRepo(name string, build Fixture) plugin.Repo {
 	return repo
 }
 
+// SetMode has the plugin run as sshtash does in mode, plugin.Serve unless
+// said; it is set before Start.
+func (h *Harness) SetMode(mode plugin.Mode) { h.mode = mode }
+
+// RemoveRepo takes the repository named name out of the catalog, as
+// deleting it does, and tells the plugin.
+func (h *Harness) RemoveRepo(name string) {
+	h.t.Helper()
+	repo, err := h.svc.Get(context.Background(), name)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if err := h.svc.Delete(context.Background(), name); err != nil {
+		h.t.Fatal(err)
+	}
+	h.pool.Forget(repo.Path)
+	if h.host != nil {
+		h.host.Changed(repo.Path)
+	}
+}
+
 // Start starts the plugin m, with its configuration table (nil for an empty
 // one), stopping it as the test ends; and returns its Host, as it was
 // given it.
@@ -97,7 +119,7 @@ func (h *Harness) Start(m plugin.Manifest, table map[string]any) plugin.Host {
 	inner := m.New
 	m.New = func() plugin.Plugin { return &spy{Plugin: inner(), host: &given} }
 	host, err := pluginhost.New([]plugin.Manifest{m}, pluginhost.Options{
-		Tables: map[string]any{m.Name: table}, Repos: h.svc, Pool: h.pool, DB: h.store.DB(), Data: h.data,
+		Mode: h.mode, Tables: map[string]any{m.Name: table}, Repos: h.svc, Pool: h.pool, DB: h.store.DB(), Data: h.data,
 	})
 	if err != nil {
 		h.t.Fatal(err)
@@ -164,4 +186,14 @@ func (h *Harness) Tabs(name string, v plugin.Viewer) []plugin.Tab {
 		h.t.Fatal(err)
 	}
 	return h.host.Tabs(context.Background(), plugin.TabContext{Repo: repo, Viewer: v})
+}
+
+// Labels is the plugin's labels of the repository named name, for v.
+func (h *Harness) Labels(name string, v plugin.Viewer) []plugin.Label {
+	h.t.Helper()
+	repo, err := h.svc.Get(context.Background(), name)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return h.host.Labels(context.Background(), []metadata.Repo{repo}, v)[repo.Path]
 }

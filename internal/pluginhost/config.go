@@ -79,11 +79,14 @@ func resolvePaths(v reflect.Value, dir string) {
 		for i := range v.Len() {
 			resolvePaths(v.Index(i), dir)
 		}
-	case v.Kind() == reflect.Map && v.Type().Elem() == pathType:
+	case v.Kind() == reflect.Map:
+		// A map's values are not addressable: each is resolved in a copy,
+		// set back.
 		for _, k := range v.MapKeys() {
-			if p := v.MapIndex(k).String(); p != "" && !filepath.IsAbs(p) {
-				v.SetMapIndex(k, reflect.ValueOf(plugin.Path(filepath.Join(dir, p))))
-			}
+			c := reflect.New(v.Type().Elem()).Elem()
+			c.Set(v.MapIndex(k))
+			resolvePaths(c, dir)
+			v.SetMapIndex(k, c)
 		}
 	}
 }

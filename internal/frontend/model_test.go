@@ -17,6 +17,7 @@ import (
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
+	"github.com/onee-only/sshtash/plugin"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	"github.com/onee-only/sshtash/tests/utils/stub"
 )
@@ -298,5 +299,44 @@ func TestDeleteStorageLeft(t *testing.T) {
 	tm = drive.Press(typeText(drive.Press(tm, "D"), "stuck"), "enter")
 	if m = tm.(Model); m.screen != screenIndex || !strings.Contains(plain(m), "Deleted stuck, but its storage could not be removed.") {
 		t.Errorf("screen %d, view:\n%s", m.screen, plain(m))
+	}
+}
+
+// TestLabelsShown checks the plugins' labels reach both screens: the tag by
+// the name in the index, the note by the name on the repository's screen,
+// both for the viewer as they are.
+func TestLabelsShown(t *testing.T) {
+	fs, store, err := stub.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := metadata.NewService(store)
+	var viewers []plugin.Viewer
+	labels := func(_ context.Context, repos []metadata.Repo, v plugin.Viewer) map[string][]plugin.Label {
+		viewers = append(viewers, v)
+		out := map[string][]plugin.Label{}
+		for _, r := range repos {
+			out[r.Path] = []plugin.Label{{Tag: "mirror", Note: "Mirror of https://example.com/" + r.Name}}
+		}
+		return out
+	}
+	m := New(Options{
+		Context: t.Context(), Repos: svc, Private: true, Labels: labels,
+		Open: func(r metadata.Repo) (detail.Git, error) { return git.Open(fs, r.Path) },
+	})
+	tm := drive.Run(tea.Model(m), m.Init())
+	tm = drive.Send(tm, tea.WindowSizeMsg{Width: 100, Height: 30})
+	tm = drive.Press(tm, "enter")
+	if !strings.Contains(plain(tm), "(mirror)") {
+		t.Fatalf("no tag in the index:\n%s", plain(tm))
+	}
+	tm = drive.Press(tm, "enter")
+	if !strings.Contains(plain(tm), "Mirror of https://example.com/") {
+		t.Errorf("no note on the repository's screen:\n%s", plain(tm))
+	}
+	for _, v := range viewers {
+		if !v.Admin {
+			t.Errorf("asked for %+v, not the admin", v)
+		}
 	}
 }

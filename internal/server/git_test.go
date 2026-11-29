@@ -607,6 +607,10 @@ func (r *refusing) Changed(id string) {
 
 func (r *refusing) Tabs(context.Context, plugin.TabContext) []plugin.Tab { return nil }
 
+func (r *refusing) Labels(context.Context, []metadata.Repo, plugin.Viewer) map[string][]plugin.Label {
+	return nil
+}
+
 // TestGitPushPlugins checks the plugins are asked about each ref pushed,
 // may refuse one, telling the client why while the others go on, and are
 // told of the repository pushed to.

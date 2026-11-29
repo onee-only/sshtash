@@ -27,6 +27,10 @@ import (
 // goroutine, so it may do blocking I/O.
 type Loader func(opts metadata.ListOptions) ([]metadata.Repo, error)
 
+// Tagger is the words to show by repositories' names, by Path: the
+// plugins', as "(mirror)". It runs with the Loader.
+type Tagger func(repos []metadata.Repo) map[string][]string
+
 // maxListWidth caps how wide the repository list is allowed to grow. On wider
 // terminals the list block is centered within the available space rather than
 // stretching edge to edge, which keeps rows readable.
@@ -43,6 +47,7 @@ const listIndent = 2
 type reposLoadedMsg struct {
 	id    uint64
 	repos []metadata.Repo
+	tags  map[string][]string // by Path
 	err   error
 }
 
@@ -55,6 +60,7 @@ type SelectedMsg struct {
 // Model is the repository listing screen.
 type Model struct {
 	loader Loader
+	tagger Tagger // nil for no tags
 	styles styles
 
 	list    list.Model
@@ -131,6 +137,12 @@ func (m Model) titleView() string {
 	return heading + strings.Repeat(" ", gap) + sortInfo
 }
 
+// WithTags shows the words tagger gives by the repositories' names.
+func (m Model) WithTags(tagger Tagger) Model {
+	m.tagger = tagger
+	return m
+}
+
 // Init kicks off the initial repository load.
 func (m *Model) Init() tea.Cmd {
 	return m.loadCmd()
@@ -141,10 +153,14 @@ func (m *Model) Init() tea.Cmd {
 func (m *Model) loadCmd() tea.Cmd {
 	m.loadID++
 	m.loading = true
-	id, loader, opts := m.loadID, m.loader, m.listOptions()
+	id, loader, tagger, opts := m.loadID, m.loader, m.tagger, m.listOptions()
 	return func() tea.Msg {
 		repos, err := loader(opts)
-		return reposLoadedMsg{id: id, repos: repos, err: err}
+		msg := reposLoadedMsg{id: id, repos: repos, err: err}
+		if err == nil && tagger != nil {
+			msg.tags = tagger(repos)
+		}
+		return msg
 	}
 }
 
@@ -238,7 +254,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		if msg.err == nil {
 			items := make([]list.Item, len(msg.repos))
 			for i, r := range msg.repos {
-				items[i] = item{repo: r}
+				items[i] = item{repo: r, tags: msg.tags[r.Path]}
 			}
 			return m, m.list.SetItems(items)
 		}

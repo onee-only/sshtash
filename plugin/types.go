@@ -34,7 +34,39 @@ type (
 	LogIter = git.LogIter
 	// RefUpdate is a ref a push changes (see Hooks.PreReceive).
 	RefUpdate = git.RefUpdate
+
+	// Remote is a repository elsewhere, over https, http or ssh (see
+	// Host.Push, Host.Fetch).
+	Remote = git.Remote
+	// Auth is a Remote's credentials: HTTPBasic or SSHKey.
+	Auth = git.Auth
+	// Endpoint is where a remote URL points (see ParseRemoteURL).
+	Endpoint = git.Endpoint
+	// RemoteRef is a ref a Remote has.
+	RemoteRef = git.RemoteRef
+	// SyncOptions is how Host.Push and Host.Fetch sync branches and tags.
+	SyncOptions = git.SyncOptions
+	// RefResult is what became of a ref a sync was to change.
+	RefResult = git.RefResult
+	// UnknownHostError is an ssh host known_hosts does not have: its Line
+	// trusts it.
+	UnknownHostError = git.UnknownHostError
+	// HostKeyChangedError is an ssh host offering another key than the
+	// one known_hosts has.
+	HostKeyChangedError = git.HostKeyChangedError
 )
+
+// HTTPBasic is a user and password (a token) for https, sent to the
+// remote's origin alone, and never over plain http.
+func HTTPBasic(user, password string) Auth { return git.HTTPBasic(user, password) }
+
+// SSHKey is a private key in PEM, without a passphrase, checking hosts
+// against the known_hosts file knownHosts (which may not exist yet).
+func SSHKey(pem []byte, knownHosts string) (Auth, error) { return git.SSHKey(pem, knownHosts) }
+
+// ParseRemoteURL checks raw is a Remote's URL, with no credentials in it,
+// and says where it points.
+func ParseRemoteURL(raw string) (Endpoint, error) { return git.ParseRemoteURL(raw) }
 
 // The kinds of Ref and of TreeEntry.
 const (
@@ -60,6 +92,15 @@ var (
 	ErrPathNotFound = git.ErrPathNotFound
 	// ErrNotBlob: a hash that is no file's.
 	ErrNotBlob = git.ErrNotBlob
-	// ErrTooLarge: a file over the size asked for.
+	// ErrTooLarge: a file over the size asked for, or a fetch over
+	// SyncOptions.MaxSize.
 	ErrTooLarge = git.ErrTooLarge
+	// ErrRemoteURL: a URL that is no Remote's.
+	ErrRemoteURL = git.ErrRemoteURL
+	// ErrRemoteEmpty: a fetch from a remote with no refs, which is not
+	// made, so a mirror of it is not emptied.
+	ErrRemoteEmpty = git.ErrRemoteEmpty
+	// ErrLocalEmpty: a push of a repository with no branches or tags,
+	// which is not made, so the remote is not emptied.
+	ErrLocalEmpty = git.ErrLocalEmpty
 )

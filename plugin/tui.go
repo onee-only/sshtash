@@ -50,7 +50,8 @@ func Bind(key, desc string) Hint { return keyhint.Bind(key, desc) }
 
 // Tab is a tab of a repository's screen, after its own (README, Code,
 // History), before Manage. It is a value: each call returns the tab as it
-// is after it.
+// is after it. It is shown in an empty repository too, which has no
+// revision to tell it of (RevMsg).
 //
 // The screen keeps its keys: tab and shift+tab move between tabs, b opens
 // the branch picker, c copies the clone address, ? folds the hints, and
@@ -61,6 +62,8 @@ func Bind(key, desc string) Hint { return keyhint.Bind(key, desc) }
 // told other tabs' or the screen's messages, but for tea.BackgroundColorMsg
 // and RevMsg. A reply to a tea.Sequence is not delivered: use tea.Batch.
 type Tab interface {
+	// Init is the tab's first command, run as the screen opens.
+	Init() tea.Cmd
 	// Title is the tab's name, in the tab bar.
 	Title() string
 	// SetSize sets the size the tab is drawn at.
@@ -79,3 +82,15 @@ type Tab interface {
 // RevMsg tells the tabs of the revision the screen shows, when it pins one:
 // Commit is its commit's hash.
 type RevMsg struct{ Commit string }
+
+// Label is what a plugin says of a repository, where it is shown: Tag, a
+// word, by its name in the index, as "(mirror)"; Note by its name on its
+// screen, as "Mirror of https://…". Either may be "".
+type Label struct {
+	Tag  string
+	Note string
+}
+
+// RelabelMsg, a tab's reply, has the screen ask the plugins for its
+// repository's labels again: the tab changed what they say.
+type RelabelMsg struct{}

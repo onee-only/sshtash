@@ -63,6 +63,9 @@ type Options struct {
 	// Tabs makes the plugins' tabs for a repository's screen; nil for
 	// none.
 	Tabs detail.TabMaker
+	// Labels is the plugins' labels of repositories: their tags in the
+	// index, their notes on a repository's screen. Nil for none.
+	Labels detail.LabelMaker
 }
 
 // Manager changes the catalog; *repos.Manager is one. Its methods block, and
@@ -118,7 +121,8 @@ type Model struct {
 	remoteAddr func(repo metadata.Repo) string
 	manage     Manager         // changes the catalog; nil when it is only browsed
 	tabs       detail.TabMaker // the plugins' tabs; nil for none
-	private    bool            // the viewer is the admin (Options.Private)
+	labels     detail.LabelMaker
+	private    bool // the viewer is the admin (Options.Private)
 
 	// dark is the terminal background as last reported (assumed dark until
 	// the terminal answers), passed to a detail screen when it opens.
@@ -170,10 +174,11 @@ func New(opts Options) Model {
 		height:     opts.Height,
 		screen:     screenHello,
 		hello:      hello.New(opts.Term, opts.Width, opts.Height),
-		index:      index.New(loader).WithCreator(create),
+		index:      index.New(loader).WithCreator(create).WithTags(tagger(ctx, opts.Labels, private)),
 		open:       open,
 		manage:     opts.Manage,
 		tabs:       opts.Tabs,
+		labels:     opts.Labels,
 		private:    private,
 		remoteAddr: opts.RemoteAddr,
 		dark:       true,
@@ -272,6 +277,9 @@ func (m Model) openDetail(repo metadata.Repo) (tea.Model, tea.Cmd) {
 	if m.tabs != nil {
 		m.detail = m.detail.WithTabs(m.tabs, plugin.Viewer{Admin: m.private})
 	}
+	if m.labels != nil {
+		m.detail = m.detail.WithLabels(m.labels, plugin.Viewer{Admin: m.private})
+	}
 	m.detail.SetSize(m.width, m.height)
 	m.screen = screenDetail
 	return m, m.detail.Init()
@@ -358,4 +366,23 @@ func (m Model) tooSmallView() tea.View {
 	v := tea.NewView(body)
 	v.AltScreen = true
 	return v
+}
+
+// tagger is the plugins' tags of the repositories listed, for the admin if
+// admin; nil without labels.
+func tagger(ctx context.Context, labels detail.LabelMaker, admin bool) index.Tagger {
+	if labels == nil {
+		return nil
+	}
+	return func(repos []metadata.Repo) map[string][]string {
+		out := map[string][]string{}
+		for path, ls := range labels(ctx, repos, plugin.Viewer{Admin: admin}) {
+			for _, l := range ls {
+				if l.Tag != "" {
+					out[path] = append(out[path], l.Tag)
+				}
+			}
+		}
+		return out
+	}
 }

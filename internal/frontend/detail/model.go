@@ -173,6 +173,10 @@ type Model struct {
 
 	// The plugins' tabs, between History and Manage (see WithTabs).
 	plugins []pluginTab
+	// The plugins' notes of the repository, by its name (see WithLabels).
+	labels LabelMaker
+	viewer plugin.Viewer
+	notes  []string
 
 	width     int
 	height    int
@@ -221,10 +225,15 @@ func (m Model) SetRemoteAddr(addr string) Model {
 	return m
 }
 
-// Init opens the repository. The ref lists and HEAD are loaded once it is
-// open, and the default revision once HEAD resolves.
+// Init opens the repository, and starts the plugins' tabs. The ref lists
+// and HEAD are loaded once it is open, and the default revision once HEAD
+// resolves.
 func (m *Model) Init() tea.Cmd {
-	return m.openCmd()
+	cmds := []tea.Cmd{m.openCmd(), m.labelsCmd()}
+	for _, p := range m.plugins {
+		cmds = append(cmds, wrapTab(p.id, p.tab.Init()))
+	}
+	return tea.Batch(cmds...)
 }
 
 // SetSize sets the screen's size before Init. Later resizes arrive as
@@ -263,6 +272,10 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	case tabMsg:
 		return m.replyToPlugin(msg)
+
+	case labelsMsg:
+		m.notes, m.headerFor = msg.notes, 0
+		return m, nil
 
 	case openedMsg:
 		if msg.id != m.req.open {
@@ -486,7 +499,8 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m, nil // still opening, or failed to open
 	}
 	if m.uninitialized() {
-		// Nothing to browse, but the Manage tab, if offered.
+		// Nothing to browse, but the plugins' tabs and the Manage tab, if
+		// offered.
 		switch msg.String() {
 		case "tab":
 			return m.cycleTab(1)
@@ -495,6 +509,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 		if m.onManage() {
 			return m.updateManage(msg)
+		}
+		if i, ok := m.pluginShown(); ok {
+			return m.updatePlugin(i, msg)
 		}
 		return m, nil
 	}
@@ -739,10 +756,8 @@ func (m Model) visibleTabs() []tab {
 	default:
 		tabs = []tab{tabCode, tabHistory}
 	}
-	if !m.uninitialized() {
-		for i := range m.plugins {
-			tabs = append(tabs, tabPlugin+tab(i))
-		}
+	for i := range m.plugins {
+		tabs = append(tabs, tabPlugin+tab(i))
 	}
 	if m.manage.Available() {
 		tabs = append(tabs, tabManage)

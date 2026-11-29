@@ -91,6 +91,12 @@ type Hooks struct {
 	// the screen opens (see Tab). ctx is the screen's, done when it is
 	// left.
 	Tabs func(ctx context.Context, tc TabContext) []Tab
+
+	// Labels are the plugin's labels of repos, for v, by id: of those it
+	// has one for. It is asked as the index lists repositories, and as a
+	// repository's screen opens, so it answers at once, from what it
+	// keeps; ctx is the screen's.
+	Labels func(ctx context.Context, repos []Repo, v Viewer) map[RepoID]Label
 }
 
 // Mode is how sshtash runs.

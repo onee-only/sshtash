@@ -30,6 +30,18 @@ type Host interface {
 	Go(name string, fn func(ctx context.Context) error)
 	// Logger logs as the plugin.
 	Logger() *log.Logger
+
+	// LsRemote lists the refs rem has.
+	LsRemote(ctx context.Context, rem Remote) ([]RemoteRef, error)
+	// Push brings rem's branches and tags to the repository id's, and
+	// returns the refs it was to change: one the remote refused has an
+	// Err. It reads the handle every session shares.
+	Push(ctx context.Context, id RepoID, rem Remote, opts SyncOptions) ([]RefResult, error)
+	// Fetch brings the repository id's branches and tags to rem's, and
+	// returns the refs that changed. It has the repository to itself
+	// while it does (no push to it meanwhile); the repository's LastUpdate
+	// is then now, and every plugin is told it changed.
+	Fetch(ctx context.Context, id RepoID, rem Remote, opts SyncOptions) ([]RefResult, error)
 }
 
 // Repos is the catalog, to read. Private repositories are listed too: what
@@ -62,6 +74,9 @@ type Reader interface {
 	Tree(ctx context.Context, rev, dir string) ([]TreeEntry, error)
 	// Blob is the file hash, or ErrTooLarge if it is over maxSize bytes.
 	Blob(ctx context.Context, hash string, maxSize int64) ([]byte, error)
+	// Refs is every ref under refs/, by name, each the hash it names as it
+	// is: an annotated tag's own, not its commit's.
+	Refs(ctx context.Context) (map[string]string, error)
 }
 
 // KV is a plugin's store: a bucket of its own, in transactions. A

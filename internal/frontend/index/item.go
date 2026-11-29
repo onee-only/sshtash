@@ -20,6 +20,7 @@ import (
 // item adapts a metadata.Repo to the bubbles list.Item interface.
 type item struct {
 	repo metadata.Repo
+	tags []string // shown by the name, each in parentheses
 }
 
 // Title implements list.DefaultItem.
@@ -40,10 +41,14 @@ func (i item) updatedString(now time.Time) string {
 	return "upd: " + relTime(now.Sub(i.repo.LastUpdate))
 }
 
-// createdString is what is shown, dimmed, next to the title: "private" for a
-// private repository, and the "(YYYY-MM-DD)" creation date when it is known.
+// createdString is what is shown, dimmed, next to the title: the tags, as
+// "(mirror)", "private" for a private repository, and the "(YYYY-MM-DD)"
+// creation date when it is known.
 func (i item) createdString() string {
 	var parts []string
+	for _, t := range i.tags {
+		parts = append(parts, "("+t+")")
+	}
 	if i.repo.Private {
 		parts = append(parts, "private")
 	}

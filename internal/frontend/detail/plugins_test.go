@@ -5,10 +5,12 @@ package detail
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/go-git/go-billy/v6"
 
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/plugin"
@@ -29,14 +31,19 @@ type fakeTab struct {
 	pongs, revs   int
 	commit        string
 	typing        bool
+	started       bool
 }
 
+// started is a fake tab's Init reply.
+type started struct{}
+
+func (f fakeTab) Init() tea.Cmd               { return func() tea.Msg { return started{} } }
 func (f fakeTab) Title() string               { return f.title }
 func (f fakeTab) SetSize(w, h int) plugin.Tab { f.width, f.height = w, h; return f }
 func (f fakeTab) Hints() []plugin.Hint        { return []plugin.Hint{plugin.Bind("p", "ping")} }
 func (f fakeTab) Typing() bool                { return f.typing }
 func (f fakeTab) View() string {
-	return f.title + " keys=" + strings.Join(f.keys, ",") + " pongs=" + itoa(f.pongs) + " rev=" + f.commit
+	return f.title + " started=" + strconv.FormatBool(f.started) + " keys=" + strings.Join(f.keys, ",") + " pongs=" + itoa(f.pongs) + " rev=" + f.commit
 }
 
 func (f fakeTab) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
@@ -55,6 +62,8 @@ func (f fakeTab) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
 		case msg.String() == "y":
 			return f, tea.SetClipboard("copied")
 		}
+	case started:
+		f.started = true
 	case pong:
 		f.pongs = msg.n
 	case plugin.RevMsg:
@@ -91,7 +100,7 @@ func TestPluginTabs(t *testing.T) {
 		t.Fatalf("tab bar %q", bar)
 	}
 	m = drive.Press(m, "tab", "tab", "tab")
-	if !strings.Contains(plainView(m), "Alpha keys= pongs= rev=") {
+	if !strings.Contains(plainView(m), "Alpha started=true keys= pongs= rev=") {
 		t.Fatalf("Alpha not shown, or not told the revision:\n%s", plainView(m))
 	}
 	if !strings.Contains(plainView(m), "rev="+m.rev[:7]) {
@@ -102,12 +111,12 @@ func TestPluginTabs(t *testing.T) {
 	}
 
 	m = drive.Press(m, "x", "p", "p")
-	if !strings.Contains(plainView(m), "Alpha keys=x,p,p pongs=||") {
+	if !strings.Contains(plainView(m), "Alpha started=true keys=x,p,p pongs=||") {
 		t.Errorf("keys or replies lost:\n%s", plainView(m))
 	}
 	// Beta was told nothing of Alpha's.
 	m = drive.Press(m, "tab")
-	if !strings.Contains(plainView(m), "Beta keys= pongs= rev=") {
+	if !strings.Contains(plainView(m), "Beta started=true keys= pongs= rev=") {
 		t.Errorf("Beta was told Alpha's:\n%s", plainView(m))
 	}
 	// A reply for another screen's tab is no tab's here.
@@ -130,7 +139,7 @@ func TestPluginTabTyping(t *testing.T) {
 	if m.picker.IsOpen() || m.closed {
 		t.Fatal("a key went to the screen while the tab was typing")
 	}
-	if !strings.Contains(plainView(m), "Alpha keys=i,q,esc,tab,b") {
+	if !strings.Contains(plainView(m), "Alpha started=true keys=i,q,esc,tab,b") {
 		t.Errorf("keys %s", plainView(m))
 	}
 	if hints := lineWith(m, "ping"); strings.Contains(hints, "switch") {
@@ -159,5 +168,47 @@ func TestPluginTabRuntime(t *testing.T) {
 	}
 	if !found {
 		t.Error("the clipboard was wrapped as the tab's reply")
+	}
+}
+
+// TestPluginTabsEmpty checks an empty repository offers the plugins' tabs
+// too, started, taking their keys, though no revision is told them.
+func TestPluginTabsEmpty(t *testing.T) {
+	var seen plugin.TabContext
+	m := newModel(t, func(fs billy.Filesystem) error { return git_util.InitBareRepo(fs, "repo") },
+		metadata.Repo{Name: "empty", Path: "repo"}, withFakeTabs(plugin.Viewer{Admin: true}, &seen))
+	if bar := lineWith(m, "Alpha"); !strings.Contains(bar, "Beta") {
+		t.Fatalf("no plugin tabs:\n%s", plainView(m))
+	}
+	m = drive.Press(m, "tab", "x")
+	if !strings.Contains(plainView(m), "Alpha started=true keys=x pongs= rev=") {
+		t.Errorf("Alpha not shown, or its key lost:\n%s", plainView(m))
+	}
+	if !strings.Contains(lineWith(m, "ping"), "tab switch") {
+		t.Errorf("hints: %q", lineWith(m, "ping"))
+	}
+}
+
+// TestPluginNotes checks the plugins' notes are shown by the repository's
+// name, asked for anew when a tab says so.
+func TestPluginNotes(t *testing.T) {
+	note := "Mirror of https://example.com/x.git"
+	var asked int
+	var seen plugin.Viewer
+	labels := func(_ context.Context, repos []metadata.Repo, v plugin.Viewer) map[string][]plugin.Label {
+		asked++
+		seen = v
+		return map[string][]plugin.Label{repos[0].Path: {{Tag: "mirror", Note: note}, {Tag: "only-a-tag"}}}
+	}
+	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "poem", Path: "repo"}, func(m *Model) {
+		*m = m.WithLabels(labels, plugin.Viewer{Admin: true})
+	})
+	if line := lineWith(m, "poem"); !strings.Contains(line, note) || strings.Contains(line, "only-a-tag") || asked != 1 || !seen.Admin {
+		t.Errorf("header %q, asked %d for %+v", line, asked, seen)
+	}
+	note = "Mirror of elsewhere"
+	m = drive.Send(m, tabMsg{id: 1, msg: plugin.RelabelMsg{}})
+	if line := lineWith(m, "poem"); !strings.Contains(line, note) || asked != 2 {
+		t.Errorf("relabelled: %q, asked %d", line, asked)
 	}
 }

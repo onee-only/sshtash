@@ -123,3 +123,22 @@ func TestFooterFitsAndExpands(t *testing.T) {
 		t.Error("second ? did not fold the help back")
 	}
 }
+
+// TestTags checks the tags of the repositories listed are shown by their
+// names, in parentheses, and only theirs.
+func TestTags(t *testing.T) {
+	two := func(metadata.ListOptions) ([]metadata.Repo, error) {
+		return []metadata.Repo{{Name: "copy", Path: "a.git"}, {Name: "own", Path: "b.git"}}, nil
+	}
+	var asked []metadata.Repo
+	m := New(two).WithTags(func(repos []metadata.Repo) map[string][]string {
+		asked = repos
+		return map[string][]string{"a.git": {"mirror"}}
+	})
+	m.SetSize(100, 30)
+	m = drive.Run(m, m.Init())
+	view := ansi.Strip(m.View())
+	if len(asked) != 2 || !strings.Contains(view, "copy (mirror)") || strings.Contains(view, "own (mirror)") {
+		t.Errorf("asked of %v:\n%s", asked, view)
+	}
+}

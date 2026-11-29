@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	bolt "go.etcd.io/bbolt"
 )
 
 // openTestStore opens a BoltStore in a throwaway temp directory and closes it
@@ -450,5 +452,61 @@ func TestBoltListBefore1970(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertOrder(t, repos, want...)
+	}
+}
+
+// TestBoltGetByPath checks a repository is found by its path, as it is
+// renamed, and not once it is deleted.
+func TestBoltGetByPath(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	mustCreate(t, store, Repo{Name: "a", Path: "x.git"})
+	mustCreate(t, store, Repo{Name: "b", Path: "y.git"})
+	if r, err := store.GetByPath(ctx, "x.git"); err != nil || r.Name != "a" {
+		t.Errorf("GetByPath = %+v, %v", r, err)
+	}
+	if _, err := store.Modify(ctx, "a", func(r Repo) (Repo, error) { r.Name = "renamed"; return r, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := store.GetByPath(ctx, "x.git"); err != nil || r.Name != "renamed" {
+		t.Errorf("after a rename: %+v, %v", r, err)
+	}
+	if err := store.Delete(ctx, "renamed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetByPath(ctx, "x.git"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("after a delete: %v", err)
+	}
+	_ = store.db.View(func(tx *bolt.Tx) error {
+		if n := tx.Bucket(bucketByPath).Stats().KeyN; n != 1 {
+			t.Errorf("the path index has %d keys, want the one left", n)
+		}
+		return nil
+	})
+	if r, err := store.GetByPath(ctx, "y.git"); err != nil || r.Name != "b" {
+		t.Errorf("the other: %+v, %v", r, err)
+	}
+}
+
+// TestBoltPathIndexMade checks a database from before the path index has
+// it made as it opens.
+func TestBoltPathIndexMade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "metadata.db")
+	store, err := OpenBolt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustCreate(t, store, Repo{Name: "a", Path: "x.git"})
+	if err := store.db.Update(func(tx *bolt.Tx) error { return tx.DeleteBucket(bucketByPath) }); err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Close()
+	store, err = OpenBolt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if r, err := store.GetByPath(context.Background(), "x.git"); err != nil || r.Name != "a" {
+		t.Errorf("GetByPath = %+v, %v", r, err)
 	}
 }

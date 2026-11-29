@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/repos"
 )
 
 // gitCommands serves the git commands a client runs over SSH, against the
@@ -52,8 +54,10 @@ type gitServer struct {
 	// running counts the commands being served, so that the server can
 	// wait for them to be done with the catalog (see Server.Shutdown).
 	running sync.WaitGroup
-	// plugins check pushes, and are told of them; nil for none.
+	// plugins check pushes; nil for none.
 	plugins Plugins
+	// write has a push change a repository: alone, telling the plugins.
+	write *repos.Manager
 }
 
 // errNotFound is what a client is told of a repository it cannot have, so it
@@ -95,64 +99,60 @@ func (g *gitServer) serve(sess ssh.Session, cmd []string) error {
 		return errors.New("only the admin may push")
 	}
 	if push {
-		// One push at a time; nor while the repository is deleted.
-		unlock, err := g.pool.Lock(ctx, repo.Path)
-		if err != nil {
-			return errors.New("push failed")
-		}
-		defer unlock()
-		if now, err := g.repos.Get(ctx, name); err != nil || now.Path != repo.Path {
-			return errNotFound // deleted while waiting
-		}
+		return g.receive(sess, repo)
 	}
 	r, err := g.pool.Open(repo.Path)
 	if err != nil {
 		log.Error("opening repository", "name", name, "error", err)
 		return errNotFound
 	}
-
-	proto := gitProtocol(sess.Environ())
 	watch := watchGit(sess, g.idle)
 	defer watch.done()
-	in, out := watch.in(sess), watch.out(stdout{sess})
-	if !push {
-		if err := r.UploadPack(ctx, in, out, proto); err != nil {
-			// The client may be halfway through a pack, so it is told only
-			// that the fetch failed; why goes to the log.
-			log.Error("serving upload-pack", "name", name, "error", err)
-			return errors.New("fetch failed")
-		}
-		return nil
+	if err := r.UploadPack(ctx, watch.in(sess), watch.out(stdout{sess}), gitProtocol(sess.Environ())); err != nil {
+		// The client may be halfway through a pack, so it is told only
+		// that the fetch failed; why goes to the log.
+		log.Error("serving upload-pack", "name", name, "error", err)
+		return errors.New("fetch failed")
 	}
-
-	var check git.RefCheck
-	if g.plugins != nil {
-		check = func(u git.RefUpdate) error { return g.plugins.PreReceive(ctx, repo, u) }
-		// However far it got, the push may have changed refs.
-		defer g.plugins.Changed(repo.Path)
-	}
-	if err := r.ReceivePackChecked(ctx, in, out, proto, check); err != nil {
-		// The client was told what became of each ref it pushed, if it
-		// got that far; why the push failed goes to the log.
-		log.Error("serving receive-pack", "name", name, "error", err)
-		return errors.New("push failed")
-	}
-	g.touch(ctx, name)
 	return nil
 }
 
-// touch records that the repository named name was pushed to, now. The
-// catalog is changed even if the client has gone already: the push has
-// happened.
-func (g *gitServer) touch(ctx context.Context, name string) {
-	ctx = context.WithoutCancel(ctx)
-	_, err := g.repos.Modify(ctx, name, func(r metadata.Repo) (metadata.Repo, error) {
-		r.LastUpdate = time.Now()
-		return r, nil
-	})
-	if err != nil {
-		log.Error("recording a push", "name", name, "error", err)
+// receive receives a push to repo, with the repository to itself (see
+// repos.Manager.Write): no other push meanwhile, nor its deletion. If refs
+// changed, however far it got, its LastUpdate is now, and the plugins are
+// told.
+func (g *gitServer) receive(sess ssh.Session, repo metadata.Repo) error {
+	ctx := sess.Context()
+	var check git.RefCheck
+	if g.plugins != nil {
+		check = func(u git.RefUpdate) error { return g.plugins.PreReceive(ctx, repo, u) }
 	}
+	var pushErr error
+	err := g.write.Write(ctx, repo, func(r *git.Repository) (bool, error) {
+		before, err := r.Refs(ctx)
+		if err != nil {
+			return false, err
+		}
+		watch := watchGit(sess, g.idle)
+		defer watch.done()
+		pushErr = r.ReceivePackChecked(ctx, watch.in(sess), watch.out(stdout{sess}), gitProtocol(sess.Environ()), check)
+		after, err := r.Refs(context.WithoutCancel(ctx))
+		return err != nil || !maps.Equal(before, after), errors.Join(pushErr, err)
+	})
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, metadata.ErrNotFound) && pushErr == nil:
+		return errNotFound // deleted, or renamed, while waiting
+	case pushErr == nil:
+		// Pushed: what failed was recording it.
+		log.Error("recording a push", "name", repo.Name, "error", err)
+		return nil
+	}
+	// The client was told what became of each ref it pushed, if it got that
+	// far; why the push failed goes to the log.
+	log.Error("serving receive-pack", "name", repo.Name, "error", err)
+	return errors.New("push failed")
 }
 
 // repoName is the catalog name a client's repository argument stands for:

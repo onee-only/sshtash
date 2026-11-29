@@ -23,6 +23,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/repos"
 	"github.com/onee-only/sshtash/plugin"
 )
 
@@ -55,7 +56,8 @@ type Options struct {
 // Host runs the plugins. Its methods may be called from any goroutine.
 type Host struct {
 	opts    Options
-	enabled []*running // by name
+	enabled []*running     // by name
+	manage  *repos.Manager // the plugins' writes, which tell them all
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -92,6 +94,9 @@ func New(built []plugin.Manifest, opts Options) (*Host, error) {
 		opts.Logger = log.Default()
 	}
 	h := &Host{opts: opts}
+	if opts.Repos != nil && opts.Pool != nil {
+		h.manage = repos.New(opts.Repos, opts.Pool).WithChanged(h.Changed)
+	}
 	for _, m := range built {
 		table, ok := opts.Tables[m.Name]
 		if !ok {
@@ -299,6 +304,28 @@ func (h *Host) Tabs(ctx context.Context, tc plugin.TabContext) []plugin.Tab {
 	return tabs
 }
 
+// Labels is the plugins' labels of repos, for v, by id: each plugin's in
+// turn, by name.
+func (h *Host) Labels(ctx context.Context, repos []metadata.Repo, v plugin.Viewer) map[string][]plugin.Label {
+	var out map[string][]plugin.Label
+	for _, p := range h.enabled {
+		if p.hooks.Labels == nil || len(repos) == 0 {
+			continue
+		}
+		var theirs map[plugin.RepoID]plugin.Label
+		p.recovered("Labels", func() { theirs = p.hooks.Labels(ctx, repos, v) })
+		for _, r := range repos {
+			if l, ok := theirs[r.Path]; ok && (l.Tag != "" || l.Note != "") {
+				if out == nil {
+					out = map[string][]plugin.Label{}
+				}
+				out[r.Path] = append(out[r.Path], l)
+			}
+		}
+	}
+	return out
+}
+
 // recovered calls fn, recovering from a panic in it, which it logs as of
 // what, and reports.
 func (p *running) recovered(what string, fn func()) (panicked bool) {
@@ -323,7 +350,7 @@ func (p *running) running() int {
 var _ plugin.Host = (*running)(nil)
 
 func (p *running) Mode() plugin.Mode   { return p.host.opts.Mode }
-func (p *running) Repos() plugin.Repos { return repos{p.host.opts.Repos} }
+func (p *running) Repos() plugin.Repos { return catalog{p.host.opts.Repos} }
 func (p *running) KV() plugin.KV       { return kv{db: p.db, name: []byte(p.name)} }
 func (p *running) Dir() string         { return p.dir }
 func (p *running) Logger() *log.Logger { return p.log }
@@ -360,27 +387,46 @@ func (p *running) Go(name string, fn func(ctx context.Context) error) {
 	}()
 }
 
-// repos is the catalog, as a plugin reads it.
-type repos struct{ svc *metadata.Service }
+func (p *running) LsRemote(ctx context.Context, rem plugin.Remote) ([]plugin.RemoteRef, error) {
+	return git.LsRemote(ctx, rem)
+}
 
-func (r repos) List(ctx context.Context) ([]plugin.Repo, error) {
+func (p *running) Push(ctx context.Context, id plugin.RepoID, rem plugin.Remote, opts plugin.SyncOptions) ([]plugin.RefResult, error) {
+	if _, err := p.Repos().ByID(ctx, id); err != nil {
+		return nil, err
+	}
+	r, err := p.host.opts.Pool.Open(id)
+	if err != nil {
+		return nil, err
+	}
+	return r.Push(ctx, rem, opts)
+}
+
+func (p *running) Fetch(ctx context.Context, id plugin.RepoID, rem plugin.Remote, opts plugin.SyncOptions) ([]plugin.RefResult, error) {
+	repo, err := p.Repos().ByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var results []plugin.RefResult
+	err = p.host.manage.Write(ctx, repo, func(r *git.Repository) (bool, error) {
+		var err error
+		results, err = r.Fetch(ctx, rem, opts)
+		return len(results) > 0, err
+	})
+	return results, err
+}
+
+// catalog is the catalog, as a plugin reads it.
+type catalog struct{ svc *metadata.Service }
+
+func (r catalog) List(ctx context.Context) ([]plugin.Repo, error) {
 	return r.svc.List(ctx, metadata.ListOptions{OrderBy: metadata.OrderByName, Direction: metadata.DirAsc})
 }
 
-// ByID looks through every repository: the catalog is kept by name.
-func (r repos) ByID(ctx context.Context, id plugin.RepoID) (plugin.Repo, error) {
-	all, err := r.List(ctx)
-	if err != nil {
-		return plugin.Repo{}, err
-	}
-	for _, repo := range all {
-		if repo.Path == id {
-			return repo, nil
-		}
-	}
-	return plugin.Repo{}, fmt.Errorf("%w: %s", metadata.ErrNotFound, id)
+func (r catalog) ByID(ctx context.Context, id plugin.RepoID) (plugin.Repo, error) {
+	return r.svc.GetByPath(ctx, id)
 }
 
-func (r repos) ByName(ctx context.Context, name string) (plugin.Repo, error) {
+func (r catalog) ByName(ctx context.Context, name string) (plugin.Repo, error) {
 	return r.svc.Get(ctx, name)
 }

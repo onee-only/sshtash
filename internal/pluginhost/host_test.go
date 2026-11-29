@@ -103,10 +103,17 @@ func settle(t *testing.T, h *pluginhost.Host) {
 }
 
 type conf struct {
-	Name  string        `toml:"name"`
-	Key   plugin.Path   `toml:"key"`
-	Keys  []plugin.Path `toml:"keys"`
-	Count int           `toml:"count"`
+	Name  string           `toml:"name"`
+	Key   plugin.Path      `toml:"key"`
+	Keys  []plugin.Path    `toml:"keys"`
+	Count int              `toml:"count"`
+	By    map[string]keyed `toml:"by"`
+	Every plugin.Duration  `toml:"every"`
+	Size  plugin.Size      `toml:"size"`
+}
+
+type keyed struct {
+	File plugin.Path `toml:"file"`
 }
 
 func (c *conf) Validate() error {
@@ -123,7 +130,10 @@ func TestConfig(t *testing.T) {
 	w := newWorld(t)
 	c := &conf{Name: "default", Count: 1}
 	built := []plugin.Manifest{manifest("one", &fake{conf: c}), manifest("off", &fake{})}
-	opts := w.options(map[string]any{"one": map[string]any{"key": "k", "keys": []any{"/abs", "rel"}}})
+	opts := w.options(map[string]any{"one": map[string]any{
+		"key": "k", "keys": []any{"/abs", "rel"}, "by": map[string]any{"x": map[string]any{"file": "f"}},
+		"every": "90s", "size": "2KiB",
+	}})
 	opts.ConfigDir = "/etc/sshtash"
 	h, err := pluginhost.New(built, opts)
 	if err != nil {
@@ -132,6 +142,9 @@ func TestConfig(t *testing.T) {
 	if want := (conf{Name: "default", Key: "/etc/sshtash/k", Keys: []plugin.Path{"/abs", "/etc/sshtash/rel"}, Count: 1}); c.Name != want.Name ||
 		c.Key != want.Key || !slices.Equal(c.Keys, want.Keys) || c.Count != want.Count {
 		t.Errorf("decoded %+v, want %+v", *c, want)
+	}
+	if c.By["x"].File != "/etc/sshtash/f" || c.Every != plugin.Duration(90*time.Second) || c.Size != 2048 {
+		t.Errorf("decoded %+v", *c)
 	}
 	if got := h.Enabled(); !slices.Equal(got, []string{"one"}) {
 		t.Errorf("enabled %v", got)
@@ -146,6 +159,8 @@ func TestConfig(t *testing.T) {
 		{map[string]any{"one": map[string]any{"count": -1}}, "plugins.one: count is negative"},
 		{map[string]any{"one": map[string]any{"count": "x"}}, "plugins.one"},
 		{map[string]any{"one": 3}, "plugins.one is not a table"},
+		{map[string]any{"one": map[string]any{"every": "soon"}}, "not a duration"},
+		{map[string]any{"one": map[string]any{"size": "2 lots"}}, "not a size"},
 		{map[string]any{"off": map[string]any{"x": 1}}, "off takes no configuration"},
 	} {
 		if _, err := pluginhost.New([]plugin.Manifest{manifest("one", &fake{conf: &conf{}}), manifest("off", &fake{})}, w.options(bad.tables)); err == nil || !strings.Contains(err.Error(), bad.says) {
@@ -447,5 +462,59 @@ func TestNone(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(w.data, "plugins")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("made the plugins' directory: %v", err)
+	}
+}
+
+// TestFetchFailed checks a fetch that fails, changing nothing, leaves the
+// repository's LastUpdate, and tells nobody.
+func TestFetchFailed(t *testing.T) {
+	w := newWorld(t)
+	made := w.create(t, "made")
+	var host plugin.Host
+	var told []string
+	p := &fake{start: func(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
+		host = h
+		return plugin.Hooks{Changed: func(_ context.Context, id plugin.RepoID) { told = append(told, id) }}, nil
+	}}
+	h := start(t, w, map[string]any{"a": map[string]any{}}, manifest("a", p))
+	settle(t, h)
+	told = nil
+	if _, err := host.Fetch(t.Context(), made.Path, plugin.Remote{URL: "https://127.0.0.1:1/x.git"}, plugin.SyncOptions{}); err == nil {
+		t.Fatal("fetched from nowhere")
+	}
+	settle(t, h)
+	if now, _ := w.svc.Get(t.Context(), "made"); !now.LastUpdate.Equal(made.LastUpdate) || len(told) != 0 {
+		t.Errorf("LastUpdate %v, was %v; told %v", now.LastUpdate, made.LastUpdate, told)
+	}
+}
+
+// TestLabels checks the plugins' labels are gathered by repository, in
+// the plugins' order (by name, as registered), empty ones and those of repositories not asked of dropped,
+// and a plugin that panics left out.
+func TestLabels(t *testing.T) {
+	w := newWorld(t)
+	labeller := func(l plugin.Label, panics bool) *fake {
+		return &fake{start: func(context.Context, plugin.Host) (plugin.Hooks, error) {
+			return plugin.Hooks{Labels: func(_ context.Context, repos []plugin.Repo, v plugin.Viewer) map[plugin.RepoID]plugin.Label {
+				if panics {
+					panic("oops")
+				}
+				if !v.Admin {
+					return nil
+				}
+				return map[plugin.RepoID]plugin.Label{repos[0].Path: l, "other.git": l, repos[1].Path: {}}
+			}}, nil
+		}}
+	}
+	h := start(t, w, map[string]any{"a": map[string]any{}, "b": map[string]any{}, "c": map[string]any{}},
+		manifest("a", labeller(plugin.Label{Tag: "a", Note: "A"}, false)), manifest("b", labeller(plugin.Label{Tag: "b"}, false)),
+		manifest("c", labeller(plugin.Label{}, true)))
+	repos := []metadata.Repo{{Name: "x", Path: "x.git"}, {Name: "y", Path: "y.git"}}
+	got := h.Labels(t.Context(), repos, plugin.Viewer{Admin: true})
+	if len(got) != 1 || !slices.Equal(got["x.git"], []plugin.Label{{Tag: "a", Note: "A"}, {Tag: "b"}}) {
+		t.Errorf("labels %v", got)
+	}
+	if got := h.Labels(t.Context(), repos, plugin.Viewer{}); len(got) != 0 {
+		t.Errorf("for anyone: %v", got)
 	}
 }

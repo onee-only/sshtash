@@ -124,6 +124,9 @@ type Store interface {
 	List(ctx context.Context, opts ListOptions) ([]Repo, error)
 	// Get returns the repository with the given name, or ErrNotFound.
 	Get(ctx context.Context, name string) (Repo, error)
+	// GetByPath returns the repository stored at path (its Path), or
+	// ErrNotFound.
+	GetByPath(ctx context.Context, path string) (Repo, error)
 	// Create adds repo to the catalog, or returns ErrExists if its Name is
 	// taken.
 	Create(ctx context.Context, repo Repo) error
@@ -163,6 +166,12 @@ func (s *Service) Get(ctx context.Context, name string) (Repo, error) {
 
 // Create adds repo to the catalog. Its name and description must be valid
 // (ValidateName, ValidateDescription; else an error wrapping ErrInvalid), and
+// GetByPath returns the repository stored at path, or ErrNotFound: Path
+// stays as a repository is renamed.
+func (s *Service) GetByPath(ctx context.Context, path string) (Repo, error) {
+	return s.store.GetByPath(ctx, path)
+}
+
 // its name free (else ErrExists).
 func (s *Service) Create(ctx context.Context, repo Repo) error {
 	if err := validate(repo); err != nil {

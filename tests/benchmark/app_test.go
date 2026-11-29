@@ -28,8 +28,9 @@ func (s oneRepo) List(context.Context, metadata.ListOptions) ([]metadata.Repo, e
 	return []metadata.Repo{s.repo}, nil
 }
 
-func (s oneRepo) Get(context.Context, string) (metadata.Repo, error) { return s.repo, nil }
-func (oneRepo) Create(context.Context, metadata.Repo) error          { return nil }
+func (s oneRepo) Get(context.Context, string) (metadata.Repo, error)       { return s.repo, nil }
+func (s oneRepo) GetByPath(context.Context, string) (metadata.Repo, error) { return s.repo, nil }
+func (oneRepo) Create(context.Context, metadata.Repo) error                { return nil }
 func (s oneRepo) Modify(context.Context, string, func(metadata.Repo) (metadata.Repo, error)) (metadata.Repo, error) {
 	return s.repo, nil
 }

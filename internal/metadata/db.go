@@ -22,6 +22,8 @@ var (
 	// the update or creation time -> name.
 	bucketByUpdate  = []byte("by_update")
 	bucketByCreated = []byte("by_created")
+	// bucketByPath is a secondary index too: Path -> name.
+	bucketByPath = []byte("by_path")
 )
 
 // BoltStore is a Store backed by a single bbolt database file. It keeps a
@@ -52,12 +54,27 @@ func OpenBolt(path string) (*BoltStore, error) {
 	}
 
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, name := range [][]byte{bucketRepos, bucketByUpdate, bucketByCreated} {
+		fresh := tx.Bucket(bucketByPath) == nil
+		for _, name := range [][]byte{bucketRepos, bucketByUpdate, bucketByCreated, bucketByPath} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}
 		}
-		return nil
+		if !fresh {
+			return nil
+		}
+		// A database from before the path index: it is made now.
+		byPath := tx.Bucket(bucketByPath)
+		return tx.Bucket(bucketRepos).ForEach(func(name, raw []byte) error {
+			var r Repo
+			if err := json.Unmarshal(raw, &r); err != nil {
+				return fmt.Errorf("metadata: decode %q: %w", name, err)
+			}
+			if r.Path == "" {
+				return nil
+			}
+			return byPath.Put([]byte(r.Path), name)
+		})
 	})
 	if err != nil {
 		_ = db.Close()
@@ -184,6 +201,21 @@ func (s *BoltStore) Get(_ context.Context, name string) (Repo, error) {
 	return r, err
 }
 
+// GetByPath returns the repository stored at path, or ErrNotFound.
+func (s *BoltStore) GetByPath(_ context.Context, path string) (Repo, error) {
+	var r Repo
+	err := s.db.View(func(tx *bolt.Tx) error {
+		name := tx.Bucket(bucketByPath).Get([]byte(path))
+		if name == nil {
+			return ErrNotFound
+		}
+		var err error
+		r, err = get(tx, string(name))
+		return err
+	})
+	return r, err
+}
+
 // Create adds repo, with its index entries, or returns ErrExists if its Name
 // is taken.
 func (s *BoltStore) Create(_ context.Context, repo Repo) error {
@@ -272,6 +304,11 @@ func put(tx *bolt.Tx, repo Repo) error {
 	if err := tx.Bucket(bucketByUpdate).Put(timeKey(repo.LastUpdate, repo.Name), name); err != nil {
 		return err
 	}
+	if repo.Path != "" { // none to find it by
+		if err := tx.Bucket(bucketByPath).Put([]byte(repo.Path), name); err != nil {
+			return err
+		}
+	}
 	return tx.Bucket(bucketByCreated).Put(timeKey(repo.Created, repo.Name), name)
 }
 
@@ -282,6 +319,12 @@ func remove(tx *bolt.Tx, r Repo) error {
 	}
 	if err := tx.Bucket(bucketByCreated).Delete(timeKey(r.Created, r.Name)); err != nil {
 		return err
+	}
+	// Another's, if two were stored at one path: it is left to it.
+	if byPath := tx.Bucket(bucketByPath); r.Path != "" && string(byPath.Get([]byte(r.Path))) == r.Name {
+		if err := byPath.Delete([]byte(r.Path)); err != nil {
+			return err
+		}
 	}
 	return tx.Bucket(bucketRepos).Delete([]byte(r.Name))
 }

@@ -77,6 +77,7 @@ func NewCmd() *cobra.Command {
 				Private: true,
 				Manage:  repos.New(svc, pool).WithChanged(plugins.Changed),
 				Tabs:    plugins.Tabs,
+				Labels:  plugins.Labels,
 			})
 			p := tea.NewProgram(
 				m,

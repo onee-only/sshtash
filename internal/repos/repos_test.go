@@ -392,3 +392,34 @@ func TestChangedTold(t *testing.T) {
 		t.Errorf("told %v, want %v", told, want)
 	}
 }
+
+// TestWrite checks a write has the repository to itself, records it
+// changed, and is refused one deleted or renamed meanwhile.
+func TestWrite(t *testing.T) {
+	m, svc, _ := setup(t)
+	var told []string
+	m = m.WithChanged(func(id string) { told = append(told, id) })
+	ctx := t.Context()
+	repo, err := m.Create(ctx, repos.Change{Name: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	told = nil
+	if err := m.Write(ctx, repo, func(*git.Repository) (bool, error) { return false, nil }); err != nil || len(told) != 0 {
+		t.Errorf("an unchanging write: %v, told %v", err, told)
+	}
+	before, _ := svc.Get(ctx, "one")
+	if err := m.Write(ctx, repo, func(*git.Repository) (bool, error) { return true, errors.New("half") }); err == nil || len(told) != 1 {
+		t.Errorf("a half write: %v, told %v", err, told)
+	}
+	if after, _ := svc.Get(ctx, "one"); !after.LastUpdate.After(before.LastUpdate) {
+		t.Errorf("LastUpdate %v, was %v", after.LastUpdate, before.LastUpdate)
+	}
+	if _, err := m.Update(ctx, "one", repos.Change{Name: "two"}); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	if err := m.Write(ctx, repo, func(*git.Repository) (bool, error) { called = true; return true, nil }); !errors.Is(err, metadata.ErrNotFound) || called {
+		t.Errorf("a renamed repository: %v, written %v", err, called)
+	}
+}

@@ -10,12 +10,44 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/plugin"
 )
 
 // TabMaker makes the plugins' tabs for a repository's screen (see
 // pluginhost.Host.Tabs).
 type TabMaker func(ctx context.Context, tc plugin.TabContext) []plugin.Tab
+
+// LabelMaker is the plugins' labels of repositories, by Path (see
+// pluginhost.Host.Labels).
+type LabelMaker func(ctx context.Context, repos []metadata.Repo, v plugin.Viewer) map[string][]plugin.Label
+
+// labelsMsg is the plugins' notes of the repository, as asked for.
+type labelsMsg struct{ notes []string }
+
+// WithLabels shows the plugins' notes of the repository, as labels makes
+// them for v, by its name.
+func (m Model) WithLabels(labels LabelMaker, v plugin.Viewer) Model {
+	m.labels, m.viewer = labels, v
+	return m
+}
+
+// labelsCmd asks the plugins for their notes of the repository.
+func (m Model) labelsCmd() tea.Cmd {
+	if m.labels == nil {
+		return nil
+	}
+	labels, ctx, repo, v := m.labels, m.ctx, m.repo, m.viewer
+	return func() tea.Msg {
+		var notes []string
+		for _, l := range labels(ctx, []metadata.Repo{repo}, v)[repo.Path] {
+			if l.Note != "" {
+				notes = append(notes, l.Note)
+			}
+		}
+		return labelsMsg{notes: notes}
+	}
+}
 
 // tabPlugin is the first plugin tab: the plugin tab i is tabPlugin+i.
 const tabPlugin tab = 100
@@ -89,8 +121,11 @@ func (m Model) toPlugins(msg tea.Msg) (Model, tea.Cmd) {
 }
 
 // replyToPlugin hands a reply to the tab it is for, if it is one of this
-// screen's.
+// screen's: but RelabelMsg, which is the screen's.
 func (m Model) replyToPlugin(msg tabMsg) (Model, tea.Cmd) {
+	if _, ok := msg.msg.(plugin.RelabelMsg); ok {
+		return m, m.labelsCmd()
+	}
 	for i, p := range m.plugins {
 		if p.id == msg.id {
 			return m.updatePlugin(i, msg.msg)

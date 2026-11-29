@@ -53,6 +53,15 @@ func (c catalog) Get(_ context.Context, name string) (metadata.Repo, error) {
 	return metadata.Repo{}, metadata.ErrNotFound
 }
 
+func (c catalog) GetByPath(_ context.Context, path string) (metadata.Repo, error) {
+	for _, r := range c {
+		if r.Path == path {
+			return r, nil
+		}
+	}
+	return metadata.Repo{}, metadata.ErrNotFound
+}
+
 func (catalog) Create(context.Context, metadata.Repo) error { return nil }
 func (catalog) Modify(_ context.Context, _ string, change func(metadata.Repo) (metadata.Repo, error)) (metadata.Repo, error) {
 	return change(metadata.Repo{})

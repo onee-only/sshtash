@@ -31,6 +31,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/repos"
 	"github.com/onee-only/sshtash/plugin"
 )
 
@@ -89,6 +90,8 @@ type Plugins interface {
 	Changed(id string)
 	// Tabs are their tabs on a repository's screen.
 	Tabs(ctx context.Context, tc plugin.TabContext) []plugin.Tab
+	// Labels are their labels of repositories, by Path.
+	Labels(ctx context.Context, repos []metadata.Repo, v plugin.Viewer) map[string][]plugin.Label
 }
 
 // Server is an SSH server for the TUI and git fetches.
@@ -106,7 +109,7 @@ func New(opts Options) (*Server, error) {
 	// The TUI's context is the server's, not a request's: it lives until
 	// Shutdown or Close ends every session.
 	tui, endTUI := context.WithCancel(context.Background())
-	s := &Server{tui: tui, endTUI: endTUI, git: &gitServer{repos: opts.Repos, pool: opts.Pool, idle: opts.GitIdleTimeout, plugins: opts.Plugins}}
+	s := &Server{tui: tui, endTUI: endTUI, git: &gitServer{repos: opts.Repos, pool: opts.Pool, idle: opts.GitIdleTimeout, plugins: opts.Plugins, write: writer(opts)}}
 
 	srv, err := wish.NewServer(
 		wish.WithAddress(opts.Addr),
@@ -199,8 +202,9 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 		}
 	}
 	var tabs detail.TabMaker
+	var labels detail.LabelMaker
 	if opts.Plugins != nil {
-		tabs = opts.Plugins.Tabs
+		tabs, labels = opts.Plugins.Tabs, opts.Plugins.Labels
 	}
 	return func(sess ssh.Session) (tea.Model, []tea.ProgramOption) {
 		pty, _, _ := sess.Pty()
@@ -225,6 +229,7 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 			RemoteAddr: cloneURL(opts.CloneAddr),
 			Manage:     manage,
 			Tabs:       tabs,
+			Labels:     labels,
 		})
 		if opts.IdleTimeout > 0 {
 			idled := new(atomic.Bool)
@@ -258,4 +263,17 @@ func cloneURL(addr string) func(metadata.Repo) string {
 		u := url.URL{Scheme: "ssh", Host: addr, Path: "/" + repo.Name + ".git"}
 		return u.String()
 	}
+}
+
+// writer is what pushes change repositories through, as opts has them:
+// telling the plugins, if any. Without a Pool nothing is served to push to.
+func writer(opts Options) *repos.Manager {
+	if opts.Pool == nil || opts.Repos == nil {
+		return nil
+	}
+	m := repos.New(opts.Repos, opts.Pool)
+	if opts.Plugins != nil {
+		m = m.WithChanged(opts.Plugins.Changed)
+	}
+	return m
 }

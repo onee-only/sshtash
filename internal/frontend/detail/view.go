@@ -45,10 +45,12 @@ func (m Model) uninitializedView() string {
 	hints := m.footerView()
 	h := max(m.height-lipgloss.Height(header)-lipgloss.Height(hints)-2, 1)
 	note := m.styles.dim.Render("This repository is not initialized.")
-	if !m.manage.Available() {
+	if !m.manage.Available() && len(m.plugins) == 0 {
 		return stack(header, "", text.Fit(note, h), "", hints)
 	}
-	if m.tab == tabManage {
+	if i, ok := m.pluginShown(); ok {
+		note = m.plugins[i].tab.View()
+	} else if m.tab == tabManage {
 		note = m.manage.View()
 	}
 	h = max(h-tabBarHeight-1, 1)
@@ -99,6 +101,13 @@ func (m Model) headerView() string {
 // renderHeader renders headerView.
 func (m Model) renderHeader() string {
 	name := m.styles.name.Render(m.repo.Name)
+	if len(m.notes) > 0 {
+		// By the name, as far as there is room.
+		room := m.maxWidth() - lipgloss.Width(name) - 2
+		if room > 0 {
+			name += "  " + m.styles.dim.Render(widget.Truncate(strings.Join(m.notes, " · "), room))
+		}
+	}
 	desc := strings.TrimSpace(m.repo.Description)
 	if desc == "" {
 		return name
@@ -251,11 +260,14 @@ func (m Model) hints() []keyhint.Binding {
 	}
 	var hints []keyhint.Binding
 	if m.uninitialized() {
-		if m.manage.Available() {
+		if m.manage.Available() || len(m.plugins) > 0 {
 			hints = append(hints, keyhint.Bind("tab", "switch"))
 		}
 		if m.onManage() {
 			hints = append(hints, m.manage.Hints()...)
+		}
+		if onPlugin {
+			hints = append(hints, m.plugins[shown].tab.Hints()...)
 		}
 		if m.remoteAddr != "" {
 			hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(1))

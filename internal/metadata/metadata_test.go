@@ -68,6 +68,15 @@ func (m *memStore) Get(_ context.Context, name string) (Repo, error) {
 	return r, nil
 }
 
+func (m *memStore) GetByPath(_ context.Context, path string) (Repo, error) {
+	for _, r := range m.repos {
+		if r.Path == path {
+			return r, nil
+		}
+	}
+	return Repo{}, ErrNotFound
+}
+
 func (m *memStore) Create(_ context.Context, repo Repo) error {
 	if _, ok := m.repos[repo.Name]; ok {
 		return ErrExists

@@ -126,6 +126,38 @@ func (m *Manager) Update(ctx context.Context, name string, c Change) (metadata.R
 	return repo, err
 }
 
+// Write has write change the repository repo, as catalogued, with it to
+// itself: no push to it, other Write or deletion meanwhile (see
+// git.Pool.Lock). A repository deleted or renamed meanwhile is
+// metadata.ErrNotFound, and not written. If write reports it changed the
+// repository, even as it failed, its LastUpdate is now, and changed is
+// told.
+func (m *Manager) Write(ctx context.Context, repo metadata.Repo, write func(r *git.Repository) (changed bool, err error)) error {
+	unlock, err := m.pool.Lock(ctx, repo.Path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if now, err := m.repos.Get(ctx, repo.Name); err != nil || now.Path != repo.Path {
+		return fmt.Errorf("%w: %s", metadata.ErrNotFound, repo.Name)
+	}
+	r, err := m.pool.Open(repo.Path)
+	if err != nil {
+		return err
+	}
+	changed, err := write(r)
+	if changed {
+		// Recorded however the context ended: the repository did change.
+		_, touchErr := m.repos.Modify(context.WithoutCancel(ctx), repo.Name, func(r metadata.Repo) (metadata.Repo, error) {
+			r.LastUpdate = m.now()
+			return r, nil
+		})
+		err = errors.Join(err, touchErr)
+		m.tell(repo.Path)
+	}
+	return err
+}
+
 // Delete removes the repository named name: from the catalog first, so it
 // is gone at once, then its storage. A push to it under way is waited for
 // (see git.Pool.Lock). A missing repository is metadata.ErrNotFound; storage
