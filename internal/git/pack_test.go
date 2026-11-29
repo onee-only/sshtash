@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -284,5 +285,43 @@ func BenchmarkUploadPack(b *testing.B) {
 		if err := <-c.done; err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// TestReceivePackChecked checks each ref is asked about before it is
+// changed, with what it is changed from and to, and that a refusal leaves
+// the ref, telling the client why.
+func TestReceivePackChecked(t *testing.T) {
+	r, _ := build(t, git_util.Tagged)
+	var asked []RefUpdate
+	check := func(u RefUpdate) error {
+		asked = append(asked, u)
+		if u.Name == "refs/tags/v0.1.0" {
+			return errors.New("tags stay")
+		}
+		return nil
+	}
+	c := startPack(t, func(ctx context.Context, in io.Reader, out io.WriteCloser, proto string) error {
+		return r.ReceivePackChecked(ctx, in, out, proto, check)
+	}, "")
+	refs := advertised(c.lines(t))
+	one, two := refs["refs/tags/v0.1.0"], refs["refs/tags/v0.2.0"]
+	zero := plumbing.ZeroHash.String()
+	c.send(t, one+" "+zero+" refs/tags/v0.1.0\x00report-status", two+" "+zero+" refs/tags/v0.2.0", "")
+	if got := c.lines(t); strings.Join(got, ", ") != "unpack ok, ng refs/tags/v0.1.0 tags stay, ok refs/tags/v0.2.0" {
+		t.Errorf("report = %q", got)
+	}
+	if err := <-c.done; err != nil {
+		t.Fatalf("ReceivePackChecked = %v", err)
+	}
+	want := []RefUpdate{{Name: "refs/tags/v0.1.0", Old: one}, {Name: "refs/tags/v0.2.0", Old: two}}
+	if !slices.Equal(asked, want) {
+		t.Errorf("asked %+v, want %+v", asked, want)
+	}
+	if _, err := r.repo.Reference("refs/tags/v0.1.0", false); err != nil {
+		t.Errorf("the refused tag went: %v", err)
+	}
+	if _, err := r.repo.Reference("refs/tags/v0.2.0", false); !errors.Is(err, plumbing.ErrReferenceNotFound) {
+		t.Errorf("the other tag stayed: %v", err)
 	}
 }

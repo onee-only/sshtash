@@ -70,6 +70,11 @@ func OpenBolt(path string) (*BoltStore, error) {
 // Close closes the underlying database.
 func (s *BoltStore) Close() error { return s.db.Close() }
 
+// DB is the database the store keeps the catalog in, for others to keep
+// their own buckets in alongside (the plugins'). They must leave the
+// catalog's buckets alone.
+func (s *BoltStore) DB() *bolt.DB { return s.db }
+
 // List returns repositories ordered, filtered, and paginated per opts.
 func (s *BoltStore) List(ctx context.Context, opts ListOptions) ([]Repo, error) {
 	var repos []Repo

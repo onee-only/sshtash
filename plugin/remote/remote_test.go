@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+package remote_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/onee-only/sshtash/plugin/remote"
+)
+
+// daemon serves mux on a Unix socket of its own, and is its endpoint.
+func daemon(t *testing.T, mux *http.ServeMux) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "remote") // short: a socket's path is
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	endpoint := "unix://" + filepath.Join(dir, "d.sock")
+	l, err := remote.Listen(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return endpoint
+}
+
+func dial(t *testing.T, endpoint string, opts ...remote.Option) *remote.Client {
+	t.Helper()
+	c, err := remote.Dial(endpoint, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// TestHelloAndJSON checks a daemon is asked its version, and JSON sent and
+// answered; and a status other than 2xx is an error saying it.
+func TestHelloAndJSON(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.Handle(remote.HelloPath, remote.HelloHandler("ci", 2))
+	mux.HandleFunc("POST /double", func(w http.ResponseWriter, r *http.Request) {
+		var n int
+		if err := json.NewDecoder(r.Body).Decode(&n); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(2 * n)
+	})
+	c := dial(t, daemon(t, mux))
+	ctx := t.Context()
+	if err := c.Hello(ctx, "ci", 2); err != nil {
+		t.Errorf("Hello: %v", err)
+	}
+	if err := c.Hello(ctx, "ci", 3); !errors.Is(err, remote.ErrVersion) {
+		t.Errorf("Hello at another protocol: %v", err)
+	}
+	var out int
+	if err := c.JSON(ctx, http.MethodPost, "/double", 21, &out); err != nil || out != 42 {
+		t.Errorf("JSON = %d, %v", out, err)
+	}
+	var status *remote.StatusError
+	if err := c.JSON(ctx, http.MethodPost, "/double", "x", &out); !errors.As(err, &status) || status.Status != http.StatusBadRequest {
+		t.Errorf("a bad request: %v", err)
+	}
+}
+
+// TestUnavailable checks a daemon that is not there is ErrUnavailable, and
+// one too slow, or answering too much, an error.
+func TestUnavailable(t *testing.T) {
+	c := dial(t, "unix:///nonexistent/d.sock")
+	if err := c.Hello(t.Context(), "ci", 1); !errors.Is(err, remote.ErrUnavailable) {
+		t.Errorf("no daemon: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/slow", func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	mux.HandleFunc("/big", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(strings.Repeat("x", 100))
+	})
+	c = dial(t, daemon(t, mux), remote.WithTimeout(50*time.Millisecond), remote.WithMaxResponse(50))
+	start := time.Now()
+	if err := c.JSON(t.Context(), http.MethodGet, "/slow", nil, nil); err == nil || time.Since(start) > 2*time.Second {
+		t.Errorf("slow: %v after %v", err, time.Since(start))
+	}
+	var s string
+	if err := c.JSON(t.Context(), http.MethodGet, "/big", nil, &s); !errors.Is(err, remote.ErrTooLarge) {
+		t.Errorf("big: %v", err)
+	}
+}
+
+// TestFollow checks a follower gets the events published, in order, from
+// where it left, waiting for those not published yet.
+func TestFollow(t *testing.T) {
+	feed := remote.NewFeed()
+	mux := http.NewServeMux()
+	mux.Handle("/events", feed.Handler())
+	c := dial(t, daemon(t, mux))
+	first, _ := feed.Publish("one")
+	_, _ = feed.Publish("two")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var got []string
+	done := make(chan error, 1)
+	go func() {
+		done <- c.Follow(ctx, "/events", first, func(e remote.Event) (string, error) {
+			var s string
+			if err := json.Unmarshal(e.Data, &s); err != nil {
+				return "", err
+			}
+			got = append(got, s)
+			if s == "three" {
+				cancel()
+			}
+			return e.Cursor, nil
+		})
+	}()
+	time.Sleep(100 * time.Millisecond) // the follower waits for "three"
+	_, _ = feed.Publish("three")
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "two,three" {
+		t.Errorf("followed %v", got)
+	}
+}
+
+// TestListenReplaces checks a socket left behind is replaced, and one a
+// daemon listens on is not.
+func TestListenReplaces(t *testing.T) {
+	dir, err := os.MkdirTemp("", "remote")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	endpoint := "unix://" + filepath.Join(dir, "d.sock")
+	l, err := remote.Listen(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.Listen(endpoint); err == nil {
+		t.Error("listened where a daemon listens")
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "d.sock")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the socket: %v, %v", fi.Mode(), err)
+	}
+	// As a daemon that died leaves it.
+	if ul, ok := l.(interface{ SetUnlinkOnClose(bool) }); ok {
+		ul.SetUnlinkOnClose(false)
+	}
+	_ = l.Close()
+	l, err = remote.Listen(endpoint)
+	if err != nil {
+		t.Fatalf("a socket left behind: %v", err)
+	}
+	_ = l.Close()
+}

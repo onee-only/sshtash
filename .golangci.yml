@@ -9,6 +9,7 @@ linters:
     - bodyclose
     - contextcheck
     - copyloopvar
+    - depguard
     - errorlint
     - gocritic
     - misspell
@@ -18,6 +19,20 @@ linters:
     - unparam
     - whitespace
   settings:
+    depguard:
+      rules:
+        # A plugin uses sshtash through package plugin alone (and its own
+        # internal packages), never sshtash's internals: plugin/plugintest,
+        # which runs sshtash's plugin host, is the one exception.
+        plugins:
+          files:
+            - "**/plugin/*/**"
+            - "!**/plugin/plugintest/**"
+          deny:
+            - pkg: github.com/onee-only/sshtash/internal
+              desc: plugins use sshtash through github.com/onee-only/sshtash/plugin
+            - pkg: github.com/onee-only/sshtash/cmd
+              desc: plugins use sshtash through github.com/onee-only/sshtash/plugin
     revive:
       rules:
         - name: exported

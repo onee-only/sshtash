@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+// Package pluginhost runs sshtash's plugins (see package plugin): it
+// decodes their configuration, starts and stops them, gives each its
+// plugin.Host, and calls their hooks for the rest of sshtash, which knows
+// the plugins only through it.
+//
+// A Host with no plugin enabled does nothing, so sshtash calls it the same
+// whatever it was built with.
+package pluginhost
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"charm.land/log/v2"
+	bolt "go.etcd.io/bbolt"
+
+	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/plugin"
+)
+
+// Options is what a Host runs the plugins with.
+type Options struct {
+	// Mode is how sshtash runs.
+	Mode plugin.Mode
+	// Tables is the plugins' configuration tables, as read (config.Config's
+	// Plugins). A plugin runs if it has one.
+	Tables map[string]any
+	// ConfigDir is the directory the configuration file is in, which paths
+	// in the tables are relative to; "" for none.
+	ConfigDir string
+
+	// Repos is the catalog, and Pool the repositories' handles.
+	Repos *metadata.Service
+	Pool  *git.Pool
+	// DB is the database the catalog is in, where the plugins keep their
+	// KV; nil for a temporary one, gone once the Host stops.
+	DB *bolt.DB
+	// Data is the data directory, where the plugins have their Dir; "" for
+	// temporary ones.
+	Data string
+
+	// Logger is what the plugins log through, each under its name; nil for
+	// the default.
+	Logger *log.Logger
+}
+
+// Host runs the plugins. Its methods may be called from any goroutine.
+type Host struct {
+	opts    Options
+	enabled []*running // by name
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	temp    string   // the temporary directory, if one was made
+	tempDB  *bolt.DB // the temporary database, if one was opened
+	started bool
+}
+
+// running is a plugin the configuration enables, and its plugin.Host.
+type running struct {
+	host   *Host
+	name   string
+	plugin plugin.Plugin
+	hooks  plugin.Hooks
+	log    *log.Logger
+	db     *bolt.DB
+	dir    string
+	watch  *watcher
+
+	mu    sync.Mutex
+	tasks int // goroutines of Go running
+}
+
+// New is a Host for the plugins built in, by name, as plugin.Registered
+// returns them. It decodes the configuration of each enabled; a table for
+// a plugin not built in is an error, as is one the plugin does not take.
+func New(built []plugin.Manifest, opts Options) (*Host, error) {
+	if names := unknown(opts.Tables, built); len(names) > 0 {
+		return nil, fmt.Errorf("config: plugins.%s: not built into this binary (build with the tag plugin_%s)", names[0], names[0])
+	}
+	if opts.Logger == nil {
+		opts.Logger = log.Default()
+	}
+	h := &Host{opts: opts}
+	for _, m := range built {
+		table, ok := opts.Tables[m.Name]
+		if !ok {
+			continue
+		}
+		p := m.New()
+		if err := decode(m.Name, table, p.Config(), opts.ConfigDir); err != nil {
+			return nil, err
+		}
+		h.enabled = append(h.enabled, &running{
+			host: h, name: m.Name, plugin: p, log: opts.Logger.With("plugin", m.Name),
+		})
+	}
+	return h, nil
+}
+
+// Enabled is the names of the plugins the configuration enables.
+func (h *Host) Enabled() []string {
+	out := make([]string, len(h.enabled))
+	for i, p := range h.enabled {
+		out[i] = p.name
+	}
+	return out
+}
+
+// Start starts the plugins enabled, by name, in ctx's values but not its
+// end: they run until Stop. If one fails to start, those started are
+// stopped, and its error returned. Each with a Changed hook is then called
+// for every repository.
+func (h *Host) Start(ctx context.Context) error {
+	if h.started {
+		return errors.New("pluginhost: started twice")
+	}
+	h.started = true
+	h.ctx, h.cancel = context.WithCancel(context.WithoutCancel(ctx))
+	if len(h.enabled) == 0 {
+		return nil
+	}
+	if err := h.prepare(); err != nil {
+		h.release()
+		return err
+	}
+	for _, p := range h.enabled {
+		if err := p.start(); err != nil {
+			_ = h.Stop(context.Background()) //nolint:contextcheck // stopping what started, at once
+			return fmt.Errorf("plugin %s: %w", p.name, err)
+		}
+		p.log.Info("Plugin started", "mode", h.opts.Mode)
+	}
+	h.reconcile()
+	return nil
+}
+
+// prepare opens what the plugins keep their data in: a temporary database
+// and directory for what Options leaves out.
+func (h *Host) prepare() error {
+	db, data := h.opts.DB, h.opts.Data
+	if db == nil || data == "" {
+		temp, err := os.MkdirTemp("", "sshtash-plugins-")
+		if err != nil {
+			return fmt.Errorf("pluginhost: %w", err)
+		}
+		h.temp = temp
+		if data == "" {
+			data = temp
+		}
+	}
+	if db == nil {
+		var err error
+		if db, err = bolt.Open(filepath.Join(h.temp, "plugins.db"), 0o600, nil); err != nil {
+			return fmt.Errorf("pluginhost: %w", err)
+		}
+		h.tempDB = db
+	}
+	for _, p := range h.enabled {
+		p.db, p.dir = db, filepath.Join(data, "plugins", p.name)
+		if err := os.MkdirAll(p.dir, 0o750); err != nil {
+			return fmt.Errorf("pluginhost: %w", err)
+		}
+	}
+	return nil
+}
+
+// release closes and removes what prepare made temporarily.
+func (h *Host) release() {
+	if h.tempDB != nil {
+		_ = h.tempDB.Close()
+	}
+	if h.temp != "" {
+		_ = os.RemoveAll(h.temp)
+	}
+}
+
+// start starts p.
+func (p *running) start() (err error) {
+	var hooks plugin.Hooks
+	failed := p.recovered("Start", func() { hooks, err = p.plugin.Start(p.host.ctx, p) })
+	if failed {
+		return errors.New("panicked as it started")
+	}
+	if err != nil {
+		return err
+	}
+	p.hooks = hooks
+	if hooks.Changed != nil {
+		p.watch = newWatcher(p, hooks.Changed)
+		p.Go("changes", p.watch.run)
+	}
+	return nil
+}
+
+// reconcile tells the plugins watching for changes of every repository,
+// as they start: what changed while they were not running.
+func (h *Host) reconcile() {
+	repos, err := h.opts.Repos.List(h.ctx, metadata.ListOptions{OrderBy: metadata.OrderByName, Direction: metadata.DirAsc})
+	if err != nil {
+		h.opts.Logger.Warn("Could not list the repositories for the plugins to catch up on", "error", err)
+		return
+	}
+	for _, r := range repos {
+		h.Changed(r.Path)
+	}
+}
+
+// Stop stops the plugins: their context is done, and Stop waits for what
+// they run in Host.Go to return, or for ctx to be done, which it returns
+// then.
+func (h *Host) Stop(ctx context.Context) error {
+	if !h.started {
+		return nil
+	}
+	h.cancel()
+	done := make(chan struct{})
+	go func() { h.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		for _, p := range h.enabled {
+			if n := p.running(); n > 0 {
+				p.log.Warn("Plugin did not stop in time", "running", n)
+			}
+		}
+		return ctx.Err()
+	}
+	h.release()
+	return nil
+}
+
+// Changed tells the plugins the repository id may have changed (see
+// plugin.Hooks.Changed). It does not wait for them.
+func (h *Host) Changed(id plugin.RepoID) {
+	for _, p := range h.enabled {
+		if p.watch != nil {
+			p.watch.add(id)
+		}
+	}
+}
+
+// Settle waits until the plugins have been told of every change, or ctx is
+// done: for tests.
+func (h *Host) Settle(ctx context.Context) error {
+	for _, p := range h.enabled {
+		if p.watch != nil {
+			if err := p.watch.wait(ctx); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// PreReceive asks the plugins whether a push to repo may make u: nil if
+// every one allows it. The refusal names the plugin that refused.
+func (h *Host) PreReceive(ctx context.Context, repo metadata.Repo, u git.RefUpdate) error {
+	for _, p := range h.enabled {
+		if p.hooks.PreReceive == nil {
+			continue
+		}
+		var err error
+		if p.recovered("PreReceive", func() { err = p.hooks.PreReceive(ctx, repo, u) }) {
+			return fmt.Errorf("%s: failed to check the push", p.name)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", p.name, err)
+		}
+	}
+	return nil
+}
+
+// Tabs is the plugins' tabs on a repository's screen, by plugin name.
+func (h *Host) Tabs(ctx context.Context, tc plugin.TabContext) []plugin.Tab {
+	var tabs []plugin.Tab
+	for _, p := range h.enabled {
+		if p.hooks.Tabs == nil {
+			continue
+		}
+		var theirs []plugin.Tab
+		p.recovered("Tabs", func() { theirs = p.hooks.Tabs(ctx, tc) })
+		for _, t := range theirs {
+			if t != nil {
+				tabs = append(tabs, t)
+			}
+		}
+	}
+	return tabs
+}
+
+// recovered calls fn, recovering from a panic in it, which it logs as of
+// what, and reports.
+func (p *running) recovered(what string, fn func()) (panicked bool) {
+	defer func() {
+		if v := recover(); v != nil {
+			p.log.Error("Plugin panicked", "in", what, "panic", v)
+			panicked = true
+		}
+	}()
+	fn()
+	return false
+}
+
+func (p *running) running() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.tasks
+}
+
+// The plugin's plugin.Host.
+
+var _ plugin.Host = (*running)(nil)
+
+func (p *running) Mode() plugin.Mode   { return p.host.opts.Mode }
+func (p *running) Repos() plugin.Repos { return repos{p.host.opts.Repos} }
+func (p *running) KV() plugin.KV       { return kv{db: p.db, name: []byte(p.name)} }
+func (p *running) Dir() string         { return p.dir }
+func (p *running) Logger() *log.Logger { return p.log }
+
+func (p *running) Open(ctx context.Context, id plugin.RepoID) (plugin.Reader, error) {
+	if _, err := p.Repos().ByID(ctx, id); err != nil {
+		return nil, err
+	}
+	r, err := p.host.opts.Pool.Open(id)
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (p *running) Go(name string, fn func(ctx context.Context) error) {
+	h := p.host
+	h.wg.Add(1)
+	p.mu.Lock()
+	p.tasks++
+	p.mu.Unlock()
+	go func() {
+		defer h.wg.Done()
+		defer func() {
+			p.mu.Lock()
+			p.tasks--
+			p.mu.Unlock()
+		}()
+		var err error
+		p.recovered(name, func() { err = fn(h.ctx) })
+		if err != nil && h.ctx.Err() == nil {
+			p.log.Error("Plugin task failed", "task", name, "error", err)
+		}
+	}()
+}
+
+// repos is the catalog, as a plugin reads it.
+type repos struct{ svc *metadata.Service }
+
+func (r repos) List(ctx context.Context) ([]plugin.Repo, error) {
+	return r.svc.List(ctx, metadata.ListOptions{OrderBy: metadata.OrderByName, Direction: metadata.DirAsc})
+}
+
+// ByID looks through every repository: the catalog is kept by name.
+func (r repos) ByID(ctx context.Context, id plugin.RepoID) (plugin.Repo, error) {
+	all, err := r.List(ctx)
+	if err != nil {
+		return plugin.Repo{}, err
+	}
+	for _, repo := range all {
+		if repo.Path == id {
+			return repo, nil
+		}
+	}
+	return plugin.Repo{}, fmt.Errorf("%w: %s", metadata.ErrNotFound, id)
+}
+
+func (r repos) ByName(ctx context.Context, name string) (plugin.Repo, error) {
+	return r.svc.Get(ctx, name)
+}

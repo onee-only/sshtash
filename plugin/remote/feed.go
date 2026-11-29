@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+package remote
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"sync"
+	"time"
+)
+
+// Event is one of a Feed's: what the daemon published, and where it is in
+// the feed.
+type Event struct {
+	Cursor string          `json:"cursor"`
+	Data   json.RawMessage `json:"data"`
+}
+
+// Follow follows the feed at path (see Feed) from cursor ("" for its
+// start), calling fn for each event, in order, until ctx is done; fn
+// returns the cursor to go on from, the event's most often, which the
+// plugin keeps (in its KV) to go on from after a restart. Follow asks
+// again, waiting longer each time up to a minute, while the daemon is
+// unavailable, and returns fn's error, or nil once ctx is done.
+func (c *Client) Follow(ctx context.Context, path, cursor string, fn func(e Event) (string, error)) error {
+	var backoff time.Duration
+	for ctx.Err() == nil {
+		events, ok := c.poll(ctx, path, cursor, &backoff)
+		if !ok {
+			continue
+		}
+		for _, e := range events {
+			var err error
+			if cursor, err = fn(e); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// poll asks the feed at path for the events after cursor. If the daemon
+// does not answer, it waits backoff, longer each time, and reports so.
+func (c *Client) poll(ctx context.Context, path, cursor string, backoff *time.Duration) ([]Event, bool) {
+	var events []Event
+	q := url.Values{"after": {cursor}}
+	// The feed waits up to feedWait for an event: a while longer for the
+	// answer.
+	if err := c.json(ctx, http.MethodGet, path+"?"+q.Encode(), nil, &events, feedWait+c.timeout); err != nil {
+		*backoff = min(max(2**backoff, time.Second), time.Minute)
+		select {
+		case <-ctx.Done():
+		case <-time.After(*backoff):
+		}
+		return nil, false
+	}
+	*backoff = 0
+	return events, true
+}
+
+// feedWait is how long a Feed waits for an event before it answers none.
+const feedWait = 30 * time.Second
+
+// feedKeep is how many events a Feed keeps for a follower to catch up on.
+const feedKeep = 1024
+
+// Feed is a daemon's events, for sshtash to follow (Client.Follow): the
+// last of them kept in memory, numbered. A follower further behind than
+// the feed keeps is given what it keeps; one asking after the last waits
+// for the next. Its zero value is not usable; build it with NewFeed.
+type Feed struct {
+	mu     sync.Mutex
+	events []Event
+	next   uint64        // the next event's number
+	more   chan struct{} // closed when an event is published
+}
+
+// NewFeed is an empty feed.
+func NewFeed() *Feed { return &Feed{next: 1, more: make(chan struct{})} }
+
+// Publish adds data, as JSON, to the feed, and returns its cursor.
+func (f *Feed) Publish(data any) (string, error) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return "", err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cursor := strconv.FormatUint(f.next, 10)
+	f.next++
+	f.events = append(f.events, Event{Cursor: cursor, Data: raw})
+	if len(f.events) > feedKeep {
+		f.events = append(f.events[:0:0], f.events[len(f.events)-feedKeep:]...)
+	}
+	close(f.more)
+	f.more = make(chan struct{})
+	return cursor, nil
+}
+
+// after is the events after cursor, and the channel closed when another
+// is published.
+func (f *Feed) after(cursor uint64) ([]Event, <-chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []Event
+	for _, e := range f.events {
+		if n, _ := strconv.ParseUint(e.Cursor, 10, 64); n > cursor {
+			out = append(out, e)
+		}
+	}
+	return out, f.more
+}
+
+// Handler answers a follower, GET ?after=<cursor>: the events after it, or,
+// if there are none, the next, waiting up to feedWait for one.
+func (f *Feed) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var cursor uint64
+		if after := r.URL.Query().Get("after"); after != "" {
+			var err error
+			if cursor, err = strconv.ParseUint(after, 10, 64); err != nil {
+				http.Error(w, "after: not a cursor", http.StatusBadRequest)
+				return
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), feedWait)
+		defer cancel()
+		events, more := f.after(cursor)
+		if len(events) == 0 {
+			select {
+			case <-more:
+				events, _ = f.after(cursor)
+			case <-ctx.Done():
+				if errors.Is(r.Context().Err(), context.Canceled) {
+					return // the follower is gone
+				}
+			}
+		}
+		if events == nil {
+			events = []Event{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(events)
+	})
+}

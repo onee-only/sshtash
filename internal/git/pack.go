@@ -47,6 +47,24 @@ func (r *Repository) UploadPack(ctx context.Context, in io.Reader, out io.WriteC
 // closed when the exchange ends; in is not. A push waits for a slot, of the
 // pushes' own (see pushSlots), and stops when ctx is done.
 func (r *Repository) ReceivePack(ctx context.Context, in io.Reader, out io.WriteCloser, gitProtocol string) error {
+	return r.ReceivePackChecked(ctx, in, out, gitProtocol, nil)
+}
+
+// RefUpdate is one ref a push changes: Name from Old to New, full hashes.
+// Old is "" for a ref the push creates, New "" for one it deletes.
+type RefUpdate struct {
+	Name, Old, New string
+}
+
+// RefCheck decides whether a push may make u. Its error refuses that ref
+// alone, and is what the client is told of it; the push's other refs go on.
+type RefCheck func(u RefUpdate) error
+
+// ReceivePackChecked is ReceivePack, asking check, if not nil, about each
+// ref before it is changed. The push's objects are in the repository by
+// then: check may read the commits the ref is to point at. A ref refused is
+// reported to the client as refused, and is not an error of the push.
+func (r *Repository) ReceivePackChecked(ctx context.Context, in io.Reader, out io.WriteCloser, gitProtocol string, check RefCheck) error {
 	release, err := acquire(ctx, pushSlots)
 	if err != nil {
 		return err
@@ -59,9 +77,15 @@ func (r *Repository) ReceivePack(ctx context.Context, in io.Reader, out io.Write
 	// pack before any ref points into it, and its refs are locked as its
 	// own are (see lockedRefs).
 	push := r.pushStorage()
+	push.check = check
 	defer func() { _ = push.Close() }()
 	err = transport.ReceivePack(ctx, push, io.NopCloser(in), out,
 		&transport.ReceivePackRequest{GitProtocol: gitProtocol})
+	if errors.Is(err, ErrRefused) {
+		// The client was told; refusing a ref is no failure of the push.
+		// (receive-pack returns the first ref's error only: this is it.)
+		err = nil
+	}
 	// Whatever was written, however far the push got.
 	return errors.Join(err, r.storage.Reindex())
 }
@@ -86,6 +110,8 @@ type pushStorage struct {
 
 	once      sync.Once
 	reindexed error
+
+	check RefCheck // asked about each ref before it is changed, if not nil
 }
 
 // reindex has the shared storage find the pack written, once: a push
@@ -95,8 +121,39 @@ func (s *pushStorage) reindex() error {
 	return s.reindexed
 }
 
+// allow asks check about changing name from old to new.
+func (s *pushStorage) allow(name plumbing.ReferenceName, old, new plumbing.Hash) error {
+	if s.check == nil {
+		return nil
+	}
+	hex := func(h plumbing.Hash) string {
+		if h.IsZero() {
+			return ""
+		}
+		return h.String()
+	}
+	if err := s.check(RefUpdate{Name: string(name), Old: hex(old), New: hex(new)}); err != nil {
+		return refusal{err}
+	}
+	return nil
+}
+
+// ErrRefused is what a ref RefCheck refused fails with.
+var ErrRefused = errors.New("git: refused")
+
+// refusal is a RefCheck's error, said as it is to the client.
+type refusal struct{ err error }
+
+func (r refusal) Error() string   { return r.err.Error() }
+func (r refusal) Unwrap() []error { return []error{r.err, ErrRefused} }
+
+// SetReference creates a ref: receive-pack updates through
+// CheckAndSetReference.
 func (s *pushStorage) SetReference(ref *plumbing.Reference) error {
 	if err := s.reindex(); err != nil {
+		return err
+	}
+	if err := s.allow(ref.Name(), plumbing.ZeroHash, ref.Hash()); err != nil {
 		return err
 	}
 	return s.lockedRefs.SetReference(ref)
@@ -106,5 +163,25 @@ func (s *pushStorage) CheckAndSetReference(ref, old *plumbing.Reference) error {
 	if err := s.reindex(); err != nil {
 		return err
 	}
+	from := plumbing.ZeroHash
+	if old != nil {
+		from = old.Hash()
+	}
+	if err := s.allow(ref.Name(), from, ref.Hash()); err != nil {
+		return err
+	}
 	return s.lockedRefs.CheckAndSetReference(ref, old)
+}
+
+func (s *pushStorage) RemoveReference(name plumbing.ReferenceName) error {
+	if s.check != nil {
+		current, err := s.Reference(name)
+		if err != nil {
+			return err
+		}
+		if err := s.allow(name, current.Hash(), plumbing.ZeroHash); err != nil {
+			return err
+		}
+	}
+	return s.lockedRefs.RemoveReference(name)
 }
