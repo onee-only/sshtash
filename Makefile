@@ -5,7 +5,7 @@ PKG     := ./cmd/sshtash
 TOOLS_DIR     := tools
 GOLANGCI_LINT := $(TOOLS_DIR)/golangci-lint
 
-.PHONY: build plugins-known local serve run test bench vet lint tools tidy clean
+.PHONY: build mail-daemon plugins-known local serve run test bench vet lint tools tidy clean
 
 # PLUGINS="a b" builds those plugins in (see package plugin); PLUGINS=all,
 # every one. Each is built with its tag, plugin_<name>.
@@ -17,6 +17,9 @@ TAGS = $(if $(strip $(PLUGINS)),-tags $(subst $(space),$(comma),$(strip $(PLUGIN
 
 build: plugins-known ## Build the binary into bin/ (PLUGINS="a b", or all)
 	go build $(TAGS) -o $(BIN_DIR)/$(BINARY) $(PKG)
+
+mail-daemon: ## Build the mail plugin's daemon, sshtash-mail, into bin/
+	go build -o $(BIN_DIR)/sshtash-mail ./plugin/mail/cmd/sshtash-mail
 
 # A tag that names no plugin would be ignored: refuse it instead.
 plugins-known:

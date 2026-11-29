@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+package mail_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/emersion/go-smtp"
+
+	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/mail/internal/daemon"
+	"github.com/onee-only/sshtash/plugin/mail/internal/mail"
+	"github.com/onee-only/sshtash/tests/utils/drive"
+	plugin_util "github.com/onee-only/sshtash/tests/utils/plugin"
+)
+
+// served is a daemon of the test's, and the plugin run over it.
+type served struct {
+	h    *plugin_util.Harness
+	lmtp string // the daemon's LMTP socket
+}
+
+func serve(t *testing.T) *served {
+	t.Helper()
+	// A socket's path is short: not under t.TempDir.
+	dir, err := os.MkdirTemp("", "mail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	conf := filepath.Join(dir, "mail.toml")
+	body := `socket = "unix://` + filepath.Join(dir, "d.sock") + `"
+data = "data"
+domain = "forge.example"
+admins = ["admin@example.org"]
+[smtp]
+lmtp = "unix://` + filepath.Join(dir, "lmtp.sock") + `"
+`
+	if err := os.WriteFile(conf, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := daemon.Load(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := daemon.New(c, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+		_ = d.Close()
+	})
+
+	h := plugin_util.New(t)
+	h.AddRepo("proj", plugin_util.Linear)
+	h.Start(plugin.Manifest{Name: mail.Name, New: mail.New}, map[string]any{"endpoint": "unix://" + filepath.Join(dir, "d.sock")})
+	s := &served{h: h, lmtp: filepath.Join(dir, "lmtp.sock")}
+	s.wait(t, func() bool { return len(h.Labels("proj", plugin.Viewer{})) > 0 }, "the plugin told the daemon of proj")
+	return s
+}
+
+func (s *served) wait(t *testing.T, ok func() bool, what string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !ok(); {
+		if time.Now().After(deadline) {
+			t.Fatal("waited in vain until " + what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// mail sends raw to proj@forge.example, over LMTP.
+func (s *served) mail(t *testing.T, raw string) {
+	t.Helper()
+	conn, err := net.Dial("unix", s.lmtp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := smtp.NewClientLMTP(conn)
+	defer func() { _ = c.Close() }()
+	if err := c.Hello("mx.test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SendMail("sender@elsewhere.example", []string{"proj@forge.example"}, strings.NewReader(strings.ReplaceAll(raw, "\n", "\r\n"))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func view(tab plugin.Tab) string { return ansi.Strip(tab.View()) }
+
+func tabNamed(t *testing.T, h *plugin_util.Harness, title string, v plugin.Viewer) plugin.Tab {
+	t.Helper()
+	for _, tab := range h.Tabs("proj", v) {
+		if tab.Title() == title {
+			return tab.SetSize(120, 40)
+		}
+	}
+	t.Fatalf("no %s tab", title)
+	return nil
+}
+
+// TestIssues checks an issue mailed is labelled, listed, opened, and
+// closed by the admin.
+func TestIssues(t *testing.T) {
+	s := serve(t)
+	labels := s.h.Labels("proj", plugin.Viewer{})
+	if labels[0].Note != "Issues and patches by mail: proj@forge.example" {
+		t.Errorf("labels %+v", labels)
+	}
+	s.mail(t, "From: Carol <carol@elsewhere.example>\nSubject: Crash on start\nMessage-ID: <c@x>\n\nIt crashes when\nit starts.\n")
+	s.wait(t, func() bool {
+		l := s.h.Labels("proj", plugin.Viewer{Admin: true})
+		return len(l) > 0 && l[0].Tag == "1 issue, 1 new"
+	}, "the issue was counted")
+
+	tab := drive.Press(tabNamed(t, s.h, "Issues", plugin.Viewer{Admin: true}), "r")
+	if v := view(tab); !strings.Contains(v, "#1") || !strings.Contains(v, "Crash on start") || !strings.Contains(v, "unverified") {
+		t.Fatalf("the list:\n%s", v)
+	}
+	tab = drive.Press(tab, "enter")
+	if n, ok := tab.(plugin.Nester); !ok || !n.Nested() {
+		t.Error("an open thread is not Nested: esc would leave the screen")
+	}
+	v := view(tab)
+	for _, want := range []string{"#1 Crash on start", "Reply by mail: proj+1@forge.example", "It crashes when", "unverified"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("no %q in\n%s", want, v)
+		}
+	}
+	// The admin read it.
+	s.wait(t, func() bool { return s.h.Labels("proj", plugin.Viewer{Admin: true})[0].Tag == "1 issue" }, "it was read")
+
+	tab = drive.Press(tab, "s")
+	if v := view(tab); !strings.Contains(v, "closed") || !strings.Contains(v, "Closed.") {
+		t.Errorf("closed:\n%s", v)
+	}
+	tab = drive.Press(tab, "esc")
+	if v := view(tab); !strings.Contains(v, "No open issues.") {
+		t.Errorf("open issues, after closing:\n%s", v)
+	}
+	if v := view(drive.Press(tab, "o")); !strings.Contains(v, "Crash on start") {
+		t.Errorf("closed issues:\n%s", v)
+	}
+
+	// Anyone else reads, and changes nothing.
+	tab = drive.Press(tabNamed(t, s.h, "Issues", plugin.Viewer{}), "r", "o", "enter", "s")
+	if v := view(tab); strings.Contains(v, "Reopened.") {
+		t.Errorf("reopened by anyone:\n%s", v)
+	}
+}
+
+const patchMail = `From: Bob <bob@elsewhere.example>
+Subject: [PATCH master v1 1/1] main: greet the world
+Message-ID: <p1@x>
+
+The greeting says whom it greets.
+---
+ main.go | 2 +-
+
+diff --git a/main.go b/main.go
+index 1111111..2222222 100644
+--- a/main.go
++++ b/main.go
+@@ -1,5 +1,5 @@
+ package main
+ 
+ func main() {
+-	println("hi")
++	println("hi, world")
+ }
+`
+
+// TestPatches checks a patch is shown against its branch, applied, and
+// its diff opened and closed again; and one that does not apply says
+// where.
+func TestPatches(t *testing.T) {
+	s := serve(t)
+	s.mail(t, patchMail)
+	s.wait(t, func() bool { return s.h.Labels("proj", plugin.Viewer{})[0].Tag == "1 patch" }, "the patch was counted")
+
+	tab := drive.Press(tabNamed(t, s.h, "Patches", plugin.Viewer{}), "r")
+	if v := view(tab); !strings.Contains(v, "main: greet the world") || !strings.Contains(v, "1 patch") {
+		t.Fatalf("the list:\n%s", v)
+	}
+	tab = drive.Press(tab, "enter")
+	v := view(tab)
+	for _, want := range []string{"Versions [v1]", "Target master", "its subject names it", "✓ Applies to master: 1 file +1 −1", "1/1 main: greet the world"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("no %q in\n%s", want, v)
+		}
+	}
+	tab = drive.Press(tab, "d")
+	if v := view(tab); !strings.Contains(v, "#1 v1 on master") || !strings.Contains(v, "main.go") {
+		t.Fatalf("the diff:\n%s", v)
+	}
+	tab = drive.Press(tab, "enter")
+	if v := view(tab); !strings.Contains(v, `+	println("hi, world")`) && !strings.Contains(v, `+    println("hi, world")`) {
+		t.Errorf("the file's diff:\n%s", v)
+	}
+	tab = drive.Press(tab, "esc", "esc")
+	if v := view(tab); !strings.Contains(v, "Versions [v1]") {
+		t.Errorf("out of the diff:\n%s", v)
+	}
+	tab = drive.Press(tab, "p")
+	if v := view(tab); !strings.Contains(v, "The greeting says whom it greets.") || !strings.Contains(v, "@@ -1,5 +1,5 @@") {
+		t.Errorf("the patches as sent:\n%s", v)
+	}
+
+	// v2, in reply, changes a line main.go has not.
+	s.mail(t, strings.NewReplacer("v1", "v2", "<p1@x>", "<p2@x>\nIn-Reply-To: <p1@x>", `println("hi")`, `println("bye")`).Replace(patchMail))
+	s.wait(t, func() bool {
+		tab = drive.Press(tab, "r")
+		return strings.Contains(view(tab), "[v2]")
+	}, "v2 came")
+	v = view(tab)
+	if !strings.Contains(v, "✗ Does not apply to master: patch 1 main.go: hunk 1") || !strings.Contains(v, `println("hi")`) {
+		t.Errorf("v2:\n%s", v)
+	}
+	if v := view(drive.Press(tab, "[")); !strings.Contains(v, "[v1]") || !strings.Contains(v, "✓ Applies") {
+		t.Errorf("back to v1:\n%s", v)
+	}
+	if v := view(drive.Press(tab, "t", "enter")); !strings.Contains(v, "Target master") || !strings.Contains(v, "(chosen)") {
+		t.Errorf("a target chosen:\n%s", v)
+	}
+
+	// With no branch in its subject: the default branch.
+	s.mail(t, strings.NewReplacer("master ", "", "<p1@x>", "<p3@x>", "greet the world", "greet all").Replace(patchMail))
+	tab = drive.Press(tab, "esc")
+	s.wait(t, func() bool {
+		tab = drive.Press(tab, "r")
+		return strings.Contains(view(tab), "greet all")
+	}, "#2 came")
+	if v := view(drive.Press(tab, "enter")); !strings.Contains(v, "#2 main: greet all") || !strings.Contains(v, "(the default branch)") {
+		t.Errorf("#2:\n%s", v)
+	}
+}

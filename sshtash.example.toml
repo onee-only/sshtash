@@ -101,3 +101,17 @@ git_idle_timeout = "1m"
 # [plugins.mirror.credentials.deploy]
 # hosts = ["github.com", "codeberg.org"]
 # ssh_key = "keys/mirror_ed25519"
+
+# The mail plugin (PLUGINS=mail): a public repository's issues and patches,
+# by mail. Mail to <repo>@<domain> opens an issue, or a patch thread if it
+# is one (git send-email); a reply, or mail to <repo>+<n>@<domain>, joins
+# thread #n. Issues and patches are numbered in one sequence, and shown on
+# the repository's Issues and Patches tabs: a patch applied in memory to
+# the branch its subject names ([PATCH <branch>]), or else the default one.
+# Nothing is written to the repository. The mail is taken and kept by the
+# plugin's daemon, sshtash-mail, which runs beside sshtash with a
+# configuration of its own (plugin/mail/sshtash-mail.example.toml).
+# [plugins.mail]
+# endpoint = "unix:///run/sshtash/mail.sock"  # where sshtash-mail answers: its socket
+# timeout = "10s"             # the daemon's answers, at most
+# max_series = "32MiB"        # a series' patches, at most, to show

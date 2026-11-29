@@ -19,6 +19,7 @@ import (
 	"github.com/onee-only/sshtash/cmd/sshtash/conf"
 	"github.com/onee-only/sshtash/internal/pluginhost"
 	"github.com/onee-only/sshtash/plugin"
+	_ "github.com/onee-only/sshtash/plugin/mail"
 	_ "github.com/onee-only/sshtash/plugin/mirror"
 )
 
