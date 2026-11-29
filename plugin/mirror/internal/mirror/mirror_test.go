@@ -1,0 +1,480 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+package mirror
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/go-git/go-billy/v6"
+	gossh "golang.org/x/crypto/ssh"
+
+	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/plugintest"
+	"github.com/onee-only/sshtash/tests/utils/drive"
+	git_util "github.com/onee-only/sshtash/tests/utils/git"
+	"github.com/onee-only/sshtash/tests/utils/gitserver"
+)
+
+// remote is a repository served over https, at URL, asking for u and p
+// if user is set.
+type remote struct {
+	*gitserver.Server
+	URL  string
+	CA   string      // a file of the certificate that trusts it
+	auth plugin.Auth // nil for none
+}
+
+func serve(t *testing.T, fixture func(billy.Filesystem, string) *git_util.Builder, user, password string) *remote {
+	t.Helper()
+	r := &remote{Server: gitserver.New(t, fixture)}
+	if user != "" {
+		r.auth = plugin.HTTPBasic(user, password)
+	}
+	var ca []byte
+	r.URL, ca = r.HTTPS(t, user, password)
+	r.CA = filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(r.CA, ca, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// refs is the branches and tags at the remote, as host lists them.
+func (r *remote) refs(t *testing.T, host plugin.Host) map[string]string {
+	t.Helper()
+	listed, err := host.LsRemote(t.Context(), plugin.Remote{URL: r.URL, CABundle: must(os.ReadFile(r.CA)), Auth: r.auth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, ref := range listed {
+		if isBranchOrTag(ref.Name) && ref.Hash != "" {
+			out[ref.Name] = ref.Hash
+		}
+	}
+	return out
+}
+
+func isBranchOrTag(name string) bool {
+	return strings.HasPrefix(name, "refs/heads/") || strings.HasPrefix(name, "refs/tags/")
+}
+
+// local is the branches and tags of the repository id.
+func local(t *testing.T, host plugin.Host, id plugin.RepoID) map[string]string {
+	t.Helper()
+	r, err := host.Open(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := r.Refs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range refs {
+		if !isBranchOrTag(name) {
+			delete(refs, name)
+		}
+	}
+	return refs
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+func same(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// started runs the plugin over h, with table, and returns it and its Host.
+func started(t *testing.T, h *plugintest.Harness, table map[string]any) (*Mirror, plugin.Host) {
+	t.Helper()
+	m := New().(*Mirror)
+	m.tick = time.Hour // due is called by the tests
+	host := h.Start(plugin.Manifest{Name: Name, New: func() plugin.Plugin { return m }}, table)
+	return m, host
+}
+
+// settle waits for the plugin to be told of every change, and to sync
+// what that queued.
+func settle(t *testing.T, h *plugintest.Harness, m *Mirror) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		h.Settle()
+		if m.queue.idle() {
+			h.Settle()
+			if m.queue.idle() {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the mirrors did not settle")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestPull checks a pull mirror is fetched as it is set, made the
+// remote's, refuses pushes, and is fetched again once its interval is
+// over.
+func TestPull(t *testing.T) {
+	up := serve(t, git_util.Branched, "", "")
+	h := plugintest.New(t)
+	repo := h.AddRepo("mirror", nil)
+	m, host := started(t, h, map[string]any{"ca_files": []any{up.CA}})
+
+	if err := m.store.setPull(repo.Path, Pull{URL: up.URL}); err != nil {
+		t.Fatal(err)
+	}
+	m.syncNow(job{id: repo.Path})
+	settle(t, h, m)
+	if got, want := local(t, host, repo.Path), up.refs(t, host); len(want) == 0 || !same(got, want) {
+		t.Errorf("fetched %v, want %v", got, want)
+	}
+	if head, err := must(host.Open(t.Context(), repo.Path)).HeadRef(t.Context()); err != nil || head.Name != "feature/widget" {
+		t.Errorf("HEAD %+v, %v: not the remote's", head, err)
+	}
+	st := must(m.store.state(job{id: repo.Path}))
+	if st.failing() || st.LastOK.IsZero() || st.NextTry.Before(st.LastOK.Add(59*time.Minute)) {
+		t.Errorf("state %+v", st)
+	}
+	if err := h.PreReceive("mirror", plugin.RefUpdate{Name: "refs/heads/x"}); err == nil || !strings.Contains(err.Error(), "is a mirror of "+up.URL) {
+		t.Errorf("a push to the mirror: %v", err)
+	}
+
+	// The remote moves on: not fetched before the interval is over.
+	up.Builder.Write("new.txt", "new\n").Commit("new")
+	m.due()
+	settle(t, h, m)
+	if same(local(t, host, repo.Path), up.refs(t, host)) {
+		t.Fatal("fetched before its time")
+	}
+	m.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	m.due()
+	settle(t, h, m)
+	if got, want := local(t, host, repo.Path), up.refs(t, host); !same(got, want) {
+		t.Errorf("fetched %v, want %v", got, want)
+	}
+}
+
+// pushTable is a configuration with the credential tok for the remote.
+func pushTable(t *testing.T, up *remote) map[string]any {
+	t.Helper()
+	pw := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(pw, []byte("p\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]any{
+		"ca_files": []any{up.CA},
+		"credentials": map[string]any{
+			"tok": map[string]any{"hosts": []any{"127.0.0.1"}, "username": "u", "password_file": pw},
+		},
+	}
+}
+
+// TestPush checks a push mirror is pushed to as the repository changes,
+// and not when it has not, with the credential it is given; and that one
+// with a credential not offered to its host is not.
+func TestPush(t *testing.T) {
+	up := serve(t, nil, "u", "p")
+	h := plugintest.New(t)
+	repo := h.AddRepo("proj", git_util.LinearHistory)
+	m, host := started(t, h, pushTable(t, up))
+	settle(t, h, m)
+
+	p, err := m.store.addPush(repo.Path, Push{URL: up.URL, Credential: "tok"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Changed("proj")
+	settle(t, h, m)
+	if got, want := up.refs(t, host), local(t, host, repo.Path); !same(got, want) {
+		t.Errorf("remote %v, want %v", got, want)
+	}
+	st := must(m.store.state(job{id: repo.Path, push: p.ID}))
+	if st.failing() || st.Pushed == "" {
+		t.Errorf("state %+v", st)
+	}
+	pushes := up.Pushes()
+	h.Changed("proj") // nothing changed
+	settle(t, h, m)
+	if up.Pushes() != pushes {
+		t.Error("pushed again what was pushed")
+	}
+
+	bad, _ := m.store.addPush(repo.Path, Push{URL: strings.Replace(up.URL, "127.0.0.1", "localhost", 1), Credential: "tok"}, time.Now())
+	h.Changed("proj")
+	settle(t, h, m)
+	if st := must(m.store.state(job{id: repo.Path, push: bad.ID})); !strings.Contains(st.Err, "not offered to localhost") || st.NextTry.IsZero() {
+		t.Errorf("a credential not offered: %+v", st)
+	}
+
+	h.RemoveRepo("proj")
+	settle(t, h, m)
+	if ms := must(m.store.mirrors(repo.Path)); len(ms.Pushes) != 0 || len(ms.States) != 0 {
+		t.Errorf("a deleted repository's mirrors are kept: %+v", ms)
+	}
+}
+
+// TestTrust checks a host met is trusted, its line added to known_hosts.
+func TestTrust(t *testing.T) {
+	h := plugintest.New(t)
+	repo := h.AddRepo("proj", git_util.LinearHistory)
+	m, _ := started(t, h, nil)
+	p, _ := m.store.addPush(repo.Path, Push{URL: "ssh://git@host.example/x.git"}, time.Now())
+	j := job{id: repo.Path, push: p.ID}
+	_ = m.store.setState(j, State{Err: "unknown", Unknown: "host.example"})
+	_ = m.store.setPending(Pending{Host: "host.example", Fingerprint: "SHA256:x", Line: "host.example ssh-ed25519 AAAA"})
+	if err := m.trust(repo.Path, "host.example"); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(string(m.conf.KnownHosts)); string(raw) != "host.example ssh-ed25519 AAAA\n" {
+		t.Errorf("known_hosts %q", raw)
+	}
+	if pending := must(m.store.pending()); len(pending) != 0 {
+		t.Errorf("still pending: %v", pending)
+	}
+	if err := m.trust(repo.Path, "host.example"); err == nil {
+		t.Error("trusted what is not pending")
+	}
+}
+
+// TestConfig checks what the configuration refuses.
+func TestConfig(t *testing.T) {
+	pw := filepath.Join(t.TempDir(), "pw")
+	_ = os.WriteFile(pw, []byte("x"), 0o600)
+	open := filepath.Join(t.TempDir(), "open")
+	_ = os.WriteFile(open, []byte("x"), 0o644)
+	for says, c := range map[string]Credential{
+		"hosts is empty":       {Username: "u", PasswordFile: plugin.Path(pw)},
+		"either password_file": {Hosts: []string{"h"}},
+		"username is for":      {Hosts: []string{"h"}, Username: "u", SSHKey: "k"},
+		"needs a username":     {Hosts: []string{"h"}, PasswordFile: plugin.Path(pw)},
+		"not a host name":      {Hosts: []string{"h/x"}, SSHKey: "k"},
+		"read by others":       {Hosts: []string{"h"}, Username: "u", PasswordFile: plugin.Path(open)},
+	} {
+		conf := defaults()
+		conf.Credentials = map[string]Credential{"c": c}
+		if err := conf.Validate(); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: %v", says, err)
+		}
+	}
+	conf := defaults()
+	conf.Interval = plugin.Duration(time.Minute)
+	if err := conf.Validate(); err == nil {
+		t.Error("an interval of a minute")
+	}
+	if conf := defaults(); conf.Validate() != nil {
+		t.Error("the defaults are refused")
+	}
+}
+
+// TestTabAddPush checks the admin adds a push mirror on the tab: the
+// remote checked, then saved.
+func TestTabAddPush(t *testing.T) {
+	up := serve(t, git_util.Tagged, "u", "p")
+	h := plugintest.New(t)
+	repo := h.AddRepo("proj", git_util.LinearHistory)
+	h.SetMode(plugin.Local) // the tab alone: nothing syncs
+	m, _ := started(t, h, pushTable(t, up))
+
+	tabs := h.Tabs("proj", plugin.Viewer{Admin: true})
+	if len(tabs) != 1 || tabs[0].Title() != "Mirror" {
+		t.Fatalf("tabs %v", tabs)
+	}
+	tab := drive.Press(tabs[0].SetSize(100, 30), "a")
+	if !tab.Typing() {
+		t.Fatal("the form does not take the keys")
+	}
+	tab = drive.Send(tab, tea.PasteMsg{Content: up.URL})
+	if !strings.Contains(tab.View(), "‹ tok ›") {
+		t.Errorf("the one credential offered is not chosen:\n%s", tab.View())
+	}
+	tab = drive.Press(tab, "enter")
+	if !strings.Contains(tab.View(), "deleted, the rest forced") {
+		t.Errorf("no warning of a remote with refs:\n%s", tab.View())
+	}
+	tab = drive.Press(tab, "enter")
+	if tab.Typing() {
+		t.Fatalf("not saved:\n%s", tab.View())
+	}
+	ms := must(m.store.mirrors(repo.Path))
+	if len(ms.Pushes) != 1 || ms.Pushes[0].URL != up.URL || ms.Pushes[0].Credential != "tok" || ms.Pushes[0].Keep {
+		t.Errorf("saved %+v", ms.Pushes)
+	}
+	if !strings.Contains(tab.View(), up.URL) {
+		t.Errorf("the mirror is not listed:\n%s", tab.View())
+	}
+
+	// Removed, once confirmed.
+	tab = drive.Press(tab, "down", "x", "n")
+	if len(must(m.store.mirrors(repo.Path)).Pushes) != 1 {
+		t.Error("removed without y")
+	}
+	drive.Press(tab, "x", "y")
+	if len(must(m.store.mirrors(repo.Path)).Pushes) != 0 {
+		t.Error("not removed")
+	}
+}
+
+// TestTabPullConfirm checks making a repository with branches a mirror
+// needs its name typed, and that anyone else sees what a public one is a
+// mirror of, when it needs no credentials.
+func TestTabPullConfirm(t *testing.T) {
+	up := serve(t, git_util.Branched, "", "")
+	h := plugintest.New(t)
+	repo := h.AddRepo("proj", git_util.LinearHistory)
+	h.SetMode(plugin.Local)
+	m, _ := started(t, h, map[string]any{"ca_files": []any{up.CA}})
+
+	if tabs := h.Tabs("proj", plugin.Viewer{}); len(tabs) != 0 {
+		t.Errorf("a repository that is no mirror shows anyone a tab: %v", tabs)
+	}
+	tab := drive.Press(h.Tabs("proj", plugin.Viewer{Admin: true})[0].SetSize(100, 30), "m")
+	tab = drive.Send(tab, tea.PasteMsg{Content: up.URL})
+	tab = drive.Press(tab, "enter")
+	if !strings.Contains(tab.View(), "Type its name, proj, to confirm") {
+		t.Fatalf("no confirmation asked:\n%s", tab.View())
+	}
+	tab = drive.Press(tab, "enter", "x", "enter")
+	if must(m.store.mirrors(repo.Path)).Pull != nil {
+		t.Fatal("saved without the name")
+	}
+	if labels := h.Labels("proj", plugin.Viewer{}); len(labels) != 0 {
+		t.Errorf("labels of no mirror: %v", labels)
+	}
+	tab = drive.Press(tab, "backspace")
+	tab = drive.Send(tab, tea.PasteMsg{Content: "proj"})
+	tab, cmd := tab.Update(drive.Key("enter"))
+	if ms := must(m.store.mirrors(repo.Path)); ms.Pull == nil || ms.Pull.URL != up.URL || tab.Typing() {
+		t.Fatalf("not saved: %+v\n%s", ms.Pull, tab.View())
+	}
+	if !slices.ContainsFunc(drive.Replies(cmd), func(msg tea.Msg) bool { _, ok := msg.(plugin.RelabelMsg); return ok }) {
+		t.Error("the screen is not told to relabel")
+	}
+	if tabs := h.Tabs("proj", plugin.Viewer{}); len(tabs) != 0 {
+		t.Errorf("anyone has a tab: %v", tabs)
+	}
+	want := plugin.Label{Tag: "mirror", Note: "Mirror of " + up.URL}
+	if labels := h.Labels("proj", plugin.Viewer{}); len(labels) != 1 || labels[0] != want {
+		t.Errorf("labels %v, want %v", labels, want)
+	}
+}
+
+// TestLabelsHideCredentialed checks what a repository is a mirror of is not
+// said to anyone but the admin when it is reached with credentials.
+func TestLabelsHideCredentialed(t *testing.T) {
+	h := plugintest.New(t)
+	repo := h.AddRepo("proj", nil)
+	m, _ := started(t, h, nil)
+	_ = m.store.setPull(repo.Path, Pull{URL: "https://example.com/private.git", Credential: "tok"})
+	if l := h.Labels("proj", plugin.Viewer{}); len(l) != 1 || l[0] != (plugin.Label{Tag: "mirror", Note: "Mirror"}) {
+		t.Errorf("anyone's: %v", l)
+	}
+	if l := h.Labels("proj", plugin.Viewer{Admin: true}); len(l) != 1 || l[0].Note != "Mirror of https://example.com/private.git" {
+		t.Errorf("the admin's: %v", l)
+	}
+}
+
+// TestTabScrolls checks a tab too short for its mirrors shows the one
+// selected, saying what is above and below.
+func TestTabScrolls(t *testing.T) {
+	h := plugintest.New(t)
+	h.SetMode(plugin.Local)
+	repo := h.AddRepo("proj", nil)
+	m, _ := started(t, h, nil)
+	for i := range 10 {
+		_, _ = m.store.addPush(repo.Path, Push{URL: fmt.Sprintf("https://example.com/%d.git", i)}, time.Now().Add(time.Duration(i)))
+	}
+	tab := h.Tabs("proj", plugin.Viewer{Admin: true})[0].SetSize(80, 8)
+	view := func() string { return ansi.Strip(tab.View()) }
+	if v := view(); strings.Count(v, "\n") >= 8 || !strings.Contains(v, "Mirror of") || !strings.Contains(v, "more") {
+		t.Errorf("the top:\n%s", v)
+	}
+	tab = drive.Press(tab, "j", "j", "j", "j", "j", "j", "j", "j", "j", "j")
+	v := view()
+	if strings.Count(v, "\n") >= 8 || !strings.Contains(v, "> https://example.com/9.git") || !strings.Contains(v, "↑") {
+		t.Errorf("the last, selected:\n%s", v)
+	}
+}
+
+// TestSSH checks a push mirror over ssh: with the key the plugin makes,
+// refused by a host it does not know, which is waiting to be trusted, then
+// pushed to once it is.
+func TestSSH(t *testing.T) {
+	h := plugintest.New(t)
+	repo := h.AddRepo("proj", git_util.LinearHistory)
+	key := filepath.Join(t.TempDir(), "keys", "mirror")
+	m, host := started(t, h, map[string]any{"credentials": map[string]any{
+		"deploy": map[string]any{"hosts": []any{"127.0.0.1"}, "ssh_key": key},
+	}})
+	settle(t, h, m)
+	line, err := m.publicKey("deploy")
+	if err != nil {
+		t.Fatalf("the key was not made: %v", err)
+	}
+	pub, _, _, _, err := gossh.ParseAuthorizedKey([]byte(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := gitserver.New(t, nil)
+	addr := up.SSH(t, pub)
+
+	p, _ := m.store.addPush(repo.Path, Push{URL: "ssh://git@" + addr + gitserver.Path, Credential: "deploy"}, time.Now())
+	j := job{id: repo.Path, push: p.ID}
+	m.syncNow(j)
+	settle(t, h, m)
+	st := must(m.store.state(j))
+	if st.Unknown == "" || !strings.Contains(st.Err, "unknown host") {
+		t.Fatalf("an unknown host: %+v", st)
+	}
+	pending := must(m.store.pending())
+	if len(pending) != 1 || pending[0].Host != st.Unknown || !strings.HasPrefix(pending[0].Fingerprint, "SHA256:") {
+		t.Fatalf("pending %+v", pending)
+	}
+
+	if err := m.trust(repo.Path, st.Unknown); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, h, m)
+	if st := must(m.store.state(j)); st.failing() {
+		t.Fatalf("trusted, still: %+v", st)
+	}
+	rem := plugin.Remote{URL: "ssh://git@" + addr + gitserver.Path}
+	raw, _ := os.ReadFile(key)
+	rem.Auth, _ = plugin.SSHKey(raw, string(m.conf.KnownHosts))
+	listed, err := host.LsRemote(t.Context(), rem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range listed {
+		if isBranchOrTag(r.Name) {
+			got[r.Name] = r.Hash
+		}
+	}
+	if want := local(t, host, repo.Path); !same(got, want) {
+		t.Errorf("remote %v, want %v", got, want)
+	}
+}

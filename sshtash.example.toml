@@ -75,3 +75,29 @@ git_idle_timeout = "1m"
 # for a plugin not built in is an error. Relative paths in a plugin's table
 # are relative to this file's directory too.
 # [plugins.<name>]
+
+# The mirror plugin (PLUGINS=mirror): a repository may be a mirror of a
+# remote, fetched from every interval, its branches and tags made the
+# remote's, and pushes to it refused; and it may be mirrored to remotes,
+# pushed to as it changes. Both over https, http or ssh. The admin sets
+# them on a repository's Mirror tab; the credentials are here, each offered
+# to its hosts alone. Nothing of the user sshtash runs as is read: not
+# ~/.ssh/config, its known_hosts, an agent, or git's credentials.
+# [plugins.mirror]
+# interval = "1h"             # pull mirrors fetched; failed syncs retried up to it (at least 5m)
+# timeout = "10m"             # one sync, at most
+# workers = 2                 # syncs at once
+# max_fetch_size = "2GiB"     # one fetch, at most; 0 for no limit
+# known_hosts = "mirror/known_hosts"  # the ssh hosts trusted: added to from the tab
+# ca_files = ["certs/internal-ca.pem"] # trusted for https besides the system's
+#
+# A token for https (chmod 600 the file):
+# [plugins.mirror.credentials.github]
+# hosts = ["github.com"]
+# username = "x-access-token"
+# password_file = "secrets/github_token"
+#
+# An ssh key, made if missing; its public key is copied from the tab:
+# [plugins.mirror.credentials.deploy]
+# hosts = ["github.com", "codeberg.org"]
+# ssh_key = "keys/mirror_ed25519"
