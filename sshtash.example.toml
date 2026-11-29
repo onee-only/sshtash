@@ -68,3 +68,10 @@ git_idle_timeout = "1m"
 # too, behind a proxy on this machine (sslh, stunnel, an SSH tunnel,
 # cloudflared): every client would be the admin.
 # admin_addrs = ["127.0.0.1", "::1", "192.168.0.0/24"]
+
+# Plugins. A plugin is in the binary if it was built with it (make build
+# PLUGINS="<name> ..." or PLUGINS=all; "sshtash plugins" lists them), and
+# runs if it has a table here, empty or not: its keys are its own. A table
+# for a plugin not built in is an error. Relative paths in a plugin's table
+# are relative to this file's directory too.
+# [plugins.<name>]

@@ -21,6 +21,9 @@
 //	admin_keys = ["ssh-ed25519 AAAA... laptop"]
 //	admin_addrs = ["127.0.0.1", "192.168.0.0/24"]
 //
+//	[plugins.mirror]
+//	# the plugin's own keys
+//
 // Every key is optional: one left out, or set empty, takes its default
 // (Default). A key the file has that sshtash does not know is an error, so a
 // misspelt one is not silently ignored. Relative paths in the file are
@@ -51,6 +54,12 @@ type Config struct {
 	Server  Server  `toml:"server"`
 	Storage Storage `toml:"storage"`
 	Access  Access  `toml:"access"`
+	// Plugins is each plugin's table, [plugins.<name>], as read: a plugin
+	// decodes its own (see internal/pluginhost), and is enabled by having
+	// one.
+	// Relative paths in them are relative to the file, as the others are:
+	// the plugins' are resolved as they are decoded.
+	Plugins map[string]any `toml:"plugins"`
 }
 
 // Server configures "sshtash serve".

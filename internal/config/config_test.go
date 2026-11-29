@@ -222,3 +222,19 @@ func TestExample(t *testing.T) {
 		t.Errorf("the example says\n%+v\nwant the defaults\n%+v", c, want)
 	}
 }
+
+// TestPluginTables checks the plugins' tables are kept as read, for the
+// plugins to decode, and that unknown keys elsewhere are still errors.
+func TestPluginTables(t *testing.T) {
+	c, err := config.Load(write(t, "[plugins.mirror]\nurl = \"x\"\n[plugins.ci]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"mirror": map[string]any{"url": "x"}, "ci": map[string]any{}}
+	if !reflect.DeepEqual(c.Plugins, want) {
+		t.Errorf("Plugins = %#v", c.Plugins)
+	}
+	if _, err := config.Load(write(t, "[plugin.mirror]\n")); err == nil {
+		t.Error("[plugin.mirror], a misspelt table, loaded")
+	}
+}

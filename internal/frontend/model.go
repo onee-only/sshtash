@@ -21,6 +21,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
+	"github.com/onee-only/sshtash/plugin"
 )
 
 // Options configures a new Model. Transport layers (local terminal / SSH PTY)
@@ -58,6 +59,10 @@ type Options struct {
 	// ("n") and on the detail screen's Manage tab. When nil, the catalog
 	// is only browsed.
 	Manage Manager
+
+	// Tabs makes the plugins' tabs for a repository's screen; nil for
+	// none.
+	Tabs detail.TabMaker
 }
 
 // Manager changes the catalog; *repos.Manager is one. Its methods block, and
@@ -111,7 +116,9 @@ type Model struct {
 	// disables the detail screen.
 	open       detail.Opener
 	remoteAddr func(repo metadata.Repo) string
-	manage     Manager // changes the catalog; nil when it is only browsed
+	manage     Manager         // changes the catalog; nil when it is only browsed
+	tabs       detail.TabMaker // the plugins' tabs; nil for none
+	private    bool            // the viewer is the admin (Options.Private)
 
 	// dark is the terminal background as last reported (assumed dark until
 	// the terminal answers), passed to a detail screen when it opens.
@@ -166,6 +173,8 @@ func New(opts Options) Model {
 		index:      index.New(loader).WithCreator(create),
 		open:       open,
 		manage:     opts.Manage,
+		tabs:       opts.Tabs,
+		private:    private,
 		remoteAddr: opts.RemoteAddr,
 		dark:       true,
 		tooSmall:   lipgloss.NewStyle().Foreground(palette.Red).Align(lipgloss.Center),
@@ -259,6 +268,9 @@ func (m Model) openDetail(repo metadata.Repo) (tea.Model, tea.Cmd) {
 	m.detail = detail.New(m.ctx, repo, m.open, m.addrOf(repo), m.dark)
 	if m.manage != nil {
 		m.detail = m.detail.WithEditor(m.manage)
+	}
+	if m.tabs != nil {
+		m.detail = m.detail.WithTabs(m.tabs, plugin.Viewer{Admin: m.private})
 	}
 	m.detail.SetSize(m.width, m.height)
 	m.screen = screenDetail

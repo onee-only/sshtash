@@ -21,8 +21,10 @@ import (
 	"github.com/onee-only/sshtash/internal/config"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/pluginhost"
 	"github.com/onee-only/sshtash/internal/repos"
 	"github.com/onee-only/sshtash/internal/server"
+	"github.com/onee-only/sshtash/plugin"
 )
 
 // NewCmd returns the "serve" subcommand.
@@ -35,7 +37,7 @@ func NewCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return run(cmd.Context(), cfg)
+			return run(cmd.Context(), cfg, conf.Dir(cmd))
 		},
 	}
 
@@ -74,7 +76,8 @@ func Configure(cmd *cobra.Command) (config.Config, error) {
 	return cfg, cfg.Validate()
 }
 
-func run(ctx context.Context, cfg config.Config) error {
+// run serves as cfg says, read from a file in dir ("" for none).
+func run(ctx context.Context, cfg config.Config, dir string) error {
 	// The catalog and the repositories, on disk under the data directory or
 	// else the in-memory stub. One metadata service is shared across all
 	// sessions.
@@ -89,7 +92,21 @@ func run(ctx context.Context, cfg config.Config) error {
 	// one handle to each shared by every session.
 	pool := git.NewPool(fs, 0)
 
-	manage := repos.New(svc, pool)
+	// The plugins built in, those configured running until the server has
+	// stopped; they are told of what changes from then.
+	plugins, err := pluginhost.New(plugin.Registered(), pluginhost.Options{
+		Mode: plugin.Serve, Tables: cfg.Plugins, ConfigDir: dir,
+		Repos: svc, Pool: pool, DB: st.DB, Data: cfg.Storage.Data,
+	})
+	if err != nil {
+		return err
+	}
+	if err := plugins.Start(ctx); err != nil {
+		return err
+	}
+	defer stopPlugins(plugins, time.Duration(cfg.Server.ShutdownTimeout)) //nolint:contextcheck // a fresh context, as for the server's shutdown
+
+	manage := repos.New(svc, pool).WithChanged(plugins.Changed)
 	if orphans, err := manage.Orphans(ctx); err != nil {
 		log.Warn("Could not look for storage left behind", "error", err)
 	} else if len(orphans) > 0 {
@@ -127,7 +144,8 @@ func run(ctx context.Context, cfg config.Config) error {
 		GitIdleTimeout:     time.Duration(cfg.Server.GitIdleTimeout),
 		Access:             policy,
 		// The admin's sessions change the catalog.
-		Manage: manage,
+		Manage:  manage,
+		Plugins: plugins,
 	})
 	if err != nil {
 		return err
@@ -168,4 +186,13 @@ func run(ctx context.Context, cfg config.Config) error {
 		return err
 	}
 	return nil
+}
+
+// stopPlugins stops the plugins, giving them timeout to.
+func stopPlugins(plugins *pluginhost.Host, timeout time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if err := plugins.Stop(ctx); err != nil {
+		log.Warn("Plugins still running after the shutdown timeout were left")
+	}
 }

@@ -43,6 +43,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/plugin"
 )
 
 // backLimit caps how many previous revisions the back stack remembers; the
@@ -91,8 +92,11 @@ const (
 	tabManage
 )
 
-// label is the tab's display name.
-func (t tab) label() string {
+// label is the tab t's display name.
+func (m Model) label(t tab) string {
+	if i := int(t - tabPlugin); t >= tabPlugin && i < len(m.plugins) {
+		return m.plugins[i].tab.Title()
+	}
 	switch t {
 	case tabCode:
 		return "Code"
@@ -166,6 +170,9 @@ type Model struct {
 
 	// Manage tab: the repository's name and description, and deleting it.
 	manage manage.Model
+
+	// The plugins' tabs, between History and Manage (see WithTabs).
+	plugins []pluginTab
 
 	width     int
 	height    int
@@ -252,7 +259,10 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.dark = msg.IsDark()
 		m.file = m.file.SetDark(m.dark)
 		m.readme = m.readme.SetDark(m.dark)
-		return m, nil
+		return m.toPlugins(msg)
+
+	case tabMsg:
+		return m.replyToPlugin(msg)
 
 	case openedMsg:
 		if msg.id != m.req.open {
@@ -302,7 +312,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		m.tipCommit = msg.commit
 		m.rev = msg.commit.Hash
-		return m, m.loadPinned()
+		m, told := m.toPlugins(plugin.RevMsg{Commit: m.rev})
+		return m, tea.Batch(m.loadPinned(), told)
 
 	case readme.AbsentMsg:
 		// The revision has no README, so its tab disappears; leave it for
@@ -447,6 +458,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	if m.onManage() && m.manage.Typing() {
 		return m.updateManage(msg)
 	}
+	if i, ok := m.pluginShown(); ok && m.plugins[i].tab.Typing() {
+		return m.updatePlugin(i, msg)
+	}
 
 	switch msg.String() {
 	case "esc", "q": // a step back, the same with either
@@ -507,6 +521,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 	if m.onManage() {
 		return m.updateManage(msg)
+	}
+	if i, ok := m.pluginShown(); ok {
+		return m.updatePlugin(i, msg)
 	}
 	if m.rev == "" {
 		return m, nil // no revision to browse yet
@@ -722,6 +739,11 @@ func (m Model) visibleTabs() []tab {
 	default:
 		tabs = []tab{tabCode, tabHistory}
 	}
+	if !m.uninitialized() {
+		for i := range m.plugins {
+			tabs = append(tabs, tabPlugin+tab(i))
+		}
+	}
 	if m.manage.Available() {
 		tabs = append(tabs, tabManage)
 	}
@@ -806,4 +828,10 @@ func (m *Model) layout() {
 	m.history = m.history.SetSize(m.maxWidth(), m.contentH)
 	m.code = m.code.SetSize(m.maxWidth(), m.contentH)
 	m.manage = m.manage.SetWidth(m.maxWidth())
+	if len(m.plugins) > 0 {
+		m.plugins = append(m.plugins[:0:0], m.plugins...) // as updatePlugin
+		for i := range m.plugins {
+			m.plugins[i].tab = m.plugins[i].tab.SetSize(m.maxWidth(), m.contentH)
+		}
+	}
 }

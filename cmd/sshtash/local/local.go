@@ -5,7 +5,11 @@
 package local
 
 import (
+	"context"
+	"io"
+
 	tea "charm.land/bubbletea/v2"
+	"charm.land/log/v2"
 	"github.com/spf13/cobra"
 
 	"github.com/onee-only/sshtash/cmd/sshtash/conf"
@@ -14,7 +18,9 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/pluginhost"
 	"github.com/onee-only/sshtash/internal/repos"
+	"github.com/onee-only/sshtash/plugin"
 )
 
 // NewCmd returns the "local" subcommand.
@@ -47,6 +53,21 @@ func NewCmd() *cobra.Command {
 				return pool.Open(repo.Path)
 			}
 
+			plugins, err := pluginhost.New(plugin.Registered(), pluginhost.Options{
+				Mode: plugin.Local, Tables: cfg.Plugins, ConfigDir: conf.Dir(cmd),
+				Repos: svc, Pool: pool, DB: st.DB, Data: cfg.Storage.Data,
+				// The TUI has the terminal: the plugins' logs would draw
+				// over it.
+				Logger: log.New(io.Discard),
+			})
+			if err != nil {
+				return err
+			}
+			if err := plugins.Start(cmd.Context()); err != nil {
+				return err
+			}
+			defer func() { _ = plugins.Stop(context.Background()) }() //nolint:contextcheck // stopping, whatever ended the command
+
 			m := frontend.New(frontend.Options{
 				Context: cmd.Context(),
 				Repos:   svc,
@@ -54,7 +75,8 @@ func NewCmd() *cobra.Command {
 				// Whoever runs sshtash locally has its data: they are the
 				// admin.
 				Private: true,
-				Manage:  repos.New(svc, pool),
+				Manage:  repos.New(svc, pool).WithChanged(plugins.Changed),
+				Tabs:    plugins.Tabs,
 			})
 			p := tea.NewProgram(
 				m,

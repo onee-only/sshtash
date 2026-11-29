@@ -39,12 +39,31 @@ type Manager struct {
 	fs    billy.Filesystem // holds the repositories, as Repo.Path is relative to
 	now   func() time.Time
 	newID func() string
+	// changed is told of each repository changed, by its Path; nil for
+	// nobody.
+	changed func(id string)
 }
 
 // New returns a Manager over the catalog repos, storing repositories in the
 // pool's filesystem: the one the catalog's paths are opened in.
 func New(repos *metadata.Service, pool *git.Pool) *Manager {
 	return &Manager{repos: repos, pool: pool, fs: pool.FS(), now: time.Now, newID: randomID}
+}
+
+// WithChanged has changed told of each repository the Manager makes,
+// updates or deletes, by its Path, once it has (the plugins: see
+// pluginhost.Host.Changed). It must not wait.
+func (m *Manager) WithChanged(changed func(id string)) *Manager {
+	c := *m
+	c.changed = changed
+	return &c
+}
+
+// tell tells changed of the repository at id.
+func (m *Manager) tell(id string) {
+	if m.changed != nil {
+		m.changed(id)
+	}
 }
 
 // Change is what a repository is to be: what Create makes it, and what
@@ -87,6 +106,7 @@ func (m *Manager) Create(ctx context.Context, c Change) (metadata.Repo, error) {
 		_ = util.RemoveAll(m.fs, repo.Path)
 		return metadata.Repo{}, err
 	}
+	m.tell(repo.Path)
 	return repo, nil
 }
 
@@ -96,10 +116,14 @@ func (m *Manager) Create(ctx context.Context, c Change) (metadata.Repo, error) {
 // repository's last update for one, is kept as it is then, whatever changed
 // it since it was last read.
 func (m *Manager) Update(ctx context.Context, name string, c Change) (metadata.Repo, error) {
-	return m.repos.Modify(ctx, name, func(r metadata.Repo) (metadata.Repo, error) {
+	repo, err := m.repos.Modify(ctx, name, func(r metadata.Repo) (metadata.Repo, error) {
 		r.Name, r.Description, r.Private = c.Name, c.Description, c.Private
 		return r, nil
 	})
+	if err == nil {
+		m.tell(repo.Path)
+	}
+	return repo, err
 }
 
 // Delete removes the repository named name: from the catalog first, so it
@@ -120,6 +144,8 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 		return err
 	}
 	m.pool.Forget(repo.Path)
+	// Gone from the catalog, whatever becomes of its storage.
+	defer m.tell(repo.Path)
 	// Within the filesystem, as path.Clean would keep it; never its root,
 	// which would remove every repository.
 	rel := strings.TrimPrefix(path.Clean("/"+repo.Path), "/")

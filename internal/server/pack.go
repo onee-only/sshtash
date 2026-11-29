@@ -52,6 +52,8 @@ type gitServer struct {
 	// running counts the commands being served, so that the server can
 	// wait for them to be done with the catalog (see Server.Shutdown).
 	running sync.WaitGroup
+	// plugins check pushes, and are told of them; nil for none.
+	plugins Plugins
 }
 
 // errNotFound is what a client is told of a repository it cannot have, so it
@@ -123,7 +125,13 @@ func (g *gitServer) serve(sess ssh.Session, cmd []string) error {
 		return nil
 	}
 
-	if err := r.ReceivePack(ctx, in, out, proto); err != nil {
+	var check git.RefCheck
+	if g.plugins != nil {
+		check = func(u git.RefUpdate) error { return g.plugins.PreReceive(ctx, repo, u) }
+		// However far it got, the push may have changed refs.
+		defer g.plugins.Changed(repo.Path)
+	}
+	if err := r.ReceivePackChecked(ctx, in, out, proto, check); err != nil {
 		// The client was told what became of each ref it pushed, if it
 		// got that far; why the push failed goes to the log.
 		log.Error("serving receive-pack", "name", name, "error", err)

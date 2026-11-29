@@ -23,6 +23,7 @@ func newRootCmd() *cobra.Command {
 	conf.Register(root)
 	root.AddCommand(local.NewCmd())
 	root.AddCommand(serve.NewCmd())
+	root.AddCommand(newPluginsCmd())
 
 	return root
 }

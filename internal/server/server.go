@@ -31,6 +31,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/plugin"
 )
 
 // Options configures a Server.
@@ -75,6 +76,19 @@ type Options struct {
 	// Manage creates, updates and deletes repositories from the TUI, for
 	// the admin; nil leaves the catalog browsed only.
 	Manage frontend.Manager
+	// Plugins are asked about each ref a push changes, told of the
+	// repositories pushed to, and add tabs to the TUI; nil for none.
+	Plugins Plugins
+}
+
+// Plugins is what the server has the plugins do (see pluginhost.Host).
+type Plugins interface {
+	// PreReceive is whether a push to repo may make u.
+	PreReceive(ctx context.Context, repo metadata.Repo, u git.RefUpdate) error
+	// Changed tells them the repository id may have changed.
+	Changed(id string)
+	// Tabs are their tabs on a repository's screen.
+	Tabs(ctx context.Context, tc plugin.TabContext) []plugin.Tab
 }
 
 // Server is an SSH server for the TUI and git fetches.
@@ -92,7 +106,7 @@ func New(opts Options) (*Server, error) {
 	// The TUI's context is the server's, not a request's: it lives until
 	// Shutdown or Close ends every session.
 	tui, endTUI := context.WithCancel(context.Background())
-	s := &Server{tui: tui, endTUI: endTUI, git: &gitServer{repos: opts.Repos, pool: opts.Pool, idle: opts.GitIdleTimeout}}
+	s := &Server{tui: tui, endTUI: endTUI, git: &gitServer{repos: opts.Repos, pool: opts.Pool, idle: opts.GitIdleTimeout, plugins: opts.Plugins}}
 
 	srv, err := wish.NewServer(
 		wish.WithAddress(opts.Addr),
@@ -184,6 +198,10 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 			return r, nil
 		}
 	}
+	var tabs detail.TabMaker
+	if opts.Plugins != nil {
+		tabs = opts.Plugins.Tabs
+	}
 	return func(sess ssh.Session) (tea.Model, []tea.ProgramOption) {
 		pty, _, _ := sess.Pty()
 		// Anonymous clients see the public repositories, and change
@@ -206,6 +224,7 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 			Open:       open,
 			RemoteAddr: cloneURL(opts.CloneAddr),
 			Manage:     manage,
+			Tabs:       tabs,
 		})
 		if opts.IdleTimeout > 0 {
 			idled := new(atomic.Bool)

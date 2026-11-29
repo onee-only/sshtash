@@ -8,6 +8,7 @@ package conf
 
 import (
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -30,14 +31,27 @@ func Register(root *cobra.Command) {
 // when there is none. The subcommand then sets over it the flags it was
 // given (cmd.Flags().Changed) and validates the result.
 func Load(cmd *cobra.Command) (config.Config, error) {
-	var path string
-	if f := cmd.Flag(Flag); f != nil && f.Changed {
-		path = f.Value.String()
-	} else {
-		path = os.Getenv(Env)
-	}
+	path := Path(cmd)
 	if path == "" {
 		return config.Default(), nil
 	}
 	return config.Load(path)
+}
+
+// Path is the configuration file cmd runs with, "" for none: Flag, else
+// Env.
+func Path(cmd *cobra.Command) string {
+	if f := cmd.Flag(Flag); f != nil && f.Changed {
+		return f.Value.String()
+	}
+	return os.Getenv(Env)
+}
+
+// Dir is the directory relative paths in the configuration file cmd runs
+// with are relative to: the file's, or "" without one.
+func Dir(cmd *cobra.Command) string {
+	if path := Path(cmd); path != "" {
+		return filepath.Dir(path)
+	}
+	return ""
 }

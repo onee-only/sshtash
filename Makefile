@@ -5,10 +5,24 @@ PKG     := ./cmd/sshtash
 TOOLS_DIR     := tools
 GOLANGCI_LINT := $(TOOLS_DIR)/golangci-lint
 
-.PHONY: build local serve run test bench vet lint tools tidy clean
+.PHONY: build plugins-known local serve run test bench vet lint tools tidy clean
 
-build: ## Build the binary into bin/
-	go build -o $(BIN_DIR)/$(BINARY) $(PKG)
+# PLUGINS="a b" builds those plugins in (see package plugin); PLUGINS=all,
+# every one. Each is built with its tag, plugin_<name>.
+comma := ,
+empty :=
+space := $(empty) $(empty)
+PLUGIN_TAGS = $(if $(filter all,$(PLUGINS)),plugin_all,$(patsubst %,plugin_%,$(PLUGINS)))
+TAGS = $(if $(strip $(PLUGINS)),-tags $(subst $(space),$(comma),$(strip $(PLUGIN_TAGS))))
+
+build: plugins-known ## Build the binary into bin/ (PLUGINS="a b", or all)
+	go build $(TAGS) -o $(BIN_DIR)/$(BINARY) $(PKG)
+
+# A tag that names no plugin would be ignored: refuse it instead.
+plugins-known:
+	@for p in $(filter-out all,$(PLUGINS)); do \
+		test -f plugin/$$p/register.go || { echo "PLUGINS: no plugin $$p (no plugin/$$p/register.go)" >&2; exit 1; }; \
+	done
 
 # CONFIG=file runs with that configuration file; DATA=dir keeps the
 # repositories in dir, over what the file says.
@@ -20,8 +34,8 @@ local: build ## Build and run the local TUI (CONFIG=file, DATA=dir)
 serve: build ## Build and run the SSH server (CONFIG=file, DATA=dir)
 	./$(BIN_DIR)/$(BINARY) serve $(RUN_FLAGS)
 
-run: ## Run without producing a binary (pass ARGS=...)
-	go run $(PKG) $(ARGS)
+run: plugins-known ## Run without producing a binary (pass ARGS=..., PLUGINS=...)
+	go run $(TAGS) $(PKG) $(ARGS)
 
 test: ## Run tests; the git and ssh ones must run, not skip
 	SSHTASH_REQUIRE_GIT=1 go test ./...

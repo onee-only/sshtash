@@ -4,11 +4,14 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +25,7 @@ import (
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
+	"github.com/onee-only/sshtash/plugin"
 )
 
 // requireGit is the environment variable that makes a missing git or ssh
@@ -207,6 +211,12 @@ func startPush(t *testing.T) *pushFixture {
 // startPushIn is startPush storing the repositories in fs.
 func startPushIn(t *testing.T, fs billy.Filesystem) *pushFixture {
 	t.Helper()
+	return startPushWith(t, fs, nil)
+}
+
+// startPushWith is startPushIn with plugins.
+func startPushWith(t *testing.T, fs billy.Filesystem, plugins Plugins) *pushFixture {
+	t.Helper()
 	store, err := metadata.OpenBolt(filepath.Join(t.TempDir(), "sshtash.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -226,10 +236,11 @@ func startPushIn(t *testing.T, fs billy.Filesystem) *pushFixture {
 		t.Fatal(err)
 	}
 	f := serve(t, Options{
-		Access: policy,
-		Repos:  svc,
-		Pool:   pool,
-		Manage: manage,
+		Access:  policy,
+		Repos:   svc,
+		Pool:    pool,
+		Manage:  manage,
+		Plugins: plugins,
 	})
 	p := &pushFixture{fixture: f, svc: svc, fs: fs, pool: pool, manage: manage, admin: newGitClientWith(t, f, key), other: newGitClient(t, f)}
 	p.admin.mustGit(t, "", "init", "-q", "-b", "main", "work")
@@ -567,5 +578,71 @@ func TestGitReadsDuringPushes(t *testing.T) {
 	r, _ := p.pool.Open(repo.Path)
 	if tags, err := r.Tags(t.Context()); err != nil || len(tags) != pushes {
 		t.Errorf("tags %v, %v; want %d", tags, err, pushes)
+	}
+}
+
+// refusing is Plugins refusing pushes to refs/heads/frozen, and keeping
+// what it was asked and told.
+type refusing struct {
+	mu      sync.Mutex
+	asked   []git.RefUpdate
+	changed []string
+}
+
+func (r *refusing) PreReceive(_ context.Context, repo metadata.Repo, u git.RefUpdate) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.asked = append(r.asked, u)
+	if u.Name == "refs/heads/frozen" {
+		return errors.New("frozen: " + repo.Name + " keeps it")
+	}
+	return nil
+}
+
+func (r *refusing) Changed(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.changed = append(r.changed, id)
+}
+
+func (r *refusing) Tabs(context.Context, plugin.TabContext) []plugin.Tab { return nil }
+
+// TestGitPushPlugins checks the plugins are asked about each ref pushed,
+// may refuse one, telling the client why while the others go on, and are
+// told of the repository pushed to.
+func TestGitPushPlugins(t *testing.T) {
+	plugins := &refusing{}
+	p := startPushWith(t, memfs.New(), plugins)
+	proj, err := p.svc.Get(t.Context(), "proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.admin.mustGit(t, "work", "remote", "add", "origin", p.admin.url("proj"))
+	head := p.commit(t, "first")
+	out, err := p.admin.git(t, "work", "push", "origin", "main", "main:frozen")
+	if err == nil || !strings.Contains(out, "frozen: proj keeps it") {
+		t.Errorf("push: %v, %q", err, out)
+	}
+	if got := p.head(t, "proj", "refs/heads/main"); got != head {
+		t.Errorf("main = %q, want %s", got, head)
+	}
+	if got := p.head(t, "proj", "refs/heads/frozen"); got != "" {
+		t.Errorf("the refused ref is at %s", got)
+	}
+	plugins.mu.Lock()
+	defer plugins.mu.Unlock()
+	names := make([]string, len(plugins.asked))
+	for i, u := range plugins.asked {
+		names[i] = u.Name
+		if u.Old != "" || u.New != head {
+			t.Errorf("asked %+v, want a creation at %s", u, head)
+		}
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"refs/heads/frozen", "refs/heads/main"}) {
+		t.Errorf("asked about %v", names)
+	}
+	if !slices.Equal(plugins.changed, []string{proj.Path}) {
+		t.Errorf("told %v, want %s", plugins.changed, proj.Path)
 	}
 }

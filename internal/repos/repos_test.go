@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -361,5 +362,33 @@ func TestOrphans(t *testing.T) {
 	}
 	if !exists(fs, "left.git/HEAD") || !exists(fs, kept.Path) {
 		t.Error("something was removed")
+	}
+}
+
+// TestChangedTold checks each repository made, updated or deleted is told
+// of, by its path, and nothing that failed is.
+func TestChangedTold(t *testing.T) {
+	m, _, _ := setup(t)
+	var told []string
+	m = m.WithChanged(func(id string) { told = append(told, id) })
+	ctx := t.Context()
+	r, err := m.Create(ctx, repos.Change{Name: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Create(ctx, repos.Change{Name: "one"}); err == nil {
+		t.Fatal("made twice")
+	}
+	if _, err := m.Update(ctx, "one", repos.Change{Name: "renamed", Private: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Update(ctx, "nope", repos.Change{Name: "x"}); err == nil {
+		t.Fatal("updated a missing one")
+	}
+	if err := m.Delete(ctx, "renamed"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{r.Path, r.Path, r.Path}; !slices.Equal(told, want) {
+		t.Errorf("told %v, want %v", told, want)
 	}
 }

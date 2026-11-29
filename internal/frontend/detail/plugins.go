@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+package detail
+
+import (
+	"context"
+	"reflect"
+	"sync/atomic"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/onee-only/sshtash/plugin"
+)
+
+// TabMaker makes the plugins' tabs for a repository's screen (see
+// pluginhost.Host.Tabs).
+type TabMaker func(ctx context.Context, tc plugin.TabContext) []plugin.Tab
+
+// tabPlugin is the first plugin tab: the plugin tab i is tabPlugin+i.
+const tabPlugin tab = 100
+
+// pluginTab is a plugin's tab on the screen, and the id its replies carry.
+type pluginTab struct {
+	id  uint64
+	tab plugin.Tab
+}
+
+// tabMsg is a reply to a command of the plugin tab id, for it alone.
+type tabMsg struct {
+	id  uint64
+	msg tea.Msg
+}
+
+// tabIDs numbers the plugin tabs, process-wide, so that a reply for
+// another screen's tab is no tab's here.
+var tabIDs atomic.Uint64
+
+// WithTabs offers the plugins' tabs, as newTabs makes them for the repository
+// and v, after the screen's own.
+func (m Model) WithTabs(newTabs TabMaker, v plugin.Viewer) Model {
+	tabs := newTabs(m.ctx, plugin.TabContext{Repo: m.repo, Viewer: v, Theme: m.theme()})
+	m.plugins = m.plugins[:0:0]
+	for _, t := range tabs {
+		m.plugins = append(m.plugins, pluginTab{id: tabIDs.Add(1), tab: t.SetSize(m.maxWidth(), max(m.contentH, 1))})
+	}
+	return m
+}
+
+// theme is the screen's styles, for the plugins' tabs.
+func (m Model) theme() plugin.Theme {
+	s := m.styles
+	return plugin.Theme{
+		Dark: m.dark, Note: s.dim, Subject: s.subject, Hash: s.hash, Cursor: s.cursor,
+		Rule: s.tabRule, Add: s.diffAdd, Delete: s.diffDelete,
+	}
+}
+
+// pluginShown is the index of the plugin tab shown, if one is: active, with
+// no file, diff or picker over it.
+func (m Model) pluginShown() (int, bool) {
+	i := int(m.tab - tabPlugin)
+	if m.tab < tabPlugin || i >= len(m.plugins) || m.file.IsOpen() || m.diff.IsOpen() || m.picker.IsOpen() {
+		return 0, false
+	}
+	return i, true
+}
+
+// updatePlugin hands msg to the plugin tab i.
+func (m Model) updatePlugin(i int, msg tea.Msg) (Model, tea.Cmd) {
+	// A copy: the screen is a value, and its copies share the slice.
+	m.plugins = append(m.plugins[:0:0], m.plugins...)
+	p := &m.plugins[i]
+	var cmd tea.Cmd
+	p.tab, cmd = p.tab.Update(msg)
+	return m, wrapTab(p.id, cmd)
+}
+
+// toPlugins hands msg to every plugin tab.
+func (m Model) toPlugins(msg tea.Msg) (Model, tea.Cmd) {
+	if len(m.plugins) == 0 {
+		return m, nil
+	}
+	cmds := make([]tea.Cmd, len(m.plugins))
+	for i := range m.plugins {
+		m, cmds[i] = m.updatePlugin(i, msg)
+	}
+	return m, tea.Batch(cmds...)
+}
+
+// replyToPlugin hands a reply to the tab it is for, if it is one of this
+// screen's.
+func (m Model) replyToPlugin(msg tabMsg) (Model, tea.Cmd) {
+	for i, p := range m.plugins {
+		if p.id == msg.id {
+			return m.updatePlugin(i, msg.msg)
+		}
+	}
+	return m, nil
+}
+
+// teaPkg is bubbletea's package: its messages are the runtime's.
+var teaPkg = reflect.TypeFor[tea.BatchMsg]().PkgPath()
+
+// wrapTab is cmd, a plugin tab's, replying for the tab id alone (tabMsg).
+// Batches are wrapped within; the runtime's own messages (a clipboard to
+// set, a sequence to run) are left for it.
+func wrapTab(id uint64, cmd tea.Cmd) tea.Cmd {
+	if cmd == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		msg := cmd()
+		switch msg := msg.(type) {
+		case nil:
+			return nil
+		case tea.BatchMsg:
+			out := make(tea.BatchMsg, len(msg))
+			for i, c := range msg {
+				out[i] = wrapTab(id, c)
+			}
+			return out
+		}
+		t := reflect.TypeOf(msg)
+		for t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		if t.PkgPath() == teaPkg {
+			return msg
+		}
+		return tabMsg{id: id, msg: msg}
+	}
+}

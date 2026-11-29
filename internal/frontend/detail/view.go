@@ -151,9 +151,9 @@ func (m Model) tabBar() string {
 	labels := make([]string, len(tabs))
 	for i, t := range tabs {
 		if t == m.tab {
-			labels[i] = m.styles.tabActive.Render(t.label())
+			labels[i] = m.styles.tabActive.Render(m.label(t))
 		} else {
-			labels[i] = m.styles.tabInactive.Render(t.label())
+			labels[i] = m.styles.tabInactive.Render(m.label(t))
 		}
 	}
 	bar := lipgloss.JoinHorizontal(lipgloss.Bottom, labels...)
@@ -176,6 +176,9 @@ func (m Model) contentView(height int) string {
 	}
 	if m.file.IsOpen() {
 		return text.Fit(m.file.View(), height)
+	}
+	if i, ok := m.pluginShown(); ok {
+		return text.Fit(m.plugins[i].tab.View(), height)
 	}
 	switch m.tab {
 	case tabCode:
@@ -242,6 +245,10 @@ func (m Model) hints() []keyhint.Binding {
 	if m.onManage() && m.manage.Typing() {
 		return m.manage.Hints()
 	}
+	shown, onPlugin := m.pluginShown()
+	if onPlugin && m.plugins[shown].tab.Typing() {
+		return m.plugins[shown].tab.Hints()
+	}
 	var hints []keyhint.Binding
 	if m.uninitialized() {
 		if m.manage.Available() {
@@ -264,6 +271,9 @@ func (m Model) hints() []keyhint.Binding {
 	}
 	if m.tab == tabHistory {
 		hints = append(hints, m.history.Hints()...)
+	}
+	if onPlugin {
+		hints = append(hints, m.plugins[shown].tab.Hints()...)
 	}
 	if m.remoteAddr != "" {
 		hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(5))
