@@ -495,6 +495,17 @@ func (t *tab) formKey(msg tea.KeyPressMsg) tea.Cmd {
 		return f.focus((f.field - 1 + f.fields()) % f.fields())
 	case "enter":
 		return f.enter()
+	case "ctrl+t":
+		if host := f.unknownHost(); host != "" && !f.checking {
+			if err := t.m.trust(t.repo.Path, host); err != nil {
+				t.note = "Could not trust it: " + err.Error()
+				return nil
+			}
+			t.note = "Trusted " + host + "."
+			f.checking = true
+			return f.check()
+		}
+		return nil
 	case "left", "right":
 		switch f.field {
 		case 1:
@@ -554,7 +565,9 @@ func (f *form) enter() tea.Cmd {
 	if p := f.problem(); p != "" || f.checking {
 		return nil
 	}
-	if f.result == nil {
+	// A mirror is saved only of a remote that answers: enter checks it
+	// again until it does.
+	if f.result == nil || f.result.err != nil {
 		f.checking = true
 		return f.check()
 	}
@@ -628,13 +641,35 @@ func (f *form) checked(msg checkedMsg) {
 	f.checking = false
 	f.result = &msg
 	if unknown := (*plugin.UnknownHostError)(nil); errors.As(msg.err, &unknown) {
-		// Saved, it is tried, met, and trusted on the tab.
+		// Waiting to be trusted: ctrl+t trusts it.
 		_ = f.t.m.store.setPending(Pending{Host: unknown.Host, Fingerprint: unknown.Fingerprint, Line: unknown.Line, Seen: f.t.m.now()})
 	}
 }
 
+// unknownHost is the host the check met and does not know, if it did.
+func (f *form) unknownHost() string {
+	if f.result == nil {
+		return ""
+	}
+	var unknown *plugin.UnknownHostError
+	if errors.As(f.result.err, &unknown) {
+		return unknown.Host
+	}
+	return ""
+}
+
 func (f *form) hints() []plugin.Hint {
-	hints := []plugin.Hint{plugin.Bind("enter", map[bool]string{true: "save", false: "check"}[f.result != nil])}
+	enter := "check"
+	if f.result != nil {
+		enter = "save"
+		if f.result.err != nil {
+			enter = "check again"
+		}
+	}
+	hints := []plugin.Hint{plugin.Bind("enter", enter)}
+	if f.unknownHost() != "" {
+		hints = append(hints, plugin.Bind("ctrl+t", "trust host"))
+	}
 	hints = append(hints, plugin.Bind("tab", "next"))
 	if f.field == 1 || f.field == 2 {
 		hints = append(hints, plugin.Bind("←/→", "choose"))
@@ -687,10 +722,11 @@ func (f *form) view(b *strings.Builder, th plugin.Theme) {
 		var unknown *plugin.UnknownHostError
 		switch {
 		case errors.As(r.err, &unknown):
-			line(th.Note.Render(fmt.Sprintf("%s is an unknown host, with the key %s. Saved, it can be trusted on the tab.", unknown.Host, unknown.Fingerprint)))
+			line(th.Delete.Render(fmt.Sprintf("%s is an unknown host, with the key %s.", unknown.Host, unknown.Fingerprint)))
+			line(th.Note.Render("ctrl+t trusts it and checks again; nothing is saved until then."))
 		case r.err != nil:
 			line(th.Delete.Render("The remote did not answer: " + firstLine(r.err.Error())))
-			line(th.Note.Render("enter saves it anyway; it is tried again later."))
+			line(th.Note.Render("A mirror of a remote that does not answer is not saved: enter checks again."))
 		case f.pull && r.remote == 0:
 			line(th.Note.Render("The remote is empty: nothing is fetched until it has branches or tags."))
 		case f.pull:

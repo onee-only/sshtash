@@ -478,3 +478,67 @@ func TestSSH(t *testing.T) {
 		t.Errorf("remote %v, want %v", got, want)
 	}
 }
+
+// TestTabRefusesUnanswered checks no mirror, pull or push, is saved of a
+// remote that does not answer, however often enter is pressed: here one
+// whose certificate is not trusted.
+func TestTabRefusesUnanswered(t *testing.T) {
+	for _, key := range []string{"m", "a"} {
+		up := serve(t, git_util.Branched, "", "")
+		h := plugin_util.New(t)
+		repo := h.AddRepo("proj", nil)
+		h.SetMode(plugin.Local)
+		m, _ := started(t, h, nil) // no ca_files: the remote is not trusted
+		tab := drive.Press(h.Tabs("proj", plugin.Viewer{Admin: true})[0].SetSize(100, 30), key)
+		tab = drive.Send(tab, tea.PasteMsg{Content: up.URL})
+		tab = drive.Press(tab, "enter", "enter", "enter")
+		if ms := must(m.store.mirrors(repo.Path)); ms.Pull != nil || len(ms.Pushes) != 0 {
+			t.Fatalf("%s: saved a mirror of a remote that did not answer: %+v", key, ms)
+		}
+		if v := ansi.Strip(tab.View()); !strings.Contains(v, "did not answer") || !strings.Contains(v, "is not saved") {
+			t.Errorf("%s: not said:\n%s", key, v)
+		}
+		if !slices.ContainsFunc(tab.Hints(), func(h plugin.Hint) bool { return h.Desc == "check again" }) {
+			t.Errorf("%s: hints %v", key, tab.Hints())
+		}
+	}
+}
+
+// TestTabPullTrustsHost checks a pull mirror over ssh, of a host not known,
+// is made once the host is trusted from the form.
+func TestTabPullTrustsHost(t *testing.T) {
+	h := plugin_util.New(t)
+	repo := h.AddRepo("proj", nil)
+	h.SetMode(plugin.Local)
+	key := filepath.Join(t.TempDir(), "mirror")
+	m, _ := started(t, h, map[string]any{"credentials": map[string]any{
+		"deploy": map[string]any{"hosts": []any{"127.0.0.1"}, "ssh_key": key},
+	}})
+	line, err := m.publicKey("deploy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, _, _, _, err := gossh.ParseAuthorizedKey([]byte(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := gitserver.New(t, git_util.Branched).SSH(t, pub)
+
+	tab := drive.Press(h.Tabs("proj", plugin.Viewer{Admin: true})[0].SetSize(100, 30), "m")
+	tab = drive.Send(tab, tea.PasteMsg{Content: "ssh://git@" + addr + gitserver.Path})
+	tab = drive.Press(tab, "enter", "enter")
+	if must(m.store.mirrors(repo.Path)).Pull != nil {
+		t.Fatal("made a mirror of a host not known")
+	}
+	if v := ansi.Strip(tab.View()); !strings.Contains(v, "unknown host") || !strings.Contains(v, "ctrl+t") {
+		t.Fatalf("not said:\n%s", v)
+	}
+	tab = drive.Press(tab, "ctrl+t")
+	if v := ansi.Strip(tab.View()); !strings.Contains(v, "The remote has") {
+		t.Fatalf("not checked again once trusted:\n%s", v)
+	}
+	tab = drive.Press(tab, "enter")
+	if p := must(m.store.mirrors(repo.Path)).Pull; p == nil || p.Credential != "deploy" {
+		t.Fatalf("not saved: %+v\n%s", p, tab.View())
+	}
+}
