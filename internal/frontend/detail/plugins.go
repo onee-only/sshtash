@@ -5,11 +5,11 @@ package detail
 
 import (
 	"context"
-	"reflect"
 	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/utils/teacmd"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/plugin"
 )
@@ -146,44 +146,16 @@ func (m Model) replyToPlugin(msg tabMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// teaPkg is bubbletea's package: its messages are the runtime's.
-var teaPkg = reflect.TypeFor[tea.BatchMsg]().PkgPath()
-
-// cmdType is tea.Cmd's type: the runtime's batches and sequences are
-// slices of it.
-var cmdType = reflect.TypeFor[tea.Cmd]()
-
 // wrapTab is cmd, a plugin tab's, replying for the tab id alone (tabMsg).
 // Batches and sequences are wrapped within, keeping their kind; the
 // runtime's other messages (a clipboard to set, a window title) are left
 // for it.
 func wrapTab(id uint64, cmd tea.Cmd) tea.Cmd {
-	if cmd == nil {
-		return nil
-	}
-	return func() tea.Msg {
-		msg := cmd()
-		if msg == nil {
-			return nil
+	return teacmd.Leaves(cmd, func(c tea.Cmd) tea.Msg {
+		msg := c()
+		if msg == nil || teacmd.Runtime(msg) {
+			return msg
 		}
-		v := reflect.ValueOf(msg)
-		t := v.Type()
-		for t.Kind() == reflect.Pointer {
-			t = t.Elem()
-		}
-		if t.PkgPath() != teaPkg {
-			return tabMsg{id: id, msg: msg}
-		}
-		// tea.BatchMsg, and the sequence tea.Sequence makes, whose type
-		// is the runtime's own: the same, of the commands wrapped.
-		if v.Kind() == reflect.Slice && v.Type().Elem() == cmdType {
-			out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
-			for i := range v.Len() {
-				c, _ := v.Index(i).Interface().(tea.Cmd)
-				out.Index(i).Set(reflect.ValueOf(wrapTab(id, c)))
-			}
-			return out.Interface()
-		}
-		return msg
-	}
+		return tabMsg{id: id, msg: msg}
+	})
 }

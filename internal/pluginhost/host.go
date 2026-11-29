@@ -286,7 +286,8 @@ func (h *Host) PreReceive(ctx context.Context, repo metadata.Repo, u git.RefUpda
 	return nil
 }
 
-// Tabs is the plugins' tabs on a repository's screen, by plugin name.
+// Tabs is the plugins' tabs on a repository's screen, by plugin name: each
+// guarded, a panic in it recovered from as a hook's is (see guardedTab).
 func (h *Host) Tabs(ctx context.Context, tc plugin.TabContext) []plugin.Tab {
 	var tabs []plugin.Tab
 	for _, p := range h.enabled {
@@ -297,7 +298,7 @@ func (h *Host) Tabs(ctx context.Context, tc plugin.TabContext) []plugin.Tab {
 		p.recovered("Tabs", func() { theirs = p.hooks.Tabs(ctx, tc) })
 		for _, t := range theirs {
 			if t != nil {
-				tabs = append(tabs, t)
+				tabs = append(tabs, p.guard(t, tc))
 			}
 		}
 	}

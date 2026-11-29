@@ -66,7 +66,8 @@ type Plugin interface {
 
 // Hooks are what sshtash calls a plugin through. A nil hook is not called.
 // A hook that panics is recovered from, and logged: one that should have
-// returned a value is taken to have failed.
+// returned a value is taken to have failed. So is a Tab that panics, in a
+// method or a command: it stops, saying it failed.
 type Hooks struct {
 	// Changed tells the plugin a repository may have changed: it was
 	// pushed to, made, renamed, deleted or had its visibility changed. It

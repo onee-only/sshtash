@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/go-git/go-billy/v6/osfs"
 
 	"github.com/onee-only/sshtash/internal/git"
@@ -516,5 +517,76 @@ func TestLabels(t *testing.T) {
 	}
 	if got := h.Labels(t.Context(), repos, plugin.Viewer{}); len(got) != 0 {
 		t.Errorf("for anyone: %v", got)
+	}
+}
+
+// panicky is a tab that panics: in Update on "u", in View once "v" was
+// pressed, and in a command of a batch on "c".
+type panicky struct{ view bool }
+
+func (p panicky) Init() tea.Cmd               { return nil }
+func (p panicky) Title() string               { return "Panicky" }
+func (p panicky) SetSize(int, int) plugin.Tab { return p }
+func (p panicky) Hints() []plugin.Hint        { return []plugin.Hint{plugin.Bind("u", "panic")} }
+func (p panicky) Typing() bool                { return false }
+func (p panicky) View() string {
+	if p.view {
+		panic("in View")
+	}
+	return "fine"
+}
+
+func (p panicky) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
+	k, _ := msg.(tea.KeyPressMsg)
+	switch k.String() {
+	case "u":
+		panic("in Update")
+	case "v":
+		p.view = true
+	case "c":
+		return p, tea.Batch(func() tea.Msg { return "ok" }, func() tea.Msg { panic("in a command") })
+	}
+	return p, nil
+}
+
+// TestTabPanics checks a tab that panics, in a method or a command,
+// fails: it says so, and is called no more.
+func TestTabPanics(t *testing.T) {
+	w := newWorld(t)
+	tabs := &fake{start: func(context.Context, plugin.Host) (plugin.Hooks, error) {
+		return plugin.Hooks{Tabs: func(context.Context, plugin.TabContext) []plugin.Tab { return []plugin.Tab{panicky{}} }}, nil
+	}}
+	h := start(t, w, map[string]any{"p": map[string]any{}}, manifest("p", tabs))
+	failed := func(tab plugin.Tab) bool {
+		return strings.Contains(tab.View(), "failed") && len(tab.Hints()) == 0
+	}
+	key := func(k rune) tea.Msg { return tea.KeyPressMsg{Code: k, Text: string(k)} }
+
+	for _, k := range []rune{'u', 'v'} {
+		tab := h.Tabs(t.Context(), plugin.TabContext{})[0]
+		if tab.Title() != "Panicky" || tab.View() != "fine" {
+			t.Fatalf("%q: %s", tab.Title(), tab.View())
+		}
+		tab, _ = tab.Update(key(k))
+		if !failed(tab) {
+			t.Errorf("after %c: %q", k, tab.View())
+		}
+	}
+
+	tab := h.Tabs(t.Context(), plugin.TabContext{})[0]
+	tab, cmd := tab.Update(key('c'))
+	batch, ok := cmd().(tea.BatchMsg)
+	if !ok || len(batch) != 2 {
+		t.Fatalf("the batch: %T", cmd())
+	}
+	if msg := batch[0](); msg != "ok" {
+		t.Errorf("a command that returns: %v", msg)
+	}
+	if failed(tab) {
+		t.Fatal("failed before its command panicked")
+	}
+	tab, _ = tab.Update(batch[1]())
+	if !failed(tab) {
+		t.Errorf("after a command panicked: %q", tab.View())
 	}
 }
