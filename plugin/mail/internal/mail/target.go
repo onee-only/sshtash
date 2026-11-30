@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/onee-only/sshtash/plugin"
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
@@ -34,8 +35,9 @@ type target struct {
 
 // chooseTarget is the branch the version v is for: the one its prefix
 // names ([PATCH feature/x]); else the one its base-commit is on, the
-// default branch first; else the default branch.
-func chooseTarget(ctx context.Context, r plugin.Reader, v api.Version) (target, []plugin.Ref, error) {
+// default branch first; else the default branch. behind is how many
+// commits a branch has had since v's base, -1 if that is not known.
+func chooseTarget(ctx context.Context, r plugin.Reader, v api.Version, behind func(plugin.Ref) int) (target, []plugin.Ref, error) {
 	branches, err := r.Branches(ctx)
 	if err != nil {
 		return target{}, nil, err
@@ -46,7 +48,7 @@ func chooseTarget(ctx context.Context, r plugin.Reader, v api.Version) (target, 
 	for _, tag := range v.Tags {
 		if i := slices.IndexFunc(branches, func(b plugin.Ref) bool { return b.Name == tag }); i >= 0 {
 			t := target{Branch: branches[i], Why: "its subject names it", Behind: -1}
-			t.Behind = behind(ctx, r, t.Branch, v.Base)
+			t.Behind = behind(t.Branch)
 			return t, branches, nil
 		}
 	}
@@ -58,33 +60,74 @@ func chooseTarget(ctx context.Context, r plugin.Reader, v api.Version) (target, 
 	}
 	if v.Base != "" {
 		for _, b := range order {
-			if n := behind(ctx, r, b, v.Base); n >= 0 {
+			if n := behind(b); n >= 0 {
 				return target{Branch: b, Why: "its base-commit is on it", Behind: n}, branches, nil
 			}
 		}
 	}
-	return target{Branch: order[0], Why: "the default branch", Behind: behind(ctx, r, order[0], v.Base)}, branches, nil
+	return target{Branch: order[0], Why: "the default branch", Behind: behind(order[0])}, branches, nil
 }
 
-// behind is how many commits b has had since base, -1 if base is not
-// among the last baseWalk of its history.
-func behind(ctx context.Context, r plugin.Reader, b plugin.Ref, base string) int {
+// maxBehinds is how many distances a behinds keeps, at most: past it, it
+// starts afresh.
+const maxBehinds = 4096
+
+// behinds keeps how many commits each branch tip is past a base-commit: a
+// commit's history does not change, so what is walked once is not walked
+// again, as a series' versions and targets are shown in turn.
+type behinds struct {
+	mu   sync.Mutex
+	dist map[behindKey]int
+}
+
+type behindKey struct {
+	repo      plugin.RepoID
+	tip, base string
+}
+
+// of is how many commits b, of the repository repo read with r, has had
+// since base, -1 if base is not among the last baseWalk of its history,
+// or that could not be read.
+func (c *behinds) of(ctx context.Context, repo plugin.RepoID, r plugin.Reader, b plugin.Ref, base string) int {
 	if base == "" {
 		return -1
 	}
-	it, err := r.Log(ctx, b.Hash)
+	k := behindKey{repo: repo, tip: b.Hash, base: base}
+	c.mu.Lock()
+	n, ok := c.dist[k]
+	c.mu.Unlock()
+	if ok {
+		return n
+	}
+	n, err := walkBehind(ctx, r, b.Hash, base)
 	if err != nil {
-		return -1
+		return -1 // not kept: it may be read the next time
+	}
+	c.mu.Lock()
+	if c.dist == nil || len(c.dist) >= maxBehinds {
+		c.dist = map[behindKey]int{}
+	}
+	c.dist[k] = n
+	c.mu.Unlock()
+	return n
+}
+
+// walkBehind is how many commits the history of tip has before base, -1
+// if base is not among its last baseWalk.
+func walkBehind(ctx context.Context, r plugin.Reader, tip, base string) (int, error) {
+	it, err := r.Log(ctx, tip)
+	if err != nil {
+		return 0, err
 	}
 	seen := 0
 	for seen < baseWalk {
 		commits, err := it.Next(ctx, 200)
 		if err != nil {
-			return -1
+			return 0, err
 		}
 		for _, c := range commits {
 			if strings.HasPrefix(c.Hash, base) || strings.HasPrefix(base, c.Hash) {
-				return seen
+				return seen, nil
 			}
 			seen++
 		}
@@ -92,7 +135,7 @@ func behind(ctx context.Context, r plugin.Reader, b plugin.Ref, base string) int
 			break
 		}
 	}
-	return -1
+	return -1, nil
 }
 
 // treeSource is the tree of a commit, for a series to apply to.

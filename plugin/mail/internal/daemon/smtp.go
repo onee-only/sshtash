@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/emersion/go-smtp"
 	bolt "go.etcd.io/bbolt"
@@ -45,8 +46,8 @@ func (d *Daemon) newSMTP(lmtp bool) *smtp.Server {
 	s.Domain = d.conf.Domain
 	s.MaxRecipients = maxRecipients
 	s.MaxMessageBytes = int64(d.conf.MaxSize)
-	s.ReadTimeout = timeDuration(d.conf.SMTP.Timeout)
-	s.WriteTimeout = timeDuration(d.conf.SMTP.Timeout)
+	s.ReadTimeout = time.Duration(d.conf.SMTP.Timeout)
+	s.WriteTimeout = time.Duration(d.conf.SMTP.Timeout)
 	s.EnableSMTPUTF8 = true
 	s.ErrorLog = discardLog{}
 	if !lmtp && d.tlsConfig != nil {
@@ -164,8 +165,8 @@ type limitListener struct {
 	open map[string]int
 }
 
-func limit(l net.Listener, max int) net.Listener {
-	return &limitListener{Listener: l, max: max, open: map[string]int{}}
+func limit(l net.Listener, perHost int) net.Listener {
+	return &limitListener{Listener: l, max: perHost, open: map[string]int{}}
 }
 
 func (l *limitListener) Accept() (net.Conn, error) {

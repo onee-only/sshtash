@@ -17,6 +17,7 @@ import (
 	"github.com/onee-only/sshtash/plugin"
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
 	"github.com/onee-only/sshtash/plugin/mail/internal/patch"
+	"github.com/onee-only/sshtash/plugin/remote"
 )
 
 // The filters of a list.
@@ -246,13 +247,14 @@ func (t *tab) update(msg tea.Msg) tea.Cmd {
 	return nil
 }
 
-// ask asks the daemon, out decoded from its answer.
-func (t *tab) ask(ctx context.Context, path string, q url.Values, out any) error {
+// ask asks the daemon, through c, of the tab's repository and as its
+// viewer, out decoded from its answer.
+func (t *tab) ask(c *remote.Client, path string, q url.Values, out any) error {
 	q.Set("repo", t.repo.Path)
 	if t.admin {
 		q.Set("admin", "1")
 	}
-	return t.m.client.JSON(ctx, http.MethodGet, path+"?"+q.Encode(), nil, out)
+	return c.JSON(t.ctx, http.MethodGet, path+"?"+q.Encode(), nil, out)
 }
 
 // load reads the list.
@@ -261,7 +263,7 @@ func (t *tab) load() tea.Cmd {
 	seq, kind := t.seq, t.kind
 	return func() tea.Msg {
 		var items []api.Summary
-		err := t.ask(t.ctx, api.PathThreads, url.Values{"kind": {string(kind)}}, &items)
+		err := t.ask(t.m.client, api.PathThreads, url.Values{"kind": {string(kind)}}, &items)
 		return listedMsg{seq: seq, items: items, err: err}
 	}
 }
@@ -325,7 +327,7 @@ func (t *tab) loadThread(fresh bool) tea.Cmd {
 	seq, num := o.seq, o.num
 	return func() tea.Msg {
 		var th api.Thread
-		err := t.ask(t.ctx, api.PathThread, url.Values{"num": {strconv.Itoa(num)}}, &th)
+		err := t.ask(t.m.client, api.PathThread, url.Values{"num": {strconv.Itoa(num)}}, &th)
 		if err != nil {
 			return threadMsg{seq: seq, num: num, err: err}
 		}
@@ -381,11 +383,7 @@ func (t *tab) loadSeries() tea.Cmd {
 	num := o.num
 	return func() tea.Msg {
 		var s api.Series
-		q := url.Values{"repo": {t.repo.Path}, "num": {strconv.Itoa(num)}, "version": {strconv.Itoa(v.N)}}
-		if t.admin {
-			q.Set("admin", "1")
-		}
-		err := t.m.big.JSON(t.ctx, http.MethodGet, api.PathVersion+"?"+q.Encode(), nil, &s)
+		err := t.ask(t.m.big, api.PathVersion, url.Values{"num": {strconv.Itoa(num)}, "version": {strconv.Itoa(v.N)}}, &s)
 		if err != nil {
 			return seriesMsg{num: num, n: v.N, err: err}
 		}
@@ -414,7 +412,8 @@ func (t *tab) apply() tea.Cmd {
 			msg.err = err
 			return msg
 		}
-		tg, branches, err := chooseTarget(t.ctx, r, v)
+		behind := func(b plugin.Ref) int { return t.m.behinds.of(t.ctx, t.repo.Path, r, b, v.Base) }
+		tg, branches, err := chooseTarget(t.ctx, r, v, behind)
 		msg.branches = branches
 		if err != nil {
 			msg.err = err
@@ -426,7 +425,7 @@ func (t *tab) apply() tea.Cmd {
 				msg.err = fmt.Errorf("%s is not a branch now", chosen)
 				return msg
 			}
-			tg = target{Branch: branches[i], Why: "chosen", Behind: behind(t.ctx, r, branches[i], v.Base)}
+			tg = target{Branch: branches[i], Why: "chosen", Behind: behind(branches[i])}
 		}
 		msg.target = tg
 		var patches []patch.Patch

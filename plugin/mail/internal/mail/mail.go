@@ -68,7 +68,14 @@ type Mail struct {
 	counts map[plugin.RepoID]api.Counts
 	// changes tells each repository's tabs of its events, to read again.
 	changes map[plugin.RepoID]*plugin.Signal
-	up      bool // the daemon answered last
+	// events counts the events followed, and told is each repository's
+	// count as its last event was: newer counts than a list of them asked
+	// for before it answers.
+	events uint64
+	told   map[plugin.RepoID]uint64
+
+	behinds behinds // how far branches are past series' bases
+	up      bool    // the daemon answered last
 }
 
 // New is the plugin, configured as defaults.
@@ -95,7 +102,7 @@ func (m *Mail) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 		return plugin.Hooks{}, err
 	}
 	m.host, m.sync = h, make(chan struct{}, 1)
-	m.counts, m.changes = map[plugin.RepoID]api.Counts{}, map[plugin.RepoID]*plugin.Signal{}
+	m.counts, m.changes, m.told = map[plugin.RepoID]api.Counts{}, map[plugin.RepoID]*plugin.Signal{}, map[plugin.RepoID]uint64{}
 	err = h.KV().View(func(b plugin.Bucket) error {
 		m.domain = string(b.Get(keyDomain))
 		cb, err := b.Bucket(bucketCounts)
@@ -196,17 +203,18 @@ func (m *Mail) putRepos(ctx context.Context) error {
 	for _, r := range list {
 		repos = append(repos, api.Repo{ID: r.Path, Name: r.Name, Public: !r.Private})
 	}
+	m.mu.Lock()
+	asked := m.events
+	m.mu.Unlock()
 	var out api.Repos
 	if err := m.client.JSON(ctx, http.MethodPut, api.PathRepos, repos, &out); err != nil {
 		return err
 	}
 	m.mu.Lock()
-	same := m.domain == out.Domain && maps.Equal(m.counts, out.Counts)
-	m.domain = out.Domain
-	m.counts = out.Counts
-	if m.counts == nil {
-		m.counts = map[plugin.RepoID]api.Counts{}
-	}
+	counts := newer(out.Counts, m.counts, m.told, asked)
+	out.Counts = counts
+	same := m.domain == out.Domain && maps.Equal(m.counts, counts)
+	m.domain, m.counts = out.Domain, counts
 	m.mu.Unlock()
 	if !same {
 		m.host.Relabel()
@@ -243,6 +251,20 @@ func (m *Mail) putRepos(ctx context.Context) error {
 	})
 }
 
+// newer is the counts listed, asked for as the asked'th event was
+// followed, but for those of a repository whose event since, as told
+// says, has: as now has them.
+func newer(listed, now map[plugin.RepoID]api.Counts, told map[plugin.RepoID]uint64, asked uint64) map[plugin.RepoID]api.Counts {
+	out := make(map[plugin.RepoID]api.Counts, len(listed))
+	for id, c := range listed {
+		if told[id] > asked {
+			c = now[id]
+		}
+		out[id] = c
+	}
+	return out
+}
+
 // follow follows the daemon's events: each repository's counts, and its
 // tabs told to read again.
 func (m *Mail) follow(ctx context.Context) error {
@@ -252,7 +274,8 @@ func (m *Mail) follow(ctx context.Context) error {
 			return e.Cursor, nil // not one this plugin knows: passed over
 		}
 		m.mu.Lock()
-		m.counts[ev.Repo] = ev.Counts
+		m.events++
+		m.counts[ev.Repo], m.told[ev.Repo] = ev.Counts, m.events
 		m.mu.Unlock()
 		m.signal(ev.Repo).Notify()
 		m.host.Relabel()

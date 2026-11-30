@@ -24,11 +24,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/emersion/go-smtp"
+
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
 	"github.com/onee-only/sshtash/plugin/remote"
 )
@@ -173,12 +173,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 	return first
 }
 
+// ignoreClosed is err, a server's, unless it is of the server, or its
+// listener, being closed.
 func ignoreClosed(err error) error {
-	if err == nil || errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) ||
-		strings.Contains(err.Error(), "use of closed network connection") {
+	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, smtp.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
 		return nil
 	}
 	return err
 }
-
-func timeDuration(d plugin.Duration) time.Duration { return time.Duration(d) }
