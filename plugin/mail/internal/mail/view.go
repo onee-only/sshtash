@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
+	"github.com/onee-only/sshtash/plugin/text"
 )
 
 // view draws the tab: the list, or the thread open.
@@ -60,7 +61,7 @@ func (t *tab) listLines() []string {
 	case !t.listed && t.listErr == nil:
 		return append(lines, th.Note.Render("Loading…"))
 	case t.listErr != nil:
-		return append(lines, th.Delete.Render("sshtash-mail did not answer: "+firstLine(t.listErr.Error())))
+		return append(lines, th.Delete.Render("sshtash-mail did not answer: "+text.FirstLine(t.listErr.Error())))
 	case len(items) == 0:
 		what := map[int]string{showOpen: "No open ", showClosed: "No closed ", showAll: "No "}[t.filter]
 		kind := "issues"
@@ -128,7 +129,7 @@ func (t *tab) row(s api.Summary, selected bool, now time.Time) string {
 		title = fmt.Sprintf("[v%d] %s", s.Versions, title)
 	}
 	var tail []string
-	tail = append(tail, s.Author.String(), ago(now, s.Updated))
+	tail = append(tail, s.Author.String(), text.Ago(now, s.Updated))
 	if s.State == api.Closed {
 		tail = append(tail, "closed")
 	}
@@ -163,7 +164,7 @@ func (t *tab) threadLines() []string {
 	case o.loading:
 		return []string{th.Note.Render("Loading…")}
 	case o.err != nil:
-		return []string{th.Delete.Render("Could not read #" + fmt.Sprint(o.num) + ": " + firstLine(o.err.Error()))}
+		return []string{th.Delete.Render("Could not read #" + fmt.Sprint(o.num) + ": " + text.FirstLine(o.err.Error()))}
 	case o.t == nil:
 		return nil
 	}
@@ -174,7 +175,7 @@ func (t *tab) threadLines() []string {
 	if tt.State == api.Closed {
 		state = th.Delete.Render("closed")
 	}
-	info := state + th.Note.Render(fmt.Sprintf(" · %s · opened %s by %s", tt.Kind, ago(now, tt.Opened), person(tt.Author)))
+	info := state + th.Note.Render(fmt.Sprintf(" · %s · opened %s by %s", tt.Kind, text.Ago(now, tt.Opened), person(tt.Author)))
 	if tt.Hidden != "" {
 		info += " " + th.Delete.Render("[hidden: "+string(tt.Hidden)+"]")
 	}
@@ -208,7 +209,7 @@ func person(p api.Person) string {
 // messageLines is a message: who sent it and when, and its text.
 func (t *tab) messageLines(m api.Message, now time.Time) []string {
 	th := t.theme
-	head := th.Subject.Render(m.From.String()) + th.Note.Render(" · "+ago(now, m.Date))
+	head := th.Subject.Render(m.From.String()) + th.Note.Render(" · "+text.Ago(now, m.Date))
 	switch {
 	case m.Admin:
 		head += " " + th.Add.Render("admin")
@@ -262,14 +263,14 @@ func (t *tab) seriesLines() []string {
 	case s == nil || (s.s == nil && s.err == nil):
 		return append(lines, th.Note.Render("Reading the patches…"))
 	case s.err != nil:
-		return append(lines, th.Delete.Render("Could not read the patches: "+firstLine(s.err.Error())))
+		return append(lines, th.Delete.Render("Could not read the patches: "+text.FirstLine(s.err.Error())))
 	}
 	a := s.applied
 	switch {
 	case a == nil || a.working:
 		lines = append(lines, th.Note.Render("Applying…"))
 	case a.err != nil:
-		lines = append(lines, th.Delete.Render("Could not apply it: "+firstLine(a.err.Error())))
+		lines = append(lines, th.Delete.Render("Could not apply it: "+text.FirstLine(a.err.Error())))
 	default:
 		tg := a.target
 		line := th.Note.Render("Target ") + th.Subject.Render(tg.Branch.Name) + " " + th.Hash.Render(short(tg.Branch.Hash)) +
@@ -369,26 +370,4 @@ func (t *tab) pickLines() []string {
 		lines = append(lines, marker+b.Name+" "+th.Hash.Render(short(b.Hash)))
 	}
 	return lines
-}
-
-func firstLine(s string) string {
-	first, _, _ := strings.Cut(s, "\n")
-	return first
-}
-
-func ago(now, t time.Time) string {
-	d := now.Sub(t)
-	switch {
-	case t.IsZero():
-		return "—"
-	case d < time.Minute:
-		return "just now"
-	case d < time.Hour:
-		return fmt.Sprintf("%dm ago", int(d.Minutes()))
-	case d < 48*time.Hour:
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
-	case d < 60*24*time.Hour:
-		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
-	}
-	return t.Format("2006-01-02")
 }

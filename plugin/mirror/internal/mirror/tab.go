@@ -15,6 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/text"
 )
 
 // checkTimeout is how long a remote is given to answer a check.
@@ -327,15 +328,15 @@ func (t *tab) row(b *strings.Builder, i int, url, cred, mode string, st State) {
 	case st.LastTry.IsZero():
 		status = th.Note.Render("Not synced yet.")
 	case st.failing():
-		status = th.Delete.Render("Failed " + ago(now, st.LastTry) + ": " + firstLine(st.Err))
+		status = th.Delete.Render("Failed " + text.Ago(now, st.LastTry) + ": " + text.FirstLine(st.Err))
 		if !st.LastOK.IsZero() {
-			status += th.Note.Render(" (last synced " + ago(now, st.LastOK) + ")")
+			status += th.Note.Render(" (last synced " + text.Ago(now, st.LastOK) + ")")
 		}
 		if !st.NextTry.IsZero() {
 			status += th.Note.Render("; tried again " + until(now, st.NextTry))
 		}
 	default:
-		status = th.Add.Render("Synced " + ago(now, st.LastOK))
+		status = th.Add.Render("Synced " + text.Ago(now, st.LastOK))
 		if st.Note != "" {
 			status += th.Note.Render(": " + st.Note)
 		}
@@ -349,24 +350,6 @@ func (t *tab) row(b *strings.Builder, i int, url, cred, mode string, st State) {
 	if p, ok := t.pending[st.Unknown]; ok && st.Unknown != "" {
 		b.WriteString("    " + th.Note.Render(fmt.Sprintf("%s offers the key %s: t trusts it, if it is the host's.", p.Host, p.Fingerprint)) + "\n")
 	}
-}
-
-func firstLine(s string) string {
-	first, _, _ := strings.Cut(s, "\n")
-	return first
-}
-
-func ago(now, t time.Time) string {
-	d := now.Sub(t)
-	switch {
-	case d < time.Minute:
-		return "just now"
-	case d < time.Hour:
-		return fmt.Sprintf("%dm ago", int(d.Minutes()))
-	case d < 48*time.Hour:
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
-	}
-	return t.Format("2006-01-02")
 }
 
 func until(now, t time.Time) string {
@@ -716,7 +699,7 @@ func (f *form) view(b *strings.Builder, th plugin.Theme) {
 			line(th.Delete.Render(fmt.Sprintf("%s is an unknown host, with the key %s.", unknown.Host, unknown.Fingerprint)))
 			line(th.Note.Render("ctrl+t trusts it and checks again; nothing is saved until then."))
 		case r.err != nil:
-			line(th.Delete.Render("The remote did not answer: " + firstLine(r.err.Error())))
+			line(th.Delete.Render("The remote did not answer: " + text.FirstLine(r.err.Error())))
 			line(th.Note.Render("A mirror of a remote that does not answer is not saved: enter checks again."))
 		case f.pull && r.remote == 0:
 			line(th.Note.Render("The remote is empty: nothing is fetched until it has branches or tags."))
