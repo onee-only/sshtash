@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -190,12 +191,14 @@ func orderTime(r Repo, by OrderBy) time.Time {
 	return r.LastUpdate
 }
 
-// Get returns the repository with the given name, or ErrNotFound.
+// Get returns the repository with the given name, or, if there is none,
+// the one whose name it is in another case, if one alone is; else
+// ErrNotFound.
 func (s *BoltStore) Get(_ context.Context, name string) (Repo, error) {
 	var r Repo
 	err := s.db.View(func(tx *bolt.Tx) error {
 		var err error
-		r, err = get(tx, name)
+		r, err = lookup(tx, name)
 		return err
 	})
 	return r, err
@@ -217,30 +220,30 @@ func (s *BoltStore) GetByPath(_ context.Context, path string) (Repo, error) {
 }
 
 // Create adds repo, with its index entries, or returns ErrExists if its Name
-// is taken.
+// is taken, in any case.
 func (s *BoltStore) Create(_ context.Context, repo Repo) error {
 	if repo.Name == "" {
 		return errNoName
 	}
 	return s.db.Update(func(tx *bolt.Tx) error {
-		if tx.Bucket(bucketRepos).Get([]byte(repo.Name)) != nil {
+		if taken(tx, repo.Name, "") {
 			return ErrExists
 		}
 		return put(tx, repo)
 	})
 }
 
-// Modify changes the repository named name as change says, in one
-// transaction: what change is given is the record as it is, and nothing
-// else changes it before what change returns is written. Its old record and
-// index entries go, and the new ones are written, under a new name if
-// change renames it. It returns ErrNotFound if there is no such
-// repository, ErrExists if the new name is taken, and change's error,
-// changing nothing, if it fails.
+// Modify changes the repository named name (as Get finds it) as change
+// says, in one transaction: what change is given is the record as it is,
+// and nothing else changes it before what change returns is written. Its
+// old record and index entries go, and the new ones are written, under a
+// new name if change renames it. It returns ErrNotFound if there is no
+// such repository, ErrExists if the new name is another's, in any case,
+// and change's error, changing nothing, if it fails.
 func (s *BoltStore) Modify(_ context.Context, name string, change func(Repo) (Repo, error)) (Repo, error) {
 	var repo Repo
 	err := s.db.Update(func(tx *bolt.Tx) error {
-		prev, err := get(tx, name)
+		prev, err := lookup(tx, name)
 		if err != nil {
 			return err
 		}
@@ -250,7 +253,7 @@ func (s *BoltStore) Modify(_ context.Context, name string, change func(Repo) (Re
 		if repo.Name == "" {
 			return errNoName
 		}
-		if repo.Name != name && tx.Bucket(bucketRepos).Get([]byte(repo.Name)) != nil {
+		if repo.Name != prev.Name && taken(tx, repo.Name, prev.Name) {
 			return ErrExists
 		}
 		if err := remove(tx, prev); err != nil {
@@ -264,10 +267,11 @@ func (s *BoltStore) Modify(_ context.Context, name string, change func(Repo) (Re
 	return repo, nil
 }
 
-// Delete removes the repository with the given name and its index entries.
+// Delete removes the repository with the given name (as Get finds it) and
+// its index entries.
 func (s *BoltStore) Delete(_ context.Context, name string) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
-		r, err := get(tx, name)
+		r, err := lookup(tx, name)
 		if err != nil {
 			return err
 		}
@@ -289,6 +293,42 @@ func get(tx *bolt.Tx, name string) (Repo, error) {
 		return Repo{}, fmt.Errorf("metadata: decode %q: %w", name, err)
 	}
 	return r, nil
+}
+
+// lookup reads the repository named name in tx, or else the one whose name
+// it is in another case, if one alone is (there may be more, named by an
+// older sshtash); else it returns ErrNotFound.
+func lookup(tx *bolt.Tx, name string) (Repo, error) {
+	r, err := get(tx, name)
+	if !errors.Is(err, ErrNotFound) {
+		return r, err
+	}
+	var found []byte
+	c := tx.Bucket(bucketRepos).Cursor()
+	for k, _ := c.First(); k != nil; k, _ = c.Next() {
+		if strings.EqualFold(string(k), name) {
+			if found != nil {
+				return Repo{}, ErrNotFound
+			}
+			found = k
+		}
+	}
+	if found == nil {
+		return Repo{}, ErrNotFound
+	}
+	return get(tx, string(found))
+}
+
+// taken reports whether a repository but the one named but has name, in
+// any case.
+func taken(tx *bolt.Tx, name, but string) bool {
+	c := tx.Bucket(bucketRepos).Cursor()
+	for k, _ := c.First(); k != nil; k, _ = c.Next() {
+		if string(k) != but && strings.EqualFold(string(k), name) {
+			return true
+		}
+	}
+	return false
 }
 
 // put writes repo's record and its index entries in tx.

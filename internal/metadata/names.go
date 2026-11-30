@@ -27,7 +27,10 @@ const (
 // ending in ".git". So a name is the path of its clone address as written,
 // which reads back as the same name: one part, nothing that path.Clean
 // would change, and no ".git" that the address's own suffix could be
-// mistaken for.
+// mistaken for. Nor does it start with "git-", in any case: an SSH command
+// that does is a git command's, so a repository named so could not be
+// opened by its name. (That two names differ in case alone is the
+// catalog's to refuse: see Store.Create.)
 func ValidateName(name string) error {
 	switch {
 	case name == "":
@@ -46,8 +49,12 @@ func ValidateName(name string) error {
 			return fmt.Errorf("%w: a name is letters, digits, '.', '_' and '-', not %q", ErrInvalid, c)
 		}
 	}
-	if strings.HasSuffix(strings.ToLower(name), ".git") {
+	lower := strings.ToLower(name)
+	if strings.HasSuffix(lower, ".git") {
 		return fmt.Errorf("%w: a name does not end in .git", ErrInvalid)
+	}
+	if strings.HasPrefix(lower, "git-") {
+		return fmt.Errorf("%w: a name does not start with git-", ErrInvalid)
 	}
 	return nil
 }

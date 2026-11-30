@@ -510,3 +510,56 @@ func TestBoltPathIndexMade(t *testing.T) {
 		t.Errorf("GetByPath = %+v, %v", r, err)
 	}
 }
+
+// TestBoltNamesFoldCase checks a name is one in every case: a repository is
+// found by it in another case, and no other may take it so; but where an
+// older sshtash let two differ in case alone, each is found only as it is
+// written.
+func TestBoltNamesFoldCase(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+	if err := store.Create(ctx, Repo{Name: "Widget", Path: "w.git"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.Get(ctx, "wIDGET"); err != nil || got.Name != "Widget" {
+		t.Errorf("Get(wIDGET) = %+v, %v; want Widget", got, err)
+	}
+	if err := store.Create(ctx, Repo{Name: "widget", Path: "w2.git"}); !errors.Is(err, ErrExists) {
+		t.Errorf("Create(widget) err = %v, want ErrExists", err)
+	}
+	if err := store.Create(ctx, Repo{Name: "other", Path: "o.git"}); err != nil {
+		t.Fatal(err)
+	}
+	rename := func(to string) func(Repo) (Repo, error) {
+		return func(r Repo) (Repo, error) { r.Name = to; return r, nil }
+	}
+	if _, err := store.Modify(ctx, "other", rename("WIDGET")); !errors.Is(err, ErrExists) {
+		t.Errorf("renaming other to WIDGET err = %v, want ErrExists", err)
+	}
+	// Its own name in another case is its to take.
+	if got, err := store.Modify(ctx, "widget", rename("widget")); err != nil || got.Name != "widget" {
+		t.Errorf("renaming Widget to widget = %+v, %v", got, err)
+	}
+	if err := store.Delete(ctx, "OTHER"); err != nil {
+		t.Errorf("Delete(OTHER): %v", err)
+	}
+
+	// Two an older sshtash let in.
+	err := store.db.Update(func(tx *bolt.Tx) error {
+		if err := put(tx, Repo{Name: "Twin", Path: "t1.git"}); err != nil {
+			return err
+		}
+		return put(tx, Repo{Name: "twin", Path: "t2.git"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Twin", "twin"} {
+		if got, err := store.Get(ctx, name); err != nil || got.Name != name {
+			t.Errorf("Get(%s) = %+v, %v", name, got, err)
+		}
+	}
+	if _, err := store.Get(ctx, "TWIN"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Get(TWIN) err = %v, want ErrNotFound: it could be either", err)
+	}
+}

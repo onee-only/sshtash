@@ -15,6 +15,7 @@ package metadata
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -122,23 +123,25 @@ type Store interface {
 	// List returns repositories from the catalog ordered and paginated
 	// according to opts.
 	List(ctx context.Context, opts ListOptions) ([]Repo, error)
-	// Get returns the repository with the given name, or ErrNotFound.
+	// Get returns the repository with the given name, or, if there is
+	// none, the one whose name it is in another case, if one alone is;
+	// else ErrNotFound.
 	Get(ctx context.Context, name string) (Repo, error)
 	// GetByPath returns the repository stored at path (its Path), or
 	// ErrNotFound.
 	GetByPath(ctx context.Context, path string) (Repo, error)
 	// Create adds repo to the catalog, or returns ErrExists if its Name is
-	// taken.
+	// taken, in any case: names differing in case alone are one.
 	Create(ctx context.Context, repo Repo) error
-	// Modify changes the repository named name to what change makes of
-	// it, which may rename it, and returns what it became. Nothing else
+	// Modify changes the repository named name (as Get finds it) to what
+	// change makes of it, which may rename it, and returns what it became. Nothing else
 	// changes the repository between change being given it and what change
 	// returns being written. It returns ErrNotFound if there is no such
 	// repository, ErrExists if it is renamed to a name another repository
-	// has, and change's error if it fails, changing nothing.
+	// has, in any case, and change's error if it fails, changing nothing.
 	Modify(ctx context.Context, name string, change func(Repo) (Repo, error)) (Repo, error)
-	// Delete removes the repository with the given name. Deleting a name that
-	// does not exist returns ErrNotFound.
+	// Delete removes the repository with the given name (as Get finds it).
+	// Deleting a name that does not exist returns ErrNotFound.
 	Delete(ctx context.Context, name string) error
 }
 
@@ -159,20 +162,21 @@ func (s *Service) List(ctx context.Context, opts ListOptions) ([]Repo, error) {
 	return s.store.List(ctx, opts)
 }
 
-// Get returns a single repository's metadata by name, or ErrNotFound.
+// Get returns a single repository's metadata by name, in any case (see
+// Store.Get), or ErrNotFound.
 func (s *Service) Get(ctx context.Context, name string) (Repo, error) {
 	return s.store.Get(ctx, name)
 }
 
-// Create adds repo to the catalog. Its name and description must be valid
-// (ValidateName, ValidateDescription; else an error wrapping ErrInvalid), and
 // GetByPath returns the repository stored at path, or ErrNotFound: Path
 // stays as a repository is renamed.
 func (s *Service) GetByPath(ctx context.Context, path string) (Repo, error) {
 	return s.store.GetByPath(ctx, path)
 }
 
-// its name free (else ErrExists).
+// Create adds repo to the catalog. Its name and description must be valid
+// (ValidateName, ValidateDescription; else an error wrapping ErrInvalid), and
+// its name free, in any case (else ErrExists).
 func (s *Service) Create(ctx context.Context, repo Repo) error {
 	if err := validate(repo); err != nil {
 		return err
@@ -184,16 +188,53 @@ func (s *Service) Create(ctx context.Context, repo Repo) error {
 // once (see Store.Modify), and returns what it became: change is given the
 // repository as it is, so what it leaves alone stays as it is, whoever
 // changed it last. The new name and description must be valid (else an
-// error wrapping ErrInvalid), and a new name free (else ErrExists); a
-// missing repository is ErrNotFound.
+// error wrapping ErrInvalid), and a new name free, in any case (else
+// ErrExists); a missing repository is ErrNotFound. A name an older sshtash
+// took, which ValidateName would not now, may be kept: it is only checked
+// if it changes.
 func (s *Service) Modify(ctx context.Context, name string, change func(Repo) (Repo, error)) (Repo, error) {
-	return s.store.Modify(ctx, name, func(r Repo) (Repo, error) {
-		r, err := change(r)
+	return s.store.Modify(ctx, name, func(prev Repo) (Repo, error) {
+		r, err := change(prev)
 		if err != nil {
 			return Repo{}, err
 		}
-		return r, validate(r)
+		if r.Name != prev.Name {
+			if err := ValidateName(r.Name); err != nil {
+				return Repo{}, err
+			}
+		}
+		return r, ValidateDescription(r.Description)
 	})
+}
+
+// Misnamed is the repositories named as the catalog would not now take, by
+// an older sshtash: those whose names ValidateName refuses (invalid), and
+// those whose names differ in case alone (clashing), which are found by
+// their names only as written. Every list is sorted.
+func (s *Service) Misnamed(ctx context.Context) (invalid []string, clashing [][]string, err error) {
+	repos, err := s.store.List(ctx, ListOptions{})
+	if err != nil {
+		return nil, nil, err
+	}
+	slices.SortFunc(repos, func(a, b Repo) int { return strings.Compare(a.Name, b.Name) })
+	folded := map[string][]string{}
+	var keys []string
+	for _, r := range repos {
+		if ValidateName(r.Name) != nil {
+			invalid = append(invalid, r.Name)
+		}
+		k := strings.ToLower(r.Name)
+		if folded[k] == nil {
+			keys = append(keys, k)
+		}
+		folded[k] = append(folded[k], r.Name)
+	}
+	for _, k := range keys {
+		if len(folded[k]) > 1 {
+			clashing = append(clashing, folded[k])
+		}
+	}
+	return invalid, clashing, nil
 }
 
 // Delete removes the repository named name from the catalog, or returns

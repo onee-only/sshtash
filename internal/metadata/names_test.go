@@ -11,7 +11,7 @@ import (
 )
 
 func TestValidateName(t *testing.T) {
-	valid := []string{"a", "project", "my-repo", "my_repo", "v1.2", "_private", "A9", "x.github", "a.git.b", strings.Repeat("a", MaxNameLength)}
+	valid := []string{"a", "project", "my-repo", "my_repo", "v1.2", "_private", "A9", "x.github", "a.git.b", "git", "gitx", "my-git-", strings.Repeat("a", MaxNameLength)}
 	for _, name := range valid {
 		if err := ValidateName(name); err != nil {
 			t.Errorf("ValidateName(%q) = %v, want nil", name, err)
@@ -23,7 +23,7 @@ func TestValidateName(t *testing.T) {
 	}
 	invalid := []string{
 		"", "/a", "a/", "team/project", "a/b/c", ".", "..", "a/../b", ".hidden", "-flag",
-		"a.git", "a.GIT", "with space", "tab\tname", "new\nline", "a\\b", "é", "a:b", "a~b",
+		"a.git", "a.GIT", "with space", "tab\tname", "new\nline", "a\\b", "é", "a:b", "a~b", "git-foo", "GIT-foo", "Git-",
 		strings.Repeat("a", MaxNameLength+1),
 	}
 	for _, name := range invalid {

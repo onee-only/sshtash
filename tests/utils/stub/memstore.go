@@ -6,6 +6,7 @@ package stub
 import (
 	"context"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -113,17 +114,42 @@ func (m *memStore) GetByPath(ctx context.Context, path string) (metadata.Repo, e
 func (m *memStore) Get(_ context.Context, name string) (metadata.Repo, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	r, ok := m.repos[name]
-	if !ok {
+	return m.lookup(name)
+}
+
+// lookup is the repository named name, or else the one whose name it is
+// in another case, if one alone is, as BoltStore finds it.
+func (m *memStore) lookup(name string) (metadata.Repo, error) {
+	if r, ok := m.repos[name]; ok {
+		return r, nil
+	}
+	var found []metadata.Repo
+	for k, r := range m.repos {
+		if strings.EqualFold(k, name) {
+			found = append(found, r)
+		}
+	}
+	if len(found) != 1 {
 		return metadata.Repo{}, metadata.ErrNotFound
 	}
-	return r, nil
+	return found[0], nil
+}
+
+// taken reports whether a repository but the one named but has name, in
+// any case.
+func (m *memStore) taken(name, but string) bool {
+	for k := range m.repos {
+		if k != but && strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *memStore) Create(_ context.Context, repo metadata.Repo) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.repos[repo.Name]; ok {
+	if m.taken(repo.Name, "") {
 		return metadata.ErrExists
 	}
 	m.repos[repo.Name] = repo
@@ -133,18 +159,18 @@ func (m *memStore) Create(_ context.Context, repo metadata.Repo) error {
 func (m *memStore) Modify(_ context.Context, name string, change func(metadata.Repo) (metadata.Repo, error)) (metadata.Repo, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	prev, ok := m.repos[name]
-	if !ok {
-		return metadata.Repo{}, metadata.ErrNotFound
+	prev, err := m.lookup(name)
+	if err != nil {
+		return metadata.Repo{}, err
 	}
 	repo, err := change(prev)
 	if err != nil {
 		return metadata.Repo{}, err
 	}
-	if _, ok := m.repos[repo.Name]; ok && repo.Name != name {
+	if repo.Name != prev.Name && m.taken(repo.Name, prev.Name) {
 		return metadata.Repo{}, metadata.ErrExists
 	}
-	delete(m.repos, name)
+	delete(m.repos, prev.Name)
 	m.repos[repo.Name] = repo
 	return repo, nil
 }
@@ -152,9 +178,10 @@ func (m *memStore) Modify(_ context.Context, name string, change func(metadata.R
 func (m *memStore) Delete(_ context.Context, name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.repos[name]; !ok {
-		return metadata.ErrNotFound
+	r, err := m.lookup(name)
+	if err != nil {
+		return err
 	}
-	delete(m.repos, name)
+	delete(m.repos, r.Name)
 	return nil
 }

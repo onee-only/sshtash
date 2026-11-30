@@ -114,6 +114,19 @@ func run(ctx context.Context, cfg config.Config, dir string) error {
 			"data", cfg.Storage.Data, "paths", orphans)
 	}
 
+	if invalid, clashing, err := svc.Misnamed(ctx); err != nil {
+		log.Warn("Could not check the repositories' names", "error", err)
+	} else {
+		if len(invalid) > 0 {
+			log.Warn("Repositories named as no new one may be, by an older sshtash: they work, but are best renamed",
+				"names", invalid)
+		}
+		for _, names := range clashing {
+			log.Warn("Repositories whose names differ in case alone: each is found only by its name as written; they are best renamed",
+				"names", names)
+		}
+	}
+
 	policy, err := cfg.Access.Policy()
 	if err != nil {
 		return err

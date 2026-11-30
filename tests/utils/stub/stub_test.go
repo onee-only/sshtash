@@ -147,6 +147,28 @@ func TestMemStoreWrites(t *testing.T) {
 	}
 }
 
+// TestMemStoreFoldsCase checks a name is one in every case, as in
+// BoltStore: found by it, and taken by it.
+func TestMemStoreFoldsCase(t *testing.T) {
+	ctx := context.Background()
+	m := newMemStore()
+	if err := m.Create(ctx, metadata.Repo{Name: "Widget"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := m.Get(ctx, "widget"); err != nil || got.Name != "Widget" {
+		t.Errorf("Get(widget) = %+v, %v", got, err)
+	}
+	if err := m.Create(ctx, metadata.Repo{Name: "WIDGET"}); !errors.Is(err, metadata.ErrExists) {
+		t.Errorf("Create(WIDGET) err = %v, want ErrExists", err)
+	}
+	if err := replace(ctx, m, "widget", metadata.Repo{Name: "widget"}); err != nil {
+		t.Errorf("renaming Widget to widget: %v", err)
+	}
+	if err := m.Delete(ctx, "WIDGET"); err != nil {
+		t.Errorf("Delete(WIDGET): %v", err)
+	}
+}
+
 // replace has s modify the repository named name to be r, whatever it was.
 func replace(ctx context.Context, s metadata.Store, name string, r metadata.Repo) error {
 	_, err := s.Modify(ctx, name, func(metadata.Repo) (metadata.Repo, error) { return r, nil })

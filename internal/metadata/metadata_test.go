@@ -6,6 +6,7 @@ package metadata
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -183,6 +184,42 @@ func TestServiceWrites(t *testing.T) {
 	}
 	if err := svc.Delete(ctx, "team-gamma"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Delete again err = %v, want ErrNotFound", err)
+	}
+}
+
+// TestServiceKeepsOldNames checks a name an older sshtash took, which no
+// new repository may have, stays as its description changes, but is not
+// taken anew.
+func TestServiceKeepsOldNames(t *testing.T) {
+	ctx := context.Background()
+	store := newMemStore(Repo{Name: "git-old"})
+	svc := NewService(store)
+	if _, err := svc.Modify(ctx, "git-old", func(r Repo) (Repo, error) { r.Description = "kept"; return r, nil }); err != nil {
+		t.Errorf("redescribing git-old: %v", err)
+	}
+	if _, err := svc.Modify(ctx, "git-old", func(r Repo) (Repo, error) { r.Name = "git-new"; return r, nil }); !errors.Is(err, ErrInvalid) {
+		t.Errorf("renaming git-old to git-new err = %v, want ErrInvalid", err)
+	}
+	if err := svc.Create(ctx, Repo{Name: "git-new"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("Create(git-new) err = %v, want ErrInvalid", err)
+	}
+}
+
+func TestServiceMisnamed(t *testing.T) {
+	svc := NewService(newMemStore(
+		Repo{Name: "fine"}, Repo{Name: "git-x"}, Repo{Name: "Twin"}, Repo{Name: "twin"},
+		Repo{Name: "TWIN"}, Repo{Name: "a"}, Repo{Name: "A"},
+	))
+	invalid, clashing, err := svc.Misnamed(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(invalid, []string{"git-x"}) {
+		t.Errorf("invalid = %v, want [git-x]", invalid)
+	}
+	want := [][]string{{"A", "a"}, {"TWIN", "Twin", "twin"}}
+	if !slices.EqualFunc(clashing, want, slices.Equal) {
+		t.Errorf("clashing = %v, want %v", clashing, want)
 	}
 }
 
