@@ -17,9 +17,6 @@ import (
 	"github.com/onee-only/sshtash/plugin"
 )
 
-// refreshEvery is how often the tab reads how the mirrors went.
-const refreshEvery = 2 * time.Second
-
 // checkTimeout is how long a remote is given to answer a check.
 const checkTimeout = 30 * time.Second
 
@@ -30,7 +27,7 @@ func (m *Mirror) tabs(ctx context.Context, tc plugin.TabContext) []plugin.Tab {
 		return nil
 	}
 	t := &tab{m: m, ctx: ctx, repo: tc.Repo, theme: tc.Theme}
-	t.reload()
+	t.reload() // shown at once; read again as it starts waiting (Init)
 	return []plugin.Tab{t.value()}
 }
 
@@ -58,11 +55,11 @@ type Tab struct{ t tab }
 
 func (t *tab) value() Tab { return Tab{t: *t} }
 
-type tickMsg struct{}
+// changedMsg: the mirrors changed, or may have (see plugin.Signal).
+type changedMsg struct{}
 
-func tick() tea.Cmd { return tea.Tick(refreshEvery, func(time.Time) tea.Msg { return tickMsg{} }) }
-
-func (v Tab) Init() tea.Cmd { return tick() }
+// Init has the tab read, and wait for changes, as for a change.
+func (v Tab) Init() tea.Cmd { return func() tea.Msg { return changedMsg{} } }
 func (v Tab) Title() string { return "Mirror" }
 func (v Tab) SetSize(width, height int) plugin.Tab {
 	v.t.width, v.t.height = width, height
@@ -81,9 +78,10 @@ func (v Tab) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	switch msg := msg.(type) {
-	case tickMsg:
+	case changedMsg:
+		// Waiting first, then reading: no change is missed.
+		cmd = t.m.store.changed.Wait(t.ctx, changedMsg{})
 		t.reload()
-		cmd = tick()
 	case checkedMsg:
 		if t.form != nil && msg.seq == t.form.seq {
 			t.form.checked(msg)
@@ -140,9 +138,8 @@ func (t *tab) listKey(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		var err error
-		var cmd tea.Cmd
 		if j.push == "" {
-			err, cmd = t.m.store.removePull(j.id), relabel // no mirror now
+			err = t.m.store.removePull(j.id)
 		} else {
 			err = t.m.store.removePush(j.id, j.push)
 		}
@@ -151,7 +148,7 @@ func (t *tab) listKey(msg tea.KeyPressMsg) tea.Cmd {
 			t.note = "Could not remove it: " + err.Error()
 		}
 		t.reload()
-		return cmd
+		return nil
 	}
 	t.note = ""
 	j, _, cred, st, ok := t.selected()
@@ -595,14 +592,8 @@ func (f *form) enter() tea.Cmd {
 	}
 	t.reload()
 	t.cursor = map[bool]int{true: 0, false: len(t.ms.Pushes)}[f.pull]
-	if f.pull {
-		return relabel // a mirror of another
-	}
 	return nil
 }
-
-// relabel has the screen say anew what the repository is a mirror of.
-func relabel() tea.Msg { return plugin.RelabelMsg{} }
 
 // check asks the remote what it has, and counts this repository's.
 func (f *form) check() tea.Cmd {

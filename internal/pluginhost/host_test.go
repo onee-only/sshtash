@@ -6,6 +6,7 @@ package pluginhost_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -239,7 +240,8 @@ func TestStopTimesOut(t *testing.T) {
 
 // TestChanged checks a plugin is told of every repository as it starts,
 // then of those changed, each once however often it was told before its
-// call, and that a panic in one call does not stop the next.
+// call, with what each time said together, and that a panic in one call
+// does not stop the next.
 func TestChanged(t *testing.T) {
 	w := newWorld(t)
 	one, two := w.create(t, "one"), w.create(t, "two")
@@ -247,13 +249,13 @@ func TestChanged(t *testing.T) {
 	var told []string
 	block := make(chan struct{})
 	p := &fake{start: func(context.Context, plugin.Host) (plugin.Hooks, error) {
-		return plugin.Hooks{Changed: func(_ context.Context, id plugin.RepoID) {
+		return plugin.Hooks{Changed: func(_ context.Context, id plugin.RepoID, what plugin.Changes) {
 			if id == "block" {
 				<-block
 				return
 			}
 			mu.Lock()
-			told = append(told, id)
+			told = append(told, fmt.Sprintf("%s:%d", id, what))
 			mu.Unlock()
 			if id == "panics" {
 				panic("oops")
@@ -262,19 +264,21 @@ func TestChanged(t *testing.T) {
 	}}
 	h := start(t, w, map[string]any{"a": map[string]any{}}, manifest("a", p))
 	settle(t, h)
-	if want := []string{one.Path, two.Path}; !slices.Equal(told, want) {
+	anything := fmt.Sprintf(":%d", plugin.ChangedAny)
+	if want := []string{one.Path + anything, two.Path + anything}; !slices.Equal(told, want) {
 		t.Errorf("told at start %v, want %v", told, want)
 	}
 
 	told = nil
-	h.Changed("block") // holds the calls up while the rest is told
-	h.Changed("x")
-	h.Changed("panics")
-	h.Changed("x")
-	h.Changed("y")
+	h.Changed("block", plugin.ChangedRefs) // holds the calls up while the rest is told
+	h.Changed("x", plugin.ChangedRefs)
+	h.Changed("panics", plugin.ChangedCatalog)
+	h.Changed("x", plugin.ChangedCatalog) // merged with the first: both
+	h.Changed("y", plugin.ChangedRefs)
 	close(block)
 	settle(t, h)
-	if want := []string{"x", "panics", "y"}; !slices.Equal(told, want) {
+	refs, catalog := fmt.Sprintf(":%d", plugin.ChangedRefs), fmt.Sprintf(":%d", plugin.ChangedCatalog)
+	if want := []string{"x" + anything, "panics" + catalog, "y" + refs}; !slices.Equal(told, want) {
 		t.Errorf("told %v, want %v", told, want)
 	}
 }
@@ -454,7 +458,7 @@ func TestNone(t *testing.T) {
 		t.Error("started a plugin without a table")
 		return plugin.Hooks{}, nil
 	}}))
-	h.Changed("x")
+	h.Changed("x", plugin.ChangedAny)
 	if err := h.PreReceive(t.Context(), metadata.Repo{}, git.RefUpdate{}); err != nil {
 		t.Error(err)
 	}
@@ -475,7 +479,7 @@ func TestFetchFailed(t *testing.T) {
 	var told []string
 	p := &fake{start: func(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 		host = h
-		return plugin.Hooks{Changed: func(_ context.Context, id plugin.RepoID) { told = append(told, id) }}, nil
+		return plugin.Hooks{Changed: func(_ context.Context, id plugin.RepoID, _ plugin.Changes) { told = append(told, id) }}, nil
 	}}
 	h := start(t, w, map[string]any{"a": map[string]any{}}, manifest("a", p))
 	settle(t, h)

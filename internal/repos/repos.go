@@ -39,10 +39,26 @@ type Manager struct {
 	fs    billy.Filesystem // holds the repositories, as Repo.Path is relative to
 	now   func() time.Time
 	newID func() string
-	// changed is told of each repository changed, by its Path; nil for
-	// nobody.
-	changed func(id string)
+	// changed is told of each repository changed, by its Path, and what of
+	// it; nil for nobody.
+	changed func(id string, what Changes)
 }
+
+// Changes is what of a repository changed.
+type Changes uint8
+
+const (
+	// ChangedRefs: its branches or tags, as a push or a fetch changes them.
+	ChangedRefs Changes = 1 << iota
+	// ChangedCatalog: what the catalog has of it: it was made, renamed,
+	// described, made private or public, or deleted.
+	ChangedCatalog
+	// ChangedAny: either, as may be: what changed while no one was told.
+	ChangedAny = ChangedRefs | ChangedCatalog
+)
+
+// Has reports whether c has any of what.
+func (c Changes) Has(what Changes) bool { return c&what != 0 }
 
 // New returns a Manager over the catalog repos, storing repositories in the
 // pool's filesystem: the one the catalog's paths are opened in.
@@ -51,18 +67,18 @@ func New(repos *metadata.Service, pool *git.Pool) *Manager {
 }
 
 // WithChanged has changed told of each repository the Manager makes,
-// updates or deletes, by its Path, once it has (the plugins: see
-// pluginhost.Host.Changed). It must not wait.
-func (m *Manager) WithChanged(changed func(id string)) *Manager {
+// updates, writes or deletes, by its Path, and what of it changed, once it
+// has (the plugins: see pluginhost.Host.Changed). It must not wait.
+func (m *Manager) WithChanged(changed func(id string, what Changes)) *Manager {
 	c := *m
 	c.changed = changed
 	return &c
 }
 
-// tell tells changed of the repository at id.
-func (m *Manager) tell(id string) {
+// tell tells changed of what of the repository at id changed.
+func (m *Manager) tell(id string, what Changes) {
 	if m.changed != nil {
-		m.changed(id)
+		m.changed(id, what)
 	}
 }
 
@@ -106,7 +122,7 @@ func (m *Manager) Create(ctx context.Context, c Change) (metadata.Repo, error) {
 		_ = util.RemoveAll(m.fs, repo.Path)
 		return metadata.Repo{}, err
 	}
-	m.tell(repo.Path)
+	m.tell(repo.Path, ChangedCatalog)
 	return repo, nil
 }
 
@@ -121,7 +137,7 @@ func (m *Manager) Update(ctx context.Context, name string, c Change) (metadata.R
 		return r, nil
 	})
 	if err == nil {
-		m.tell(repo.Path)
+		m.tell(repo.Path, ChangedCatalog)
 	}
 	return repo, err
 }
@@ -153,7 +169,7 @@ func (m *Manager) Write(ctx context.Context, repo metadata.Repo, write func(r *g
 			return r, nil
 		})
 		err = errors.Join(err, touchErr)
-		m.tell(repo.Path)
+		m.tell(repo.Path, ChangedRefs)
 	}
 	return err
 }
@@ -177,7 +193,7 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 	}
 	m.pool.Forget(repo.Path)
 	// Gone from the catalog, whatever becomes of its storage.
-	defer m.tell(repo.Path)
+	defer m.tell(repo.Path, ChangedCatalog)
 	// Within the filesystem, as path.Clean would keep it; never its root,
 	// which would remove every repository.
 	rel := strings.TrimPrefix(path.Clean("/"+repo.Path), "/")

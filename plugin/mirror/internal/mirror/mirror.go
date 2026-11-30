@@ -55,7 +55,7 @@ func New() plugin.Plugin {
 func (m *Mirror) Config() any { return &m.conf }
 
 func (m *Mirror) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
-	m.host, m.store, m.queue = h, store{h.KV()}, newQueue()
+	m.host, m.store, m.queue = h, newStore(h.KV(), h.Relabel), newQueue()
 	if m.conf.KnownHosts == "" {
 		m.conf.KnownHosts = plugin.Path(filepath.Join(h.Dir(), "known_hosts"))
 	}
@@ -117,15 +117,18 @@ func (m *Mirror) publicKey(name string) (string, error) {
 }
 
 // changed is told a repository may have changed: a deleted one is
-// forgotten, and the mirrors of one changed synced as they need.
-func (m *Mirror) changed(ctx context.Context, id plugin.RepoID) {
-	if _, err := m.host.Repos().ByID(ctx, id); errors.Is(err, plugin.ErrNotFound) {
-		if err := m.store.forget(id); err != nil {
-			m.host.Logger().Error("Could not forget a deleted repository's mirrors", "id", id, "error", err)
+// forgotten, and the mirrors of one whose refs changed synced as they
+// need.
+func (m *Mirror) changed(ctx context.Context, id plugin.RepoID, what plugin.Changes) {
+	if what.Has(plugin.ChangedCatalog) {
+		if _, err := m.host.Repos().ByID(ctx, id); errors.Is(err, plugin.ErrNotFound) {
+			if err := m.store.forget(id); err != nil {
+				m.host.Logger().Error("Could not forget a deleted repository's mirrors", "id", id, "error", err)
+			}
+			return
 		}
-		return
 	}
-	if !m.syncing {
+	if !m.syncing || !what.Has(plugin.ChangedRefs) {
 		return
 	}
 	ms, err := m.store.mirrors(id)

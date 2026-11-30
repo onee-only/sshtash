@@ -12,33 +12,36 @@ import (
 
 // watcher calls a plugin's Changed hook, one repository at a time, for the
 // repositories it was told of: each once, however often it was told of it
-// before its call began, in the order they were first told.
+// before its call began, with what each time said together, in the order
+// they were first told.
 type watcher struct {
 	p    *running
-	hook func(ctx context.Context, id plugin.RepoID)
+	hook func(ctx context.Context, id plugin.RepoID, what plugin.Changes)
 
 	mu      sync.Mutex
-	pending map[plugin.RepoID]struct{}
+	pending map[plugin.RepoID]plugin.Changes
 	order   []plugin.RepoID
 	busy    bool          // something is pending, or being called
 	idle    chan struct{} // closed while not busy
 	wake    chan struct{}
 }
 
-func newWatcher(p *running, hook func(context.Context, plugin.RepoID)) *watcher {
+func newWatcher(p *running, hook func(context.Context, plugin.RepoID, plugin.Changes)) *watcher {
 	idle := make(chan struct{})
 	close(idle)
-	return &watcher{p: p, hook: hook, pending: map[plugin.RepoID]struct{}{}, idle: idle, wake: make(chan struct{}, 1)}
+	return &watcher{p: p, hook: hook, pending: map[plugin.RepoID]plugin.Changes{}, idle: idle, wake: make(chan struct{}, 1)}
 }
 
-// add has the hook called for id. It does not wait.
-func (w *watcher) add(id plugin.RepoID) {
+// add has the hook called for id, of what changed. It does not wait.
+func (w *watcher) add(id plugin.RepoID, what plugin.Changes) {
 	w.mu.Lock()
-	if _, ok := w.pending[id]; !ok {
+	if was, ok := w.pending[id]; ok {
+		w.pending[id] = was | what
+	} else {
 		if !w.busy {
 			w.busy, w.idle = true, make(chan struct{})
 		}
-		w.pending[id] = struct{}{}
+		w.pending[id] = what
 		w.order = append(w.order, id)
 	}
 	w.mu.Unlock()
@@ -68,9 +71,10 @@ func (w *watcher) run(ctx context.Context) error {
 			}
 			id := w.order[0]
 			w.order = w.order[1:]
+			what := w.pending[id]
 			delete(w.pending, id)
 			w.mu.Unlock()
-			w.p.recovered("Changed", func() { w.hook(ctx, id) })
+			w.p.recovered("Changed", func() { w.hook(ctx, id, what) })
 		}
 	}
 }

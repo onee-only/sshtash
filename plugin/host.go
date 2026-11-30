@@ -30,6 +30,10 @@ type Host interface {
 	Go(name string, fn func(ctx context.Context) error)
 	// Logger logs as the plugin.
 	Logger() *log.Logger
+	// Relabel says the plugin's labels changed (see Hooks.Labels): the
+	// index, and the repositories' screens, ask for them again. It does
+	// not wait.
+	Relabel()
 
 	// LsRemote lists the refs rem has.
 	LsRemote(ctx context.Context, rem Remote) ([]RemoteRef, error)

@@ -131,14 +131,48 @@ func TestTags(t *testing.T) {
 		return []metadata.Repo{{Name: "copy", Path: "a.git"}, {Name: "own", Path: "b.git"}}, nil
 	}
 	var asked []metadata.Repo
-	m := New(two).WithTags(func(repos []metadata.Repo) map[string][]string {
+	tags := map[string][]string{"a.git": {"mirror"}}
+	tagger := func(repos []metadata.Repo) map[string][]string {
 		asked = repos
-		return map[string][]string{"a.git": {"mirror"}}
-	})
+		return tags
+	}
+	m := New(two).WithTags(tagger, nil)
 	m.SetSize(100, 30)
 	m = drive.Run(m, m.Init())
 	view := ansi.Strip(m.View())
 	if len(asked) != 2 || !strings.Contains(view, "copy (mirror)") || strings.Contains(view, "own (mirror)") {
 		t.Errorf("asked of %v:\n%s", asked, view)
+	}
+}
+
+// TestRetag checks the tags are asked for again once they changed, and the
+// index waits for the next change as it does.
+func TestRetag(t *testing.T) {
+	two := func(metadata.ListOptions) ([]metadata.Repo, error) {
+		return []metadata.Repo{{Name: "copy", Path: "a.git"}, {Name: "own", Path: "b.git"}}, nil
+	}
+	tags := map[string][]string{"a.git": {"mirror"}}
+	waits := 0
+	relabeled := func(msg tea.Msg) tea.Cmd { // the change has come, once run
+		waits++
+		return func() tea.Msg { return msg }
+	}
+	m := New(two).WithTags(func([]metadata.Repo) map[string][]string { return tags }, relabeled)
+	m.SetSize(100, 30)
+	batch, _ := m.Init()().(tea.BatchMsg)
+	if len(batch) != 2 || waits != 1 {
+		t.Fatalf("Init: %d commands, %d waits", len(batch), waits)
+	}
+	m, _ = m.Update(batch[1]()) // the load
+	tags = map[string][]string{"b.git": {"new"}}
+	m, cmd := m.Update(batch[0]()) // the change
+	batch, _ = cmd().(tea.BatchMsg)
+	if len(batch) != 2 || waits != 2 {
+		t.Fatalf("a change: %d commands, %d waits", len(batch), waits)
+	}
+	m = drive.Run(m, batch[1]) // the tags asked for again
+	view := ansi.Strip(m.View())
+	if !strings.Contains(view, "own (new)") || strings.Contains(view, "copy (mirror)") {
+		t.Errorf("retagged:\n%s", view)
 	}
 }

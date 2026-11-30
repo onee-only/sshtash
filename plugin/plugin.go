@@ -22,8 +22,11 @@
 // runs only if the configuration has its table, [plugins.<name>].
 //
 // The types sshtash's packages share with plugins are aliases of sshtash's
-// own (see Repo, Commit): a plugin uses them as they are, through this
-// package.
+// own (see Repo, Commit, Hint), and DiffView is the screen's own diff: a
+// plugin uses them as they are, through this package. They are no stable
+// interface: as sshtash's change, so do they, and the plugins with them.
+// That is why the plugins live in this repository, built with it: the
+// compiler finds what a change of sshtash breaks in them.
 package plugin
 
 import (
@@ -69,19 +72,21 @@ type Plugin interface {
 // returned a value is taken to have failed. So is a Tab that panics, in a
 // method or a command: it stops, saying it failed.
 type Hooks struct {
-	// Changed tells the plugin a repository may have changed: it was
-	// pushed to, made, renamed, deleted or had its visibility changed. It
-	// is called for every repository once the plugin has started, too.
+	// Changed tells the plugin a repository may have changed, and what of
+	// it: its refs (ChangedRefs), pushed to or fetched, or what the
+	// catalog has of it (ChangedCatalog), made, renamed, described,
+	// deleted or had its visibility changed. It is called for every
+	// repository once the plugin has started, too, with ChangedAny.
 	//
 	// It says no more than that: the plugin finds out what changed itself,
 	// comparing the repository with what it last saw (kept in its KV).
-	// Calls for a repository may be merged, and are lost if sshtash stops
-	// before they are made: the call at the next start is the plugin's
-	// chance to catch up. A deleted repository is one Repos().ByID does not
-	// find. The calls are made one at a time, off the session that caused
-	// them; one that takes long holds up the next, so the plugin hands work
-	// to h.Go.
-	Changed func(ctx context.Context, id RepoID)
+	// Calls for a repository may be merged, what each says together, and
+	// are lost if sshtash stops before they are made: the call at the next
+	// start is the plugin's chance to catch up. A deleted repository is one
+	// Repos().ByID does not find. The calls are made one at a time, off the
+	// session that caused them; one that takes long holds up the next, so
+	// the plugin hands work to h.Go.
+	Changed func(ctx context.Context, id RepoID, what Changes)
 
 	// PreReceive is asked, before a push changes a ref, whether it may.
 	// The push's objects are in the repository by then. An error refuses
@@ -95,8 +100,9 @@ type Hooks struct {
 	Tabs func(ctx context.Context, tc TabContext) []Tab
 
 	// Labels are the plugin's labels of repos, for v, by id: of those it
-	// has one for. It is asked as the index lists repositories, and as a
-	// repository's screen opens, so it answers at once, from what it
+	// has one for. It is asked as the index lists repositories, as a
+	// repository's screen opens, and again by both once a plugin says its
+	// labels changed (Host.Relabel), so it answers at once, from what it
 	// keeps; ctx is the screen's.
 	Labels func(ctx context.Context, repos []Repo, v Viewer) map[RepoID]Label
 }

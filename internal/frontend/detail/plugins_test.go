@@ -220,7 +220,7 @@ func TestPluginTabsEmpty(t *testing.T) {
 }
 
 // TestPluginNotes checks the plugins' notes are shown by the repository's
-// name, asked for anew when a tab says so.
+// name, asked for anew when the plugins say they changed.
 func TestPluginNotes(t *testing.T) {
 	note := "Mirror of https://example.com/x.git"
 	var asked int
@@ -230,15 +230,20 @@ func TestPluginNotes(t *testing.T) {
 		seen = v
 		return map[string][]plugin.Label{repos[0].Path: {{Tag: "mirror", Note: note}, {Tag: "only-a-tag"}}}
 	}
+	waits := 0
+	relabeled := func(context.Context, tea.Msg) tea.Cmd { // no change comes, but what is sent
+		waits++
+		return func() tea.Msg { return nil }
+	}
 	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "poem", Path: "repo"}, func(m *Model) {
-		*m = m.WithLabels(labels, plugin.Viewer{Admin: true})
+		*m = m.WithLabels(labels, relabeled, plugin.Viewer{Admin: true})
 	})
 	if line := lineWith(m, "poem"); !strings.Contains(line, note) || strings.Contains(line, "only-a-tag") || asked != 1 || !seen.Admin {
 		t.Errorf("header %q, asked %d for %+v", line, asked, seen)
 	}
 	note = "Mirror of elsewhere"
-	m = drive.Send(m, tabMsg{id: 1, msg: plugin.RelabelMsg{}})
-	if line := lineWith(m, "poem"); !strings.Contains(line, note) || asked != 2 {
-		t.Errorf("relabelled: %q, asked %d", line, asked)
+	m = drive.Send(m, relabeledMsg{})
+	if line := lineWith(m, "poem"); !strings.Contains(line, note) || asked != 2 || waits != 2 {
+		t.Errorf("relabelled: %q, asked %d, waited %d times", line, asked, waits)
 	}
 }

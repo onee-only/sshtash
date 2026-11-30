@@ -101,7 +101,7 @@ func (h *Harness) AddRepo(name string, build Fixture) plugin.Repo {
 		h.t.Fatal(err)
 	}
 	if h.host != nil {
-		h.host.Changed(rel)
+		h.host.Changed(rel, plugin.ChangedCatalog)
 	}
 	return repo
 }
@@ -123,7 +123,7 @@ func (h *Harness) RemoveRepo(name string) {
 	}
 	h.pool.Forget(repo.Path)
 	if h.host != nil {
-		h.host.Changed(repo.Path)
+		h.host.Changed(repo.Path, plugin.ChangedCatalog)
 	}
 }
 
@@ -172,7 +172,7 @@ func (h *Harness) Changed(name string) {
 		h.t.Fatal(err)
 	}
 	h.pool.Forget(repo.Path) // what was written behind its back shows
-	h.host.Changed(repo.Path)
+	h.host.Changed(repo.Path, plugin.ChangedRefs)
 }
 
 // Settle waits for the plugin to be told of every change, for a few
@@ -206,6 +206,22 @@ func (h *Harness) Tabs(name string, v plugin.Viewer) []plugin.Tab {
 		h.t.Fatal(err)
 	}
 	return h.host.Tabs(context.Background(), plugin.TabContext{Repo: repo, Viewer: v})
+}
+
+// Relabeled reports whether do has the plugin say its labels changed
+// (plugin.Host.Relabel), within a few seconds.
+func (h *Harness) Relabeled(do func()) bool {
+	h.t.Helper()
+	wait := h.host.Relabeled(h.t.Context(), true)
+	do()
+	told := make(chan bool, 1)
+	go func() { told <- wait() == true }()
+	select {
+	case ok := <-told:
+		return ok
+	case <-time.After(5 * time.Second):
+		return false
+	}
 }
 
 // Labels is the plugin's labels of the repository named name, for v.

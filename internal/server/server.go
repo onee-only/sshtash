@@ -86,12 +86,14 @@ type Options struct {
 type Plugins interface {
 	// PreReceive is whether a push to repo may make u.
 	PreReceive(ctx context.Context, repo metadata.Repo, u git.RefUpdate) error
-	// Changed tells them the repository id may have changed.
-	Changed(id string)
+	// Changed tells them what of the repository id may have changed.
+	Changed(id string, what repos.Changes)
 	// Tabs are their tabs on a repository's screen.
 	Tabs(ctx context.Context, tc plugin.TabContext) []plugin.Tab
 	// Labels are their labels of repositories, by Path.
 	Labels(ctx context.Context, repos []metadata.Repo, v plugin.Viewer) map[string][]plugin.Label
+	// Relabeled waits for them to say their labels changed.
+	Relabeled(ctx context.Context, msg tea.Msg) tea.Cmd
 }
 
 // Server is an SSH server for the TUI and git fetches.
@@ -203,8 +205,9 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 	}
 	var tabs detail.TabMaker
 	var labels detail.LabelMaker
+	var relabeled detail.Relabeled
 	if opts.Plugins != nil {
-		tabs, labels = opts.Plugins.Tabs, opts.Plugins.Labels
+		tabs, labels, relabeled = opts.Plugins.Tabs, opts.Plugins.Labels, opts.Plugins.Relabeled
 	}
 	return func(sess ssh.Session) (tea.Model, []tea.ProgramOption) {
 		pty, _, _ := sess.Pty()
@@ -230,6 +233,7 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 			Manage:     manage,
 			Tabs:       tabs,
 			Labels:     labels,
+			Relabeled:  relabeled,
 		})
 		if opts.IdleTimeout > 0 {
 			idled := new(atomic.Bool)

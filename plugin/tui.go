@@ -105,7 +105,3 @@ type Label struct {
 	Tag  string
 	Note string
 }
-
-// RelabelMsg, a tab's reply, has the screen ask the plugins for its
-// repository's labels again: the tab changed what they say.
-type RelabelMsg struct{}

@@ -66,6 +66,9 @@ type Options struct {
 	// Labels is the plugins' labels of repositories: their tags in the
 	// index, their notes on a repository's screen. Nil for none.
 	Labels detail.LabelMaker
+	// Relabeled waits for the plugins to say their labels changed, for
+	// the index and the screens to ask again; nil if they do not.
+	Relabeled detail.Relabeled
 }
 
 // Manager changes the catalog; *repos.Manager is one. Its methods block, and
@@ -122,6 +125,7 @@ type Model struct {
 	manage     Manager         // changes the catalog; nil when it is only browsed
 	tabs       detail.TabMaker // the plugins' tabs; nil for none
 	labels     detail.LabelMaker
+	relabeled  detail.Relabeled
 	private    bool // the viewer is the admin (Options.Private)
 
 	// dark is the terminal background as last reported (assumed dark until
@@ -174,11 +178,12 @@ func New(opts Options) Model {
 		height:     opts.Height,
 		screen:     screenHello,
 		hello:      hello.New(opts.Term, opts.Width, opts.Height),
-		index:      index.New(loader).WithCreator(create).WithTags(tagger(ctx, opts.Labels, private)),
+		index:      index.New(loader).WithCreator(create).WithTags(tagger(ctx, opts.Labels, private), relabeler(ctx, opts.Relabeled)),
 		open:       open,
 		manage:     opts.Manage,
 		tabs:       opts.Tabs,
 		labels:     opts.Labels,
+		relabeled:  opts.Relabeled,
 		private:    private,
 		remoteAddr: opts.RemoteAddr,
 		dark:       true,
@@ -278,7 +283,7 @@ func (m Model) openDetail(repo metadata.Repo) (tea.Model, tea.Cmd) {
 		m.detail = m.detail.WithTabs(m.tabs, plugin.Viewer{Admin: m.private})
 	}
 	if m.labels != nil {
-		m.detail = m.detail.WithLabels(m.labels, plugin.Viewer{Admin: m.private})
+		m.detail = m.detail.WithLabels(m.labels, m.relabeled, plugin.Viewer{Admin: m.private})
 	}
 	m.detail.SetSize(m.width, m.height)
 	m.screen = screenDetail
@@ -366,6 +371,14 @@ func (m Model) tooSmallView() tea.View {
 	v := tea.NewView(body)
 	v.AltScreen = true
 	return v
+}
+
+// relabeler is relabeled, waiting in ctx; nil without it.
+func relabeler(ctx context.Context, relabeled detail.Relabeled) func(tea.Msg) tea.Cmd {
+	if relabeled == nil {
+		return nil
+	}
+	return func(msg tea.Msg) tea.Cmd { return relabeled(ctx, msg) }
 }
 
 // tagger is the plugins' tags of the repositories listed, for the admin if

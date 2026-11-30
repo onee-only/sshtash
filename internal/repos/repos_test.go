@@ -366,11 +366,16 @@ func TestOrphans(t *testing.T) {
 }
 
 // TestChangedTold checks each repository made, updated or deleted is told
-// of, by its path, and nothing that failed is.
+// of, by its path, as the catalog's change, and nothing that failed is.
 func TestChangedTold(t *testing.T) {
 	m, _, _ := setup(t)
 	var told []string
-	m = m.WithChanged(func(id string) { told = append(told, id) })
+	m = m.WithChanged(func(id string, what repos.Changes) {
+		if what != repos.ChangedCatalog {
+			t.Errorf("%s: told %v, not the catalog's", id, what)
+		}
+		told = append(told, id)
+	})
 	ctx := t.Context()
 	r, err := m.Create(ctx, repos.Change{Name: "one"})
 	if err != nil {
@@ -398,19 +403,22 @@ func TestChangedTold(t *testing.T) {
 func TestWrite(t *testing.T) {
 	m, svc, _ := setup(t)
 	var told []string
-	m = m.WithChanged(func(id string) { told = append(told, id) })
+	var whats []repos.Changes
+	m = m.WithChanged(func(id string, what repos.Changes) { told, whats = append(told, id), append(whats, what) })
 	ctx := t.Context()
 	repo, err := m.Create(ctx, repos.Change{Name: "one"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	told = nil
+	told, whats = nil, nil
 	if err := m.Write(ctx, repo, func(*git.Repository) (bool, error) { return false, nil }); err != nil || len(told) != 0 {
 		t.Errorf("an unchanging write: %v, told %v", err, told)
 	}
 	before, _ := svc.Get(ctx, "one")
 	if err := m.Write(ctx, repo, func(*git.Repository) (bool, error) { return true, errors.New("half") }); err == nil || len(told) != 1 {
 		t.Errorf("a half write: %v, told %v", err, told)
+	} else if whats[0] != repos.ChangedRefs {
+		t.Errorf("a write told as %v, not its refs'", whats[0])
 	}
 	if after, _ := svc.Get(ctx, "one"); !after.LastUpdate.After(before.LastUpdate) {
 		t.Errorf("LastUpdate %v, was %v", after.LastUpdate, before.LastUpdate)

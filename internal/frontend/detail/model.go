@@ -174,9 +174,10 @@ type Model struct {
 	// The plugins' tabs, between History and Manage (see WithTabs).
 	plugins []pluginTab
 	// The plugins' notes of the repository, by its name (see WithLabels).
-	labels LabelMaker
-	viewer plugin.Viewer
-	notes  []string
+	labels    LabelMaker
+	relabeled Relabeled // nil if they do not change
+	viewer    plugin.Viewer
+	notes     []string
 
 	width     int
 	height    int
@@ -229,7 +230,7 @@ func (m Model) SetRemoteAddr(addr string) Model {
 // and HEAD are loaded once it is open, and the default revision once HEAD
 // resolves.
 func (m *Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.openCmd(), m.labelsCmd()}
+	cmds := []tea.Cmd{m.openCmd(), m.relabelCmd(), m.labelsCmd()}
 	for _, p := range m.plugins {
 		cmds = append(cmds, wrapTab(p.id, p.tab.Init()))
 	}
@@ -272,6 +273,10 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	case tabMsg:
 		return m.replyToPlugin(msg)
+
+	case relabeledMsg:
+		// Waiting first, then asking: no change is missed.
+		return m, tea.Batch(m.relabelCmd(), m.labelsCmd())
 
 	case labelsMsg:
 		m.notes, m.headerFor = msg.notes, 0

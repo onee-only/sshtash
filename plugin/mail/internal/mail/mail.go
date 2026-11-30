@@ -13,7 +13,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -64,10 +66,9 @@ type Mail struct {
 	mu     sync.Mutex
 	domain string
 	counts map[plugin.RepoID]api.Counts
-	// gen counts each repository's events, for a tab to tell it is to
-	// read again.
-	gen map[plugin.RepoID]int
-	up  bool // the daemon answered last
+	// changes tells each repository's tabs of its events, to read again.
+	changes map[plugin.RepoID]*plugin.Signal
+	up      bool // the daemon answered last
 }
 
 // New is the plugin, configured as defaults.
@@ -94,7 +95,7 @@ func (m *Mail) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 		return plugin.Hooks{}, err
 	}
 	m.host, m.sync = h, make(chan struct{}, 1)
-	m.counts, m.gen = map[plugin.RepoID]api.Counts{}, map[plugin.RepoID]int{}
+	m.counts, m.changes = map[plugin.RepoID]api.Counts{}, map[plugin.RepoID]*plugin.Signal{}
 	err = h.KV().View(func(b plugin.Bucket) error {
 		m.domain = string(b.Get(keyDomain))
 		cb, err := b.Bucket(bucketCounts)
@@ -117,9 +118,13 @@ func (m *Mail) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 	return plugin.Hooks{Changed: m.changed, Tabs: m.tabs, Labels: m.labels}, nil
 }
 
-// changed is told a repository changed: the daemon is told the
-// repositories again (made, renamed, deleted or made private).
-func (m *Mail) changed(context.Context, plugin.RepoID) {
+// changed is told a repository changed: if the catalog's, the daemon is
+// told the repositories again (made, renamed, deleted or made private);
+// what is pushed is not the daemon's.
+func (m *Mail) changed(_ context.Context, _ plugin.RepoID, what plugin.Changes) {
+	if !what.Has(plugin.ChangedCatalog) {
+		return
+	}
 	select {
 	case m.sync <- struct{}{}:
 	default:
@@ -164,6 +169,13 @@ func (m *Mail) setUp(up bool) {
 		m.host.Logger().Warn("sshtash-mail does not answer", "endpoint", m.conf.Endpoint)
 	case !was && up:
 		m.host.Logger().Info("sshtash-mail answers", "endpoint", m.conf.Endpoint)
+		// What a tab could not read, it may now.
+		m.mu.Lock()
+		signals := slices.Collect(maps.Values(m.changes))
+		m.mu.Unlock()
+		for _, s := range signals {
+			s.Notify()
+		}
 	}
 }
 
@@ -189,12 +201,16 @@ func (m *Mail) putRepos(ctx context.Context) error {
 		return err
 	}
 	m.mu.Lock()
+	same := m.domain == out.Domain && maps.Equal(m.counts, out.Counts)
 	m.domain = out.Domain
 	m.counts = out.Counts
 	if m.counts == nil {
 		m.counts = map[plugin.RepoID]api.Counts{}
 	}
 	m.mu.Unlock()
+	if !same {
+		m.host.Relabel()
+	}
 	return m.host.KV().Update(func(b plugin.Bucket) error {
 		if err := b.Put(keyDomain, []byte(out.Domain)); err != nil {
 			return err
@@ -237,8 +253,9 @@ func (m *Mail) follow(ctx context.Context) error {
 		}
 		m.mu.Lock()
 		m.counts[ev.Repo] = ev.Counts
-		m.gen[ev.Repo]++
 		m.mu.Unlock()
+		m.signal(ev.Repo).Notify()
+		m.host.Relabel()
 		err := m.host.KV().Update(func(b plugin.Bucket) error {
 			cb, err := b.Bucket(bucketCounts)
 			if err != nil {
@@ -261,11 +278,16 @@ func decodeEvent(raw []byte) (api.Event, bool) {
 	return ev, err == nil && ev.Repo != ""
 }
 
-// generation is how many events the repository id has had.
-func (m *Mail) generation(id plugin.RepoID) int {
+// signal is what tells the repository id's tabs it changed.
+func (m *Mail) signal(id plugin.RepoID) *plugin.Signal {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.gen[id]
+	s, ok := m.changes[id]
+	if !ok {
+		s = &plugin.Signal{}
+		m.changes[id] = s
+	}
+	return s
 }
 
 // address is where the repository named name is mailed, "" while the

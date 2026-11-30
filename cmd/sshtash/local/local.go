@@ -74,10 +74,11 @@ func NewCmd() *cobra.Command {
 				Open:    open,
 				// Whoever runs sshtash locally has its data: they are the
 				// admin.
-				Private: true,
-				Manage:  repos.New(svc, pool).WithChanged(plugins.Changed),
-				Tabs:    plugins.Tabs,
-				Labels:  plugins.Labels,
+				Private:   true,
+				Manage:    repos.New(svc, pool).WithChanged(plugins.Changed),
+				Tabs:      plugins.Tabs,
+				Labels:    plugins.Labels,
+				Relabeled: plugins.Relabeled,
 			})
 			p := tea.NewProgram(
 				m,

@@ -366,12 +366,11 @@ func TestTabPullConfirm(t *testing.T) {
 	}
 	tab = drive.Press(tab, "backspace")
 	tab = drive.Send(tab, tea.PasteMsg{Content: "proj"})
-	tab, cmd := tab.Update(drive.Key("enter"))
+	if !h.Relabeled(func() { tab, _ = tab.Update(drive.Key("enter")) }) {
+		t.Error("the screens are not told to relabel")
+	}
 	if ms := must(m.store.mirrors(repo.Path)); ms.Pull == nil || ms.Pull.URL != up.URL || tab.Typing() {
 		t.Fatalf("not saved: %+v\n%s", ms.Pull, tab.View())
-	}
-	if !slices.ContainsFunc(drive.Replies(cmd), func(msg tea.Msg) bool { _, ok := msg.(plugin.RelabelMsg); return ok }) {
-		t.Error("the screen is not told to relabel")
 	}
 	if tabs := h.Tabs("proj", plugin.Viewer{}); len(tabs) != 0 {
 		t.Errorf("anyone has a tab: %v", tabs)
@@ -540,5 +539,35 @@ func TestTabPullTrustsHost(t *testing.T) {
 	tab = drive.Press(tab, "enter")
 	if p := must(m.store.mirrors(repo.Path)).Pull; p == nil || p.Credential != "deploy" {
 		t.Fatalf("not saved: %+v\n%s", p, tab.View())
+	}
+}
+
+// TestTabWakes checks the tab waits for the mirrors to change, and reads
+// them again once they have: no reading every while.
+func TestTabWakes(t *testing.T) {
+	h := plugin_util.New(t)
+	repo := h.AddRepo("proj", plugin_util.Linear)
+	h.SetMode(plugin.Local)
+	m, _ := started(t, h, map[string]any{})
+	tab := h.Tabs("proj", plugin.Viewer{Admin: true})[0].SetSize(100, 30)
+	tab, wait := tab.Update(tab.Init()())
+	woke := make(chan tea.Msg, 1)
+	go func() { woke <- wait() }()
+	select {
+	case msg := <-woke:
+		t.Fatalf("woken before a change: %#v", msg)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if err := m.store.setPull(repo.Path, Pull{URL: "https://example.org/x.git"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case msg := <-woke:
+		tab, _ = tab.Update(msg)
+	case <-time.After(10 * time.Second):
+		t.Fatal("not woken by the change")
+	}
+	if !strings.Contains(ansi.Strip(tab.View()), "https://example.org/x.git") {
+		t.Errorf("after:\n%s", ansi.Strip(tab.View()))
 	}
 }

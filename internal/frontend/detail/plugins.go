@@ -22,14 +22,31 @@ type TabMaker func(ctx context.Context, tc plugin.TabContext) []plugin.Tab
 // pluginhost.Host.Labels).
 type LabelMaker func(ctx context.Context, repos []metadata.Repo, v plugin.Viewer) map[string][]plugin.Label
 
+// Relabeled is a command waiting for the plugins to say their labels
+// changed, replying msg once they have; nothing once ctx is done (see
+// pluginhost.Host.Relabeled).
+type Relabeled func(ctx context.Context, msg tea.Msg) tea.Cmd
+
 // labelsMsg is the plugins' notes of the repository, as asked for.
 type labelsMsg struct{ notes []string }
 
+// relabeledMsg: the plugins' labels may have changed.
+type relabeledMsg struct{}
+
 // WithLabels shows the plugins' notes of the repository, as labels makes
-// them for v, by its name.
-func (m Model) WithLabels(labels LabelMaker, v plugin.Viewer) Model {
-	m.labels, m.viewer = labels, v
+// them for v, by its name, asked for again each time relabeled says they
+// changed (nil for never).
+func (m Model) WithLabels(labels LabelMaker, relabeled Relabeled, v plugin.Viewer) Model {
+	m.labels, m.relabeled, m.viewer = labels, relabeled, v
 	return m
+}
+
+// relabelCmd waits for the plugins' labels to change.
+func (m Model) relabelCmd() tea.Cmd {
+	if m.labels == nil || m.relabeled == nil {
+		return nil
+	}
+	return m.relabeled(m.ctx, relabeledMsg{})
 }
 
 // labelsCmd asks the plugins for their notes of the repository.
@@ -133,11 +150,8 @@ func (m Model) toPlugins(msg tea.Msg) (Model, tea.Cmd) {
 }
 
 // replyToPlugin hands a reply to the tab it is for, if it is one of this
-// screen's: but RelabelMsg, which is the screen's.
+// screen's.
 func (m Model) replyToPlugin(msg tabMsg) (Model, tea.Cmd) {
-	if _, ok := msg.msg.(plugin.RelabelMsg); ok {
-		return m, m.labelsCmd()
-	}
 	for i, p := range m.plugins {
 		if p.id == msg.id {
 			return m.updatePlugin(i, msg.msg)

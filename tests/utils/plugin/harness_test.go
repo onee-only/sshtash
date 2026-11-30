@@ -25,7 +25,7 @@ func (p *heads) Config() any { return &p.conf }
 
 func (p *heads) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 	return plugin.Hooks{
-		Changed: func(ctx context.Context, id plugin.RepoID) {
+		Changed: func(ctx context.Context, id plugin.RepoID, _ plugin.Changes) {
 			r, err := h.Open(ctx, id)
 			if err != nil {
 				return

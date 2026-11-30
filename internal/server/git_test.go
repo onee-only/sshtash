@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/go-git/go-billy/v6"
 	"github.com/go-git/go-billy/v6/memfs"
 	"github.com/go-git/go-billy/v6/osfs"
@@ -599,13 +600,18 @@ func (r *refusing) PreReceive(_ context.Context, repo metadata.Repo, u git.RefUp
 	return nil
 }
 
-func (r *refusing) Changed(id string) {
+func (r *refusing) Changed(id string, what repos.Changes) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if what != repos.ChangedRefs {
+		id += " (not its refs)" // a push changes them
+	}
 	r.changed = append(r.changed, id)
 }
 
 func (r *refusing) Tabs(context.Context, plugin.TabContext) []plugin.Tab { return nil }
+
+func (r *refusing) Relabeled(context.Context, tea.Msg) tea.Cmd { return nil }
 
 func (r *refusing) Labels(context.Context, []metadata.Repo, plugin.Viewer) map[string][]plugin.Label {
 	return nil

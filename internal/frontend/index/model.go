@@ -8,6 +8,7 @@
 package index
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +52,15 @@ type reposLoadedMsg struct {
 	err   error
 }
 
+// retaggedMsg is the tags of the load id's repositories, asked for again.
+type retaggedMsg struct {
+	id   uint64
+	tags map[string][]string // by Path
+}
+
+// relabeledMsg: the tags may have changed (see WithTags).
+type relabeledMsg struct{}
+
 // SelectedMsg is emitted when the user activates a repository (presses enter).
 // The parent model can use this to push a detail view.
 type SelectedMsg struct {
@@ -59,9 +69,10 @@ type SelectedMsg struct {
 
 // Model is the repository listing screen.
 type Model struct {
-	loader Loader
-	tagger Tagger // nil for no tags
-	styles styles
+	loader    Loader
+	tagger    Tagger                // nil for no tags
+	relabeled func(tea.Msg) tea.Cmd // waits for the tags to change; nil if they do not
+	styles    styles
 
 	list    list.Model
 	loading bool
@@ -137,15 +148,41 @@ func (m Model) titleView() string {
 	return heading + strings.Repeat(" ", gap) + sortInfo
 }
 
-// WithTags shows the words tagger gives by the repositories' names.
-func (m Model) WithTags(tagger Tagger) Model {
-	m.tagger = tagger
+// WithTags shows the words tagger gives by the repositories' names, asked
+// for again each time relabeled, a command waiting for them to change
+// that replies its message once they may have, does (nil if they do not).
+func (m Model) WithTags(tagger Tagger, relabeled func(tea.Msg) tea.Cmd) Model {
+	m.tagger, m.relabeled = tagger, relabeled
 	return m
 }
 
-// Init kicks off the initial repository load.
+// Init kicks off the initial repository load, and waits for the tags to
+// change.
 func (m *Model) Init() tea.Cmd {
-	return m.loadCmd()
+	return tea.Batch(m.relabelCmd(), m.loadCmd())
+}
+
+// relabelCmd waits for the tags to change; nil if they do not.
+func (m Model) relabelCmd() tea.Cmd {
+	if m.relabeled == nil || m.tagger == nil {
+		return nil
+	}
+	return m.relabeled(relabeledMsg{})
+}
+
+// retagCmd asks for the tags of the repositories listed again.
+func (m Model) retagCmd() tea.Cmd {
+	if m.tagger == nil || m.loading || m.err != nil {
+		return nil // the load under way, if one is, asks
+	}
+	id, tagger := m.loadID, m.tagger
+	repos := make([]metadata.Repo, 0, len(m.list.Items()))
+	for _, it := range m.list.Items() {
+		if it, ok := it.(item); ok {
+			repos = append(repos, it.repo)
+		}
+	}
+	return func() tea.Msg { return retaggedMsg{id: id, tags: tagger(repos)} }
 }
 
 // loadCmd starts a load with the current sort and filter options, off the UI
@@ -244,6 +281,23 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.SetSize(msg.Width, msg.Height)
 		return m, nil
+
+	case relabeledMsg:
+		// Waiting first, then asking: no change is missed.
+		return m, tea.Batch(m.relabelCmd(), m.retagCmd())
+
+	case retaggedMsg:
+		if msg.id != m.loadID || m.loading {
+			return m, nil
+		}
+		items := slices.Clone(m.list.Items())
+		for i, it := range items {
+			if it, ok := it.(item); ok {
+				it.tags = msg.tags[it.repo.Path]
+				items[i] = it
+			}
+		}
+		return m, m.list.SetItems(items)
 
 	case reposLoadedMsg:
 		if msg.id != m.loadID {

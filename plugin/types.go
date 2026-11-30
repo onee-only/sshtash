@@ -6,6 +6,7 @@ package plugin
 import (
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/repos"
 )
 
 // The types sshtash shares with plugins: its own, under these names, so a
@@ -13,6 +14,9 @@ import (
 type (
 	// Repo is a repository as catalogued. Its Path is its RepoID.
 	Repo = metadata.Repo
+	// Changes is what of a repository changed (see Hooks.Changed):
+	// ChangedRefs, ChangedCatalog, or both.
+	Changes = repos.Changes
 	// RepoID identifies a repository for as long as it exists: its
 	// Repo.Path, which a rename does not change. It is what a plugin keys
 	// what it keeps of a repository by.
@@ -67,6 +71,19 @@ func SSHKey(pem []byte, knownHosts string) (Auth, error) { return git.SSHKey(pem
 // ParseRemoteURL checks raw is a Remote's URL, with no credentials in it,
 // and says where it points.
 func ParseRemoteURL(raw string) (Endpoint, error) { return git.ParseRemoteURL(raw) }
+
+// What of a repository changed (see Hooks.Changed).
+const (
+	// ChangedRefs: its branches or tags, as a push or a fetch changes
+	// them.
+	ChangedRefs = repos.ChangedRefs
+	// ChangedCatalog: what the catalog has of it: it was made, renamed,
+	// described, made private or public, or deleted.
+	ChangedCatalog = repos.ChangedCatalog
+	// ChangedAny: either, as may be: what changed while the plugin was not
+	// running.
+	ChangedAny = repos.ChangedAny
+)
 
 // The kinds of Ref and of TreeEntry.
 const (

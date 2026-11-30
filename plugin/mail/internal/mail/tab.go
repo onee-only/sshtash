@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -19,10 +18,6 @@ import (
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
 	"github.com/onee-only/sshtash/plugin/mail/internal/patch"
 )
-
-// refreshEvery is how often a tab looks whether the daemon took mail for
-// its repository.
-const refreshEvery = 2 * time.Second
 
 // The filters of a list.
 const (
@@ -55,7 +50,6 @@ type tab struct {
 	kind          api.Kind
 	width, height int
 
-	gen  int // the repository's generation the tab read at
 	seq  int // of the list asked for last
 	note string
 
@@ -117,8 +111,10 @@ type Tab struct{ t tab }
 func (t *tab) value() Tab { return Tab{t: *t} }
 
 type (
-	tickMsg   struct{}
-	listedMsg struct {
+	// changedMsg: the repository's threads changed, or may have (see
+	// plugin.Signal).
+	changedMsg struct{}
+	listedMsg  struct {
 		seq   int
 		items []api.Summary
 		err   error
@@ -150,12 +146,8 @@ type (
 	}
 )
 
-func tick() tea.Cmd { return tea.Tick(refreshEvery, func(time.Time) tea.Msg { return tickMsg{} }) }
-
-func (v Tab) Init() tea.Cmd {
-	t := v.t
-	return tea.Batch(t.load(), tick())
-}
+// Init has the tab read, and wait for changes, as for a change.
+func (v Tab) Init() tea.Cmd { return func() tea.Msg { return changedMsg{} } }
 
 func (v Tab) Title() string {
 	if v.t.kind == api.Patch {
@@ -197,16 +189,13 @@ func (v Tab) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
 
 func (t *tab) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
-	case tickMsg:
-		var cmd tea.Cmd
-		if g := t.m.generation(t.repo.Path); g != t.gen {
-			t.gen = g
-			cmd = t.load()
-			if t.open != nil {
-				cmd = tea.Batch(cmd, t.loadThread(false))
-			}
+	case changedMsg:
+		// Waiting first, then reading: no change is missed.
+		cmds := []tea.Cmd{t.m.signal(t.repo.Path).Wait(t.ctx, changedMsg{}), t.load()}
+		if t.open != nil {
+			cmds = append(cmds, t.loadThread(false))
 		}
-		return tea.Batch(cmd, tick())
+		return tea.Batch(cmds...)
 	case listedMsg:
 		if msg.seq == t.seq {
 			t.listed, t.items, t.listErr = true, msg.items, msg.err
@@ -237,7 +226,7 @@ func (t *tab) update(msg tea.Msg) tea.Cmd {
 		if msg.err != nil {
 			t.note = "Could not: " + msg.err.Error()
 		}
-		cmds := []tea.Cmd{t.load(), func() tea.Msg { return plugin.RelabelMsg{} }}
+		cmds := []tea.Cmd{t.load()}
 		if t.open != nil && t.open.num == msg.num {
 			cmds = append(cmds, t.loadThread(false))
 		}

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/emersion/go-smtp"
 
@@ -278,5 +279,41 @@ func TestListScroll(t *testing.T) {
 	}
 	if tab = drive.Press(tab, "k", "k", "k", "k", "k", "k"); first() != "#8" {
 		t.Errorf("at the top of the view, the first row is %s:\n%s", first(), view(tab))
+	}
+}
+
+// TestTabWakes checks a tab waits for the daemon's events, and is woken by
+// one: no reading every while.
+func TestTabWakes(t *testing.T) {
+	s := serve(t)
+	tab := tabNamed(t, s.h, "Issues", plugin.Viewer{})
+	tab, cmd := tab.Update(tab.Init()())
+	batch, ok := cmd().(tea.BatchMsg)
+	if !ok || len(batch) != 2 {
+		t.Fatalf("a change's commands: %T", cmd())
+	}
+	wait, load := batch[0], batch[1]
+	tab, _ = tab.Update(load())
+	if v := view(tab); !strings.Contains(v, "No open issues.") {
+		t.Fatalf("before:\n%s", v)
+	}
+	woke := make(chan tea.Msg, 1)
+	go func() { woke <- wait() }()
+	select {
+	case msg := <-woke:
+		t.Fatalf("woken before any mail: %#v", msg)
+	case <-time.After(50 * time.Millisecond):
+	}
+	s.mail(t, "From: A <a@elsewhere.example>\nSubject: Woken\nMessage-ID: <w@x>\n\nx\n")
+	var msg tea.Msg
+	select {
+	case msg = <-woke:
+	case <-time.After(10 * time.Second):
+		t.Fatal("not woken by the mail")
+	}
+	tab, cmd = tab.Update(msg)
+	tab, _ = tab.Update(cmd().(tea.BatchMsg)[1]())
+	if v := view(tab); !strings.Contains(v, "Woken") {
+		t.Errorf("after:\n%s", v)
 	}
 }

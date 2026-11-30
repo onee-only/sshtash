@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/log/v2"
 	bolt "go.etcd.io/bbolt"
 
@@ -66,6 +67,8 @@ type Host struct {
 	temp    string   // the temporary directory, if one was made
 	tempDB  *bolt.DB // the temporary database, if one was opened
 	started bool
+
+	relabels plugin.Signal // a plugin's labels changed
 }
 
 // running is a plugin the configuration enables, and its plugin.Host.
@@ -217,7 +220,7 @@ func (h *Host) reconcile() {
 		return
 	}
 	for _, r := range repos {
-		h.Changed(r.Path)
+		h.Changed(r.Path, plugin.ChangedAny)
 	}
 }
 
@@ -245,12 +248,12 @@ func (h *Host) Stop(ctx context.Context) error {
 	return nil
 }
 
-// Changed tells the plugins the repository id may have changed (see
-// plugin.Hooks.Changed). It does not wait for them.
-func (h *Host) Changed(id plugin.RepoID) {
+// Changed tells the plugins what of the repository id may have changed
+// (see plugin.Hooks.Changed). It does not wait for them.
+func (h *Host) Changed(id plugin.RepoID, what plugin.Changes) {
 	for _, p := range h.enabled {
 		if p.watch != nil {
-			p.watch.add(id)
+			p.watch.add(id, what)
 		}
 	}
 }
@@ -327,6 +330,11 @@ func (h *Host) Labels(ctx context.Context, repos []metadata.Repo, v plugin.Viewe
 	return out
 }
 
+// Relabeled is a command replying msg once a plugin says its labels
+// changed (plugin.Host.Relabel), after it is called; nothing once ctx is
+// done. See plugin.Signal.
+func (h *Host) Relabeled(ctx context.Context, msg tea.Msg) tea.Cmd { return h.relabels.Wait(ctx, msg) }
+
 // recovered calls fn, recovering from a panic in it, which it logs as of
 // what, and reports.
 func (p *running) recovered(what string, fn func()) (panicked bool) {
@@ -355,6 +363,7 @@ func (p *running) Repos() plugin.Repos { return catalog{p.host.opts.Repos} }
 func (p *running) KV() plugin.KV       { return kv{db: p.db, name: []byte(p.name)} }
 func (p *running) Dir() string         { return p.dir }
 func (p *running) Logger() *log.Logger { return p.log }
+func (p *running) Relabel()            { p.host.relabels.Notify() }
 
 func (p *running) Open(ctx context.Context, id plugin.RepoID) (plugin.Reader, error) {
 	if _, err := p.Repos().ByID(ctx, id); err != nil {

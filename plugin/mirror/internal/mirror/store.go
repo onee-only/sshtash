@@ -88,7 +88,38 @@ func (j job) stateKey() []byte {
 }
 
 // store is what the plugin keeps.
-type store struct{ kv plugin.KV }
+type store struct {
+	kv plugin.KV
+	// changed tells the tabs the store changed, as it does; relabel the
+	// screens that the labels did (see Mirror.labels), as the pull
+	// mirrors do.
+	changed *plugin.Signal
+	relabel func()
+}
+
+func newStore(kv plugin.KV, relabel func()) store {
+	return store{kv: kv, changed: &plugin.Signal{}, relabel: relabel}
+}
+
+// updateLabels changes the store as update does, and tells the screens
+// the labels changed.
+func (s store) updateLabels(fn func(b plugin.Bucket) error) error {
+	err := s.update(fn)
+	if err == nil {
+		s.relabel()
+	}
+	return err
+}
+
+// update changes the store, as kv.Update does, and tells the tabs if it
+// did.
+func (s store) update(fn func(b plugin.Bucket) error) error {
+	err := s.kv.Update(fn)
+	if err == nil {
+		s.changed.Notify()
+	}
+	return err
+}
 
 func get[T any](b plugin.Bucket, k []byte) (T, bool, error) {
 	var v T
@@ -174,7 +205,7 @@ func (s store) pulls(ids []plugin.RepoID) (map[plugin.RepoID]Pull, error) {
 
 // setPull makes the repository a mirror of p, as if it had never synced.
 func (s store) setPull(id plugin.RepoID, p Pull) error {
-	return s.kv.Update(func(b plugin.Bucket) error {
+	return s.updateLabels(func(b plugin.Bucket) error {
 		if err := b.Delete(job{id: id}.stateKey()); err != nil {
 			return err
 		}
@@ -183,7 +214,7 @@ func (s store) setPull(id plugin.RepoID, p Pull) error {
 }
 
 func (s store) removePull(id plugin.RepoID) error {
-	return s.kv.Update(func(b plugin.Bucket) error {
+	return s.updateLabels(func(b plugin.Bucket) error {
 		if err := b.Delete(job{id: id}.stateKey()); err != nil {
 			return err
 		}
@@ -197,11 +228,11 @@ func (s store) addPush(id plugin.RepoID, p Push, now time.Time) (Push, error) {
 	var r [4]byte
 	_, _ = rand.Read(r[:])
 	p.ID = fmt.Sprintf("%016x", now.UnixNano()) + hex.EncodeToString(r[:])
-	return p, s.kv.Update(func(b plugin.Bucket) error { return put(b, key("push", id, p.ID), p) })
+	return p, s.update(func(b plugin.Bucket) error { return put(b, key("push", id, p.ID), p) })
 }
 
 func (s store) removePush(id plugin.RepoID, push string) error {
-	return s.kv.Update(func(b plugin.Bucket) error {
+	return s.update(func(b plugin.Bucket) error {
 		if err := b.Delete(job{id: id, push: push}.stateKey()); err != nil {
 			return err
 		}
@@ -221,7 +252,7 @@ func (s store) state(j job) (State, error) {
 
 // setState records st, if the mirror is still there.
 func (s store) setState(j job, st State) error {
-	return s.kv.Update(func(b plugin.Bucket) error {
+	return s.update(func(b plugin.Bucket) error {
 		k := key("pull", j.id)
 		if j.push != "" {
 			k = key("push", j.id, j.push)
@@ -235,7 +266,7 @@ func (s store) setState(j job, st State) error {
 
 // forget removes what is kept of the repository id, deleted.
 func (s store) forget(id plugin.RepoID) error {
-	return s.kv.Update(func(b plugin.Bucket) error {
+	return s.updateLabels(func(b plugin.Bucket) error {
 		var keys [][]byte
 		for _, prefix := range [][]byte{key("pull", id), key("push", id, ""), key("state", "pull", id), key("state", "push", id, "")} {
 			if err := b.ForEach(prefix, func(k, _ []byte) error {
@@ -289,9 +320,9 @@ func (s store) pending() ([]Pending, error) {
 }
 
 func (s store) setPending(p Pending) error {
-	return s.kv.Update(func(b plugin.Bucket) error { return put(b, key("host", p.Host), p) })
+	return s.update(func(b plugin.Bucket) error { return put(b, key("host", p.Host), p) })
 }
 
 func (s store) removePending(host string) error {
-	return s.kv.Update(func(b plugin.Bucket) error { return b.Delete(key("host", host)) })
+	return s.update(func(b plugin.Bucket) error { return b.Delete(key("host", host)) })
 }
