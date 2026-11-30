@@ -100,6 +100,31 @@ func TestUnavailable(t *testing.T) {
 	}
 }
 
+// TestCopy checks an answer is copied as it is, past the Client's limit
+// and its timeout, and one other than 2xx is a *StatusError, nothing copied.
+func TestCopy(t *testing.T) {
+	big := strings.Repeat("0123456789", 100)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/big", func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(100 * time.Millisecond)
+		_, _ = w.Write([]byte(big))
+	})
+	mux.HandleFunc("/gone", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no such thread", http.StatusNotFound) })
+	c := dial(t, daemon(t, mux), remote.WithTimeout(50*time.Millisecond), remote.WithMaxResponse(50))
+	var b strings.Builder
+	if err := c.Copy(t.Context(), "/big", &b); err != nil || b.String() != big {
+		t.Errorf("Copy = %d bytes, %v; want %d", b.Len(), err, len(big))
+	}
+	b.Reset()
+	var status *remote.StatusError
+	if err := c.Copy(t.Context(), "/gone", &b); !errors.As(err, &status) || status.Status != http.StatusNotFound || status.Body != "no such thread" || b.Len() != 0 {
+		t.Errorf("Copy(/gone) = %q, %v", b.String(), err)
+	}
+	if err := dial(t, "unix:///nonexistent/d.sock").Copy(t.Context(), "/big", &b); !errors.Is(err, remote.ErrUnavailable) {
+		t.Errorf("no daemon: %v", err)
+	}
+}
+
 // TestFollow checks a follower gets the events published, in order, from
 // where it left, waiting for those not published yet.
 func TestFollow(t *testing.T) {

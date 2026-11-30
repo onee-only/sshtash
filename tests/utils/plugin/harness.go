@@ -244,3 +244,16 @@ func (h *Harness) Settings(name string) []plugin.Setting {
 	}
 	return h.host.Settings(context.Background(), repo)
 }
+
+// Export is the item it of the repository named name, as the plugin writes
+// it raw for v (Hooks.Export).
+func (h *Harness) Export(name string, v plugin.Viewer, it plugin.Item) (string, error) {
+	h.t.Helper()
+	repo, err := h.svc.Get(context.Background(), name)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var b strings.Builder
+	err = h.host.Export(context.Background(), repo, v, it, &b)
+	return b.String(), err
+}

@@ -197,6 +197,35 @@ func (c *Client) json(ctx context.Context, method, path string, in, out any, tim
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
+// Copy GETs path, and copies the answer's body to w as it comes: of any
+// size, and for as long as ctx lasts, not within the Client's timeout. An
+// answer other than 2xx is a *StatusError, with nothing written; a daemon
+// that cannot be reached is ErrUnavailable.
+func (c *Client) Copy(ctx context.Context, path string, w io.Writer) error {
+	u, err := url.Parse(c.base + path)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errors.Join(ErrUnavailable, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		start, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return &StatusError{Status: resp.StatusCode, Body: strings.TrimSpace(string(start))}
+	}
+	_, err = io.Copy(w, resp.Body)
+	return err
+}
+
 // hello is a daemon's answer to Hello.
 type hello struct {
 	Plugin   string `json:"plugin"`

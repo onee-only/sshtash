@@ -31,6 +31,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("GET "+api.PathThreads, d.getThreads)
 	mux.HandleFunc("GET "+api.PathThread, d.getThread)
 	mux.HandleFunc("GET "+api.PathVersion, d.getVersion)
+	mux.HandleFunc("GET "+api.PathMbox, d.getMbox)
 	mux.HandleFunc("POST "+api.PathState, d.postState)
 	mux.HandleFunc("POST "+api.PathHide, d.postHide)
 	mux.HandleFunc("POST "+api.PathRead, d.postRead)

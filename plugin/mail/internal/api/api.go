@@ -11,7 +11,7 @@ import "time"
 // Plugin and Protocol are what the daemon answers Hello with.
 const (
 	Plugin   = "mail"
-	Protocol = 2
+	Protocol = 3
 )
 
 // The paths the daemon answers.
@@ -29,6 +29,13 @@ const (
 	// PathVersion, GET ?repo=&num=&version=&admin=: a version of a patch
 	// thread's series (Series).
 	PathVersion = "/v1/version"
+	// PathMbox, GET ?repo=&num=&admin=[&patch=1]: a thread as an mbox
+	// (MboxType), its messages' fields that do not say who wrote them and
+	// when dropped: every message, as an mboxrd, or with patch, its latest
+	// version's patches alone, quoting no line, as git am takes them. 422 for patch=1 of an issue,
+	// 409 for a version some patches of which have not come, or are
+	// hidden; the reason is the body.
+	PathMbox = "/v1/mbox"
 	// PathState, POST StateRequest: the admin opens or closes a thread.
 	PathState = "/v1/state"
 	// PathHide, POST HideRequest: the admin hides a thread or a message of
@@ -41,6 +48,9 @@ const (
 	// it.
 	PathAccepts = "/v1/accepts"
 )
+
+// MboxType is the media type of an mbox.
+const MboxType = "application/mbox"
 
 // Repo is a repository, as sshtash tells the daemon of it. Only a public
 // one is mailed to.

@@ -14,10 +14,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -133,7 +135,37 @@ func (m *Mail) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 	}
 	h.Go("repos", m.tellRepos)
 	h.Go("follow", m.follow)
-	return plugin.Hooks{Changed: m.changed, Tabs: m.tabs, Labels: m.labels, Settings: m.settings}, nil
+	return plugin.Hooks{Changed: m.changed, Tabs: m.tabs, Labels: m.labels, Settings: m.settings, Export: m.export}, nil
+}
+
+// export writes the thread it of repo, as v may see it, to w as an mbox
+// (see api.PathMbox): its patches alone, as git am takes them, if it asks
+// for them. A thread there is not is not the plugin's.
+func (m *Mail) export(ctx context.Context, repo plugin.Repo, v plugin.Viewer, it plugin.Item, w io.Writer) error {
+	if repo.Private {
+		return plugin.ErrNotMine // mailed nothing
+	}
+	q := url.Values{"repo": {repo.Path}, "num": {strconv.Itoa(it.Num)}}
+	if v.Admin {
+		q.Set("admin", "1")
+	}
+	if it.Patch {
+		q.Set("patch", "1")
+	}
+	err := m.client.Copy(ctx, api.PathMbox+"?"+q.Encode(), w)
+	var status *remote.StatusError
+	if errors.As(err, &status) {
+		switch status.Status {
+		case http.StatusNotFound:
+			return plugin.ErrNotMine
+		case http.StatusConflict, http.StatusUnprocessableEntity:
+			return fmt.Errorf("%s:%d: %s", repo.Name, it.Num, status.Body)
+		}
+	}
+	if errors.Is(err, remote.ErrUnavailable) {
+		return errors.New("the mail daemon does not answer")
+	}
+	return err
 }
 
 // changed is told a repository changed: if the catalog's, the daemon is

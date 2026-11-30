@@ -145,7 +145,55 @@ type (
 		note string
 		err  error
 	}
+	// gotoMsg is the thread an address names, read for Goto.
+	gotoMsg struct {
+		it  plugin.Item
+		t   *api.Thread
+		err error
+	}
 )
+
+var _ plugin.Linker = Tab{}
+
+// Goto reads the thread it, to open it if it is of the tab's kind: its
+// patches as sent, if it asks for its patches. An issue asked for so is
+// opened as it is, saying it has none.
+func (v Tab) Goto(it plugin.Item) (plugin.Tab, tea.Cmd, bool) {
+	t := v.t
+	return v, func() tea.Msg {
+		var th api.Thread
+		err := t.ask(t.m.client, api.PathThread, url.Values{"num": {strconv.Itoa(it.Num)}}, &th)
+		return gotoMsg{it: it, t: &th, err: err}
+	}, true
+}
+
+// Link is the thread open: with its patches, if it is a patch's.
+func (v Tab) Link() plugin.Item {
+	if v.t.open == nil {
+		return plugin.Item{}
+	}
+	return plugin.Item{Num: v.t.open.num, Patch: v.t.kind == api.Patch}
+}
+
+// went opens the thread Goto read, if it is the tab's kind, and says
+// whether it was.
+func (t *tab) went(msg gotoMsg) tea.Cmd {
+	if msg.err != nil || msg.t.Kind != t.kind {
+		return func() tea.Msg { return plugin.GotoMsg{} }
+	}
+	num := msg.it.Num
+	t.open = &thread{num: num, series: map[int]*series{}}
+	t.open.seq++
+	cmd := t.threadLoaded(threadMsg{seq: t.open.seq, num: num, t: msg.t})
+	if msg.it.Patch {
+		if t.kind == api.Patch {
+			t.open.raw = true
+		} else {
+			t.note = fmt.Sprintf("%s:%d is an issue, not a patch.", t.repo.Name, num)
+		}
+	}
+	return tea.Batch(cmd, func() tea.Msg { return plugin.GotoMsg{Found: true} })
+}
 
 // Init has the tab read, and wait for changes, as for a change.
 func (v Tab) Init() tea.Cmd { return func() tea.Msg { return changedMsg{} } }
@@ -205,6 +253,8 @@ func (t *tab) update(msg tea.Msg) tea.Cmd {
 		}
 	case threadMsg:
 		return t.threadLoaded(msg)
+	case gotoMsg:
+		return t.went(msg)
 	case seriesMsg:
 		if o := t.open; o != nil && o.num == msg.num {
 			o.series = maps.Clone(o.series)

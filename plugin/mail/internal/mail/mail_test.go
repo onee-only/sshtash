@@ -5,6 +5,7 @@ package mail_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -260,6 +261,74 @@ func TestPatches(t *testing.T) {
 	}, "#2 came")
 	if v := view(drive.Press(tab, "enter")); !strings.Contains(v, "#2 main: greet all") || !strings.Contains(v, "(the default branch)") {
 		t.Errorf("#2:\n%s", v)
+	}
+}
+
+// TestAddressed checks an address opens a thread on the tab of its kind,
+// its patches as sent if it asks for them, which the tab links to; and a
+// thread is exported as an mbox, its patches alone if asked for, and an
+// issue's are none.
+func TestAddressed(t *testing.T) {
+	s := serve(t)
+	s.mail(t, "From: Carol <carol@elsewhere.example>\nSubject: Crash on start\nMessage-ID: <c@x>\n\nIt crashes.\n")
+	s.mail(t, patchMail)
+	s.wait(t, func() bool { return s.h.Labels("proj", plugin.Viewer{})[0].Tag == "1 issue, 1 patch" }, "both were counted")
+
+	goTo := func(title string, it plugin.Item) (plugin.Tab, bool) {
+		t.Helper()
+		tab, cmd, ok := tabNamed(t, s.h, title, plugin.Viewer{}).(plugin.Linker).Goto(it)
+		if !ok {
+			t.Fatalf("%s did not take %v", title, it)
+		}
+		// Its replies, and theirs, to it, but GotoMsg, the screen's.
+		var found *bool
+		for queue := []tea.Cmd{cmd}; len(queue) > 0; queue = queue[1:] {
+			for _, msg := range drive.Replies(queue[0]) {
+				if g, ok := msg.(plugin.GotoMsg); ok {
+					found = &g.Found
+					continue
+				}
+				var next tea.Cmd
+				tab, next = tab.Update(msg)
+				queue = append(queue, next)
+			}
+		}
+		if found == nil {
+			t.Fatalf("%s did not answer Goto(%v)", title, it)
+		}
+		return tab, *found
+	}
+	if _, found := goTo("Patches", plugin.Item{Num: 1}); found {
+		t.Error("the patches tab has the issue #1")
+	}
+	tab, found := goTo("Issues", plugin.Item{Num: 1})
+	if v := view(tab); !found || !strings.Contains(v, "#1 Crash on start") || tab.(plugin.Linker).Link() != (plugin.Item{Num: 1}) {
+		t.Errorf("issue #1: found %v, link %v:\n%s", found, tab.(plugin.Linker).Link(), v)
+	}
+	tab, _ = goTo("Issues", plugin.Item{Num: 1, Patch: true})
+	if v := view(tab); !strings.Contains(v, "proj:1 is an issue, not a patch.") {
+		t.Errorf("issue #1's patches:\n%s", v)
+	}
+	tab, found = goTo("Patches", plugin.Item{Num: 2, Patch: true})
+	if v := view(tab); !found || !strings.Contains(v, "The greeting says whom it greets.") || tab.(plugin.Linker).Link() != (plugin.Item{Num: 2, Patch: true}) {
+		t.Errorf("patch #2's patches: found %v:\n%s", found, v)
+	}
+	if _, found := goTo("Issues", plugin.Item{Num: 9}); found {
+		t.Error("the issues tab has #9")
+	}
+
+	thread, err := s.h.Export("proj", plugin.Viewer{}, plugin.Item{Num: 2})
+	if err != nil || !strings.HasPrefix(thread, "From mboxrd@z") || !strings.Contains(thread, "Subject: [PATCH master v1 1/1] main: greet the world") {
+		t.Errorf("#2: %v\n%s", err, thread)
+	}
+	if patches, err := s.h.Export("proj", plugin.Viewer{}, plugin.Item{Num: 2, Patch: true}); err != nil || patches != thread {
+		t.Errorf("#2's patches, its one message: %v\n%s", err, patches)
+	}
+	if _, err := s.h.Export("proj", plugin.Viewer{}, plugin.Item{Num: 1, Patch: true}); err == nil || err.Error() != "proj:1: an issue, not a patch" {
+		t.Errorf("#1's patches: %v", err)
+	}
+	if _, err := s.h.Export("proj", plugin.Viewer{}, plugin.Item{Num: 9}); !errors.Is(err, plugin.ErrNotMine) {
+		t.Errorf("#9: %v", err)
 	}
 }
 
