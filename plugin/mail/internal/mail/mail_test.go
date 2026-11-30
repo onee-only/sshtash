@@ -74,7 +74,16 @@ lmtp = "unix://` + filepath.Join(dir, "lmtp.sock") + `"
 	h.AddRepo("proj", plugin_util.Linear)
 	h.Start(plugin.Manifest{Name: mail.Name, New: mail.New}, map[string]any{"endpoint": "unix://" + filepath.Join(dir, "d.sock")})
 	s := &served{h: h, lmtp: filepath.Join(dir, "lmtp.sock")}
-	s.wait(t, func() bool { return len(h.Labels("proj", plugin.Viewer{})) > 0 }, "the plugin told the daemon of proj")
+	// proj takes nothing new, until the admin says it takes all.
+	s.wait(t, func() bool {
+		st := h.Settings("proj")
+		v, err := st[0].Get(t.Context())
+		return err == nil && v == "none"
+	}, "the plugin told the daemon of proj")
+	if err := h.Settings("proj")[0].Set(t.Context(), "all"); err != nil {
+		t.Fatal(err)
+	}
+	s.wait(t, func() bool { return len(h.Labels("proj", plugin.Viewer{})) > 0 }, "proj was labelled")
 	return s
 }
 
@@ -315,5 +324,55 @@ func TestTabWakes(t *testing.T) {
 	tab, _ = tab.Update(cmd().(tea.BatchMsg)[1]())
 	if v := view(tab); !strings.Contains(v, "Woken") {
 		t.Errorf("after:\n%s", v)
+	}
+}
+
+// TestAccepts checks what a repository takes is read and set on its
+// Manage tab, and said where it is mailed: its note, and its tabs.
+func TestAccepts(t *testing.T) {
+	s := serve(t)
+	admin := plugin.Viewer{Admin: true}
+	note := func() string {
+		for _, l := range s.h.Labels("proj", plugin.Viewer{}) {
+			if l.Note != "" {
+				return l.Note
+			}
+		}
+		return ""
+	}
+	opens := func(title string) bool {
+		return strings.Contains(view(tabNamed(t, s.h, title, admin)), "mail proj@forge.example to open one")
+	}
+	st := s.h.Settings("proj")
+	if len(st) != 1 || st[0].Name != "Mail" || len(st[0].Choices) != 3 || st[0].Choices[0].Value != "none" {
+		t.Fatalf("settings %+v", st)
+	}
+	for _, c := range []struct {
+		value, note     string
+		issues, patches bool
+	}{
+		{"issues", "Issues by mail: proj@forge.example", true, false},
+		{"none", "", false, false},
+		{"all", "Issues and patches by mail: proj@forge.example", true, true},
+	} {
+		if !s.h.Relabeled(func() {
+			if err := st[0].Set(t.Context(), c.value); err != nil {
+				t.Fatal(err)
+			}
+		}) {
+			t.Errorf("%s: not relabelled", c.value)
+		}
+		if v, err := st[0].Get(t.Context()); err != nil || v != c.value {
+			t.Errorf("%s: read %q %v", c.value, v, err)
+		}
+		if got := note(); got != c.note {
+			t.Errorf("%s: note %q, want %q", c.value, got, c.note)
+		}
+		if opens("Issues") != c.issues || opens("Patches") != c.patches {
+			t.Errorf("%s: the tabs say mail opens issues %v, patches %v", c.value, opens("Issues"), opens("Patches"))
+		}
+	}
+	if err := st[0].Set(t.Context(), "some"); err == nil {
+		t.Error("set to what is not a choice")
 	}
 }

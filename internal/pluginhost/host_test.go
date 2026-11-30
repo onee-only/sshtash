@@ -524,6 +524,49 @@ func TestLabels(t *testing.T) {
 	}
 }
 
+// TestSettings checks the plugins' settings are gathered in the plugins'
+// order, those without choices or calls dropped, a plugin whose hook
+// panics left out, and a Get or Set that panics an error.
+func TestSettings(t *testing.T) {
+	w := newWorld(t)
+	choices := []plugin.Choice{{Value: "on", Name: "On"}}
+	setter := func(name string, panics bool) *fake {
+		return &fake{start: func(context.Context, plugin.Host) (plugin.Hooks, error) {
+			return plugin.Hooks{Settings: func(_ context.Context, repo plugin.Repo) []plugin.Setting {
+				if name == "" {
+					panic("oops")
+				}
+				get := func(context.Context) (string, error) { return repo.Path, nil }
+				set := func(context.Context, string) error { return nil }
+				if panics {
+					get = func(context.Context) (string, error) { panic("in Get") }
+					set = func(context.Context, string) error { panic("in Set") }
+				}
+				return []plugin.Setting{
+					{Name: name, Choices: choices, Get: get, Set: set},
+					{Name: "no choices", Get: get, Set: set},
+					{Name: "no calls", Choices: choices},
+				}
+			}}, nil
+		}}
+	}
+	h := start(t, w, map[string]any{"a": map[string]any{}, "b": map[string]any{}, "c": map[string]any{}},
+		manifest("a", setter("A", false)), manifest("b", setter("B", true)), manifest("c", setter("", false)))
+	got := h.Settings(t.Context(), metadata.Repo{Name: "x", Path: "x.git"})
+	if len(got) != 2 || got[0].Name != "A" || got[1].Name != "B" {
+		t.Fatalf("settings %+v", got)
+	}
+	if v, err := got[0].Get(t.Context()); v != "x.git" || err != nil {
+		t.Errorf("A's Get: %q %v", v, err)
+	}
+	if _, err := got[1].Get(t.Context()); err == nil {
+		t.Error("a Get that panicked did not fail")
+	}
+	if err := got[1].Set(t.Context(), "on"); err == nil {
+		t.Error("a Set that panicked did not fail")
+	}
+}
+
 // panicky is a tab that panics: in Update on "u", in View once "v" was
 // pressed, and in a command of a batch on "c".
 type panicky struct{ view bool }

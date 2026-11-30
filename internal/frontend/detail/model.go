@@ -215,7 +215,7 @@ func New(ctx context.Context, repo metadata.Repo, open Opener, remoteAddr string
 // WithEditor offers the Manage tab, saving and deleting through editor; a
 // nil editor leaves it out.
 func (m Model) WithEditor(editor manage.Editor) Model {
-	m.manage = manage.New(m.ctx, m.styles.manage, editor, m.repo).SetWidth(m.maxWidth())
+	m.manage = manage.New(m.ctx, m.styles.manage, editor, m.repo).SetWidth(m.maxWidth()).SetHeight(max(m.contentH, 1))
 	return m
 }
 
@@ -226,11 +226,12 @@ func (m Model) SetRemoteAddr(addr string) Model {
 	return m
 }
 
-// Init opens the repository, and starts the plugins' tabs. The ref lists
+// Init opens the repository, starts the plugins' tabs, and reads their
+// settings. The ref lists
 // and HEAD are loaded once it is open, and the default revision once HEAD
 // resolves.
 func (m *Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.openCmd(), m.relabelCmd(), m.labelsCmd()}
+	cmds := []tea.Cmd{m.openCmd(), m.relabelCmd(), m.labelsCmd(), m.manage.Init()}
 	for _, p := range m.plugins {
 		cmds = append(cmds, wrapTab(p.id, p.tab.Init()))
 	}
@@ -850,7 +851,7 @@ func (m *Model) layout() {
 	m.diff = m.diff.SetSize(m.maxWidth(), m.contentH)
 	m.history = m.history.SetSize(m.maxWidth(), m.contentH)
 	m.code = m.code.SetSize(m.maxWidth(), m.contentH)
-	m.manage = m.manage.SetWidth(m.maxWidth())
+	m.manage = m.manage.SetWidth(m.maxWidth()).SetHeight(m.contentH)
 	if len(m.plugins) > 0 {
 		m.plugins = append(m.plugins[:0:0], m.plugins...) // as updatePlugin
 		for i := range m.plugins {

@@ -308,6 +308,48 @@ func (h *Host) Tabs(ctx context.Context, tc plugin.TabContext) []plugin.Tab {
 	return tabs
 }
 
+// Settings is the plugins' settings of repo, by plugin name: each one's
+// Get and Set guarded, a panic in them recovered from as a hook's is, and
+// an error.
+func (h *Host) Settings(ctx context.Context, repo metadata.Repo) []plugin.Setting {
+	var out []plugin.Setting
+	for _, p := range h.enabled {
+		if p.hooks.Settings == nil {
+			continue
+		}
+		var theirs []plugin.Setting
+		p.recovered("Settings", func() { theirs = p.hooks.Settings(ctx, repo) })
+		for _, st := range theirs {
+			if st.Get == nil || st.Set == nil || len(st.Choices) == 0 {
+				continue
+			}
+			out = append(out, p.guardSetting(st))
+		}
+	}
+	return out
+}
+
+// errFailed is what a plugin's call that panicked returns.
+var errFailed = errors.New("it failed: sshtash's log says why")
+
+// guardSetting is st, its Get and Set recovered from.
+func (p *running) guardSetting(st plugin.Setting) plugin.Setting {
+	get, set := st.Get, st.Set
+	st.Get = func(ctx context.Context) (v string, err error) {
+		if p.recovered("Setting.Get", func() { v, err = get(ctx) }) {
+			return "", errFailed
+		}
+		return v, err
+	}
+	st.Set = func(ctx context.Context, value string) (err error) {
+		if p.recovered("Setting.Set", func() { err = set(ctx, value) }) {
+			return errFailed
+		}
+		return err
+	}
+	return st
+}
+
 // Labels is the plugins' labels of repos, for v, by id: each plugin's in
 // turn, by name.
 func (h *Host) Labels(ctx context.Context, repos []metadata.Repo, v plugin.Viewer) map[string][]plugin.Label {

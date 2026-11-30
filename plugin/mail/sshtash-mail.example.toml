@@ -1,5 +1,7 @@
 # sshtash-mail: the mail plugin's daemon. It takes the mail sent to
-# sshtash's public repositories, keeps every message as it came, files each
+# sshtash's public repositories, as each takes it (set on its Manage tab:
+# nothing new, at first, but replies; issues; or issues and patches,
+# refusing the rest as it is sent), keeps every message as it came, files each
 # in its repository's issues and patches, mails it on to those who wrote to
 # its thread, and tells the admin's hooks of it. sshtash asks it, at the
 # socket, what there is.

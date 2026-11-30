@@ -54,11 +54,13 @@ type store struct {
 // of it. Next is its next thread's number, and Counts its counts as its
 // threads last changed, nil if they are not known.
 type repoRec struct {
-	Name   string      `json:"name"`
-	Public bool        `json:"public"`
-	Gone   bool        `json:"gone,omitempty"`
-	Next   int         `json:"next"`
-	Counts *api.Counts `json:"counts,omitempty"`
+	Name   string `json:"name"`
+	Public bool   `json:"public"`
+	Gone   bool   `json:"gone,omitempty"`
+	// Accepts is what it takes by mail; "" for nothing new.
+	Accepts api.Accepts `json:"accepts,omitempty"`
+	Next    int         `json:"next"`
+	Counts  *api.Counts `json:"counts,omitempty"`
 }
 
 // threadRec is a thread.

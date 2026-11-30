@@ -95,6 +95,8 @@ type Plugins interface {
 	Tabs(ctx context.Context, tc plugin.TabContext) []plugin.Tab
 	// Labels are their labels of repositories, by Path.
 	Labels(ctx context.Context, repos []metadata.Repo, v plugin.Viewer) map[string][]plugin.Label
+	// Settings are their settings of a repository, on its Manage tab.
+	Settings(ctx context.Context, repo metadata.Repo) []plugin.Setting
 	// Relabeled waits for them to say their labels changed.
 	Relabeled(ctx context.Context, msg tea.Msg) tea.Cmd
 }
@@ -209,8 +211,10 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 	var tabs detail.TabMaker
 	var labels detail.LabelMaker
 	var relabeled detail.Relabeled
+	var settings detail.SettingMaker
 	if opts.Plugins != nil {
 		tabs, labels, relabeled = opts.Plugins.Tabs, opts.Plugins.Labels, opts.Plugins.Relabeled
+		settings = opts.Plugins.Settings
 	}
 	return func(sess ssh.Session) (tea.Model, []tea.ProgramOption) {
 		pty, _, _ := sess.Pty()
@@ -238,6 +242,7 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 			Tabs:       tabs,
 			Labels:     labels,
 			Relabeled:  relabeled,
+			Settings:   settings,
 		})
 		if opts.IdleTimeout > 0 {
 			idled := new(atomic.Bool)

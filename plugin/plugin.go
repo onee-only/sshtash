@@ -105,6 +105,12 @@ type Hooks struct {
 	// labels changed (Host.Relabel), so it answers at once, from what it
 	// keeps; ctx is the screen's.
 	Labels func(ctx context.Context, repos []Repo, v Viewer) map[RepoID]Label
+
+	// Settings are the plugin's settings of repo, on its Manage tab, which
+	// the admin alone has: asked for as the repository's screen opens, so
+	// it answers at once, leaving the reading to Setting.Get. ctx is the
+	// screen's.
+	Settings func(ctx context.Context, repo Repo) []Setting
 }
 
 // Mode is how sshtash runs.

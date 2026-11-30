@@ -40,6 +40,18 @@ func (t *tab) view() string {
 	return strings.Join(lines, "\n")
 }
 
+// opens reports whether mail opens a thread of the tab's kind: whether the
+// repository takes it.
+func (t *tab) opens() bool {
+	switch t.m.accepted(t.repo.Path) {
+	case api.AcceptsAll:
+		return true
+	case api.AcceptsIssues:
+		return t.kind == api.Issue
+	}
+	return false
+}
+
 // listLines is the list, as much of it as fits, the cursor's row shown.
 func (t *tab) listLines() []string {
 	th := t.theme
@@ -52,7 +64,7 @@ func (t *tab) listLines() []string {
 		}
 	}
 	head := strings.Join(filters, th.Note.Render(" · "))
-	if addr := t.m.address(t.repo.Name); addr != "" {
+	if addr := t.m.address(t.repo.Name); addr != "" && t.opens() {
 		head += th.Note.Render("    mail " + addr + " to open one")
 	}
 	lines := []string{head, ""}

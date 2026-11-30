@@ -34,6 +34,8 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("POST "+api.PathState, d.postState)
 	mux.HandleFunc("POST "+api.PathHide, d.postHide)
 	mux.HandleFunc("POST "+api.PathRead, d.postRead)
+	mux.HandleFunc("GET "+api.PathAccepts, d.getAccepts)
+	mux.HandleFunc("POST "+api.PathAccepts, d.postAccepts)
 	return mux
 }
 
@@ -81,7 +83,7 @@ func (d *Daemon) putRepos(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &repos) {
 		return
 	}
-	out := api.Repos{Domain: d.conf.Domain, Counts: map[string]api.Counts{}}
+	out := api.Repos{Domain: d.conf.Domain, Counts: map[string]api.Counts{}, Accepts: map[string]api.Accepts{}}
 	err := d.store.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketRepos)
 		have := map[string]api.Repo{}
@@ -127,6 +129,7 @@ func (d *Daemon) putRepos(w http.ResponseWriter, r *http.Request) {
 			}
 			if rp.Public {
 				out.Counts[rp.ID] = *rec.Counts
+				out.Accepts[rp.ID] = rec.Accepts.OrNone()
 			}
 		}
 		return indexNames(tx)
@@ -341,6 +344,55 @@ func (d *Daemon) postRead(w http.ResponseWriter, r *http.Request) {
 		t.Unread = false
 		return nil
 	})
+}
+
+// getAccepts answers what a repository takes by mail, public or not.
+func (d *Daemon) getAccepts(w http.ResponseWriter, r *http.Request) {
+	q := ask(r)
+	out := api.RepoAccepts{Repo: q.repo}
+	err := d.store.db.View(func(tx *bolt.Tx) error {
+		rec, err := knownRepo(tx, q.repo)
+		out.Accepts = rec.Accepts.OrNone()
+		return err
+	})
+	reply(w, out, err)
+}
+
+// postAccepts sets what a repository takes by mail, public or not: taken
+// while it is public.
+func (d *Daemon) postAccepts(w http.ResponseWriter, r *http.Request) {
+	var req api.RepoAccepts
+	if !decode(w, r, &req) {
+		return
+	}
+	if !req.Accepts.Known() {
+		http.Error(w, fmt.Sprintf("the request: %q is not what a repository may take", req.Accepts), http.StatusBadRequest)
+		return
+	}
+	err := d.store.db.Update(func(tx *bolt.Tx) error {
+		rec, err := knownRepo(tx, req.Repo)
+		if err != nil {
+			return err
+		}
+		rec.Accepts = req.Accepts
+		return putJSON(tx.Bucket(bucketRepos), []byte(req.Repo), rec)
+	})
+	if err == nil {
+		d.log.Info("Accepts", "repo", req.Repo, "accepts", req.Accepts)
+	}
+	reply(w, req, err)
+}
+
+// knownRepo is the repository id, if it is there, public or not.
+func knownRepo(tx *bolt.Tx, id string) (repoRec, error) {
+	rec, ok, err := getRepo(tx, id)
+	switch {
+	case err != nil:
+		return repoRec{}, err
+	case !ok || rec.Gone:
+		return repoRec{}, errNotFound
+	}
+	return rec, nil
 }
 
 // change changes the thread q asks for, as fn does, and tells the feed it

@@ -233,3 +233,14 @@ func (h *Harness) Labels(name string, v plugin.Viewer) []plugin.Label {
 	}
 	return h.host.Labels(context.Background(), []metadata.Repo{repo}, v)[repo.Path]
 }
+
+// Settings is the plugin's settings of the repository named name, as its
+// Manage tab has them.
+func (h *Harness) Settings(name string) []plugin.Setting {
+	h.t.Helper()
+	repo, err := h.svc.Get(context.Background(), name)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return h.host.Settings(context.Background(), repo)
+}

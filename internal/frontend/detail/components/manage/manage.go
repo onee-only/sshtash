@@ -2,8 +2,9 @@
 // Copyright (C) 2026 oneee
 
 // Package manage is the detail screen's Manage tab: the repository's
-// name, description and visibility, changed in a form (e), and the repository deleted
-// (D) once its name is typed to confirm.
+// name, description and visibility, changed in a form (e); the plugins'
+// settings of it, switched between their choices and saved (s); and the
+// repository deleted (D) once its name is typed to confirm.
 //
 // Changes are saved off the UI goroutine, through an Editor. The tab tells
 // the screen what was saved (UpdatedMsg) and what was deleted (DeletedMsg).
@@ -22,6 +23,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/components/repoform"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
+	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
 )
@@ -74,6 +76,7 @@ type mode int
 const (
 	viewing  mode = iota
 	editing       // the form takes keys
+	choosing      // the settings' choices are switched between
 	deleting      // the confirmation takes keys
 )
 
@@ -81,16 +84,22 @@ const (
 // New.
 type Model struct {
 	ctx    context.Context
+	id     uint64 // the tab's, in its settings' replies
 	styles Styles
 	editor Editor
 	width  int
+	height int // how many lines the tab may take
+	offset int // the first line shown
 
 	repo    metadata.Repo
 	mode    mode
 	form    repoform.Model
 	confirm textinput.Model
-	busy    bool   // deleting: the delete is under way
+	busy    bool   // deleting or choosing: the delete, or the save, is under way
 	err     string // deleting: why it was not done
+
+	settings []setting // the plugins' (see WithSettings)
+	at       int       // choosing: the setting switched
 }
 
 // New builds the tab for repo, saving through editor in ctx. A nil editor
@@ -103,10 +112,11 @@ func New(ctx context.Context, st Styles, editor Editor, repo metadata.Repo) Mode
 	is.Cursor.Blink = false
 	in.SetStyles(is)
 	return Model{
-		ctx: ctx, styles: st, editor: editor, repo: repo,
+		ctx: ctx, id: tabs.Add(1), styles: st, editor: editor, repo: repo,
 		form:    repoform.New(st.Form, "save"),
 		confirm: in,
 		width:   1,
+		height:  1 << 20, // all, until SetHeight
 	}
 }
 
@@ -114,8 +124,8 @@ func New(ctx context.Context, st Styles, editor Editor, repo metadata.Repo) Mode
 // Editor to save through.
 func (m Model) Available() bool { return m.editor != nil }
 
-// Typing reports whether the tab takes every key: a form or the
-// confirmation is shown.
+// Typing reports whether the tab takes every key: a form, the settings'
+// choices or the confirmation are.
 func (m Model) Typing() bool { return m.mode != viewing }
 
 // SetWidth sets how many columns the tab may take.
@@ -124,6 +134,13 @@ func (m Model) SetWidth(width int) Model {
 	m.form = m.form.SetWidth(m.width)
 	m.confirm.SetWidth(max(min(m.width, metadata.MaxNameLength), 1))
 	return m
+}
+
+// SetHeight sets how many lines the tab may take: it scrolls to show the
+// rest.
+func (m Model) SetHeight(height int) Model {
+	m.height = max(height, 1)
+	return m.follow()
 }
 
 // Update handles the tab's keys and the answers of its Editor.
@@ -156,8 +173,13 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		m.mode = viewing
 		return m, func() tea.Msg { return DeletedMsg{Repo: msg.repo, Err: msg.err} }
+	case settingReadMsg:
+		return m.settingRead(msg), nil
+	case settingsSavedMsg:
+		return m.settingsSaved(msg), nil
 	case tea.KeyPressMsg:
-		return m.key(msg)
+		m, cmd := m.key(msg)
+		return m.follow(), cmd
 	case tea.PasteMsg:
 		return m.paste(msg)
 	}
@@ -185,10 +207,22 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.form, cmd = m.form.Update(msg)
 		return m, cmd
+	case choosing:
+		return m.chooseKey(msg)
 	case deleting:
 		return m.confirmKey(msg)
 	}
 	switch msg.String() {
+	case "s":
+		return m.choose(), nil
+	case "up", "k":
+		m.offset = max(m.offset-1, 0)
+	case "down", "j":
+		m.offset++
+	case "pgup":
+		m.offset = max(m.offset-m.height, 0)
+	case "pgdown":
+		m.offset += m.height
 	case "e", "enter":
 		var cmd tea.Cmd
 		m.form, cmd = m.form.Fill(m.repo.Name, m.repo.Description, m.repo.Private).Focus()
@@ -252,11 +286,38 @@ func message(err error) string {
 	return strings.ToUpper(s[:1]) + s[1:] + "."
 }
 
-// View draws the tab: the repository's name, description and visibility
-// (or the form changing them), then the section that deletes it (or its confirmation).
+// View draws the tab, as much of it as fits: scrolled as far as it was, or
+// to show what takes keys (see render).
 func (m Model) View() string {
+	lines, _, _ := m.render()
+	off := m.scrolled(len(lines))
+	return strings.Join(lines[off:min(off+m.height, len(lines))], "\n")
+}
+
+// scrolled is the offset of the first line shown, of total.
+func (m Model) scrolled(total int) int {
+	return max(min(m.offset, total-m.height), 0)
+}
+
+// follow is m scrolled as little as may be to show what takes keys; as
+// far as it was, viewing, but no further than the end.
+func (m Model) follow() Model {
+	lines, start, end := m.render()
+	m.offset = m.scrolled(len(lines))
+	if m.mode != viewing {
+		m.offset = widget.Follow(m.offset, start, end, len(lines), m.height)
+	}
+	return m
+}
+
+// render is the whole tab, in lines: the repository's name, description
+// and visibility (or the form changing them), the plugins' settings, then
+// the section that deletes it (or its confirmation); and the lines start to
+// end of it that take keys, if any do.
+func (m Model) render() (lines []string, start, end int) {
 	st := m.styles
 	var b strings.Builder
+	at := func() int { return strings.Count(b.String(), "\n") }
 	b.WriteString(st.Heading.Render("Repository") + "\n\n")
 	if m.mode == editing {
 		b.WriteString(m.form.View())
@@ -273,20 +334,29 @@ func (m Model) View() string {
 		b.WriteString(st.Label.Render("Description") + "\n" + desc + "\n\n")
 		b.WriteString(st.Label.Render("Visibility") + "\n" + st.Value.Render(visibility) + "\n" + st.Note.Render(repoform.Means(m.repo.Private)))
 	}
-	b.WriteString("\n\n\n" + st.Danger.Render("Delete") + "\n\n")
+	if m.mode == editing {
+		end = at()
+	}
+	if s, e, ok := m.settingsView(&b); ok {
+		start, end = s, e
+	}
+	b.WriteString("\n\n\n")
+	deleteAt := at()
+	b.WriteString(st.Danger.Render("Delete") + "\n\n")
 	if m.mode != deleting {
 		b.WriteString(st.Note.Render("Deleting a repository removes it and all its history, for good."))
-		return b.String()
+	} else {
+		b.WriteString("Type " + st.Value.Render(m.repo.Name) + " to delete it, for good:\n")
+		b.WriteString(m.confirm.View())
+		switch {
+		case m.busy:
+			b.WriteString("\n\n" + st.Note.Render("Deleting…"))
+		case m.err != "":
+			b.WriteString("\n\n" + st.Error.Render(m.err))
+		}
+		start, end = deleteAt, at()
 	}
-	b.WriteString("Type " + st.Value.Render(m.repo.Name) + " to delete it, for good:\n")
-	b.WriteString(m.confirm.View())
-	switch {
-	case m.busy:
-		b.WriteString("\n\n" + st.Note.Render("Deleting…"))
-	case m.err != "":
-		b.WriteString("\n\n" + st.Error.Render(m.err))
-	}
-	return b.String()
+	return strings.Split(b.String(), "\n"), start, end
 }
 
 // Hints are the tab's own key hints.
@@ -294,10 +364,20 @@ func (m Model) Hints() []keyhint.Binding {
 	switch {
 	case m.mode == editing:
 		return m.form.Hints()
+	case m.mode == choosing:
+		return m.chooseHints()
 	case m.mode == deleting && m.busy:
 		return nil
 	case m.mode == deleting:
 		return []keyhint.Binding{keyhint.Bind("enter", "delete"), keyhint.Bind("esc", "cancel")}
 	}
-	return []keyhint.Binding{keyhint.Bind("e", "edit"), keyhint.Bind("D", "delete").Dropped(1)}
+	var hints []keyhint.Binding
+	if lines, _, _ := m.render(); len(lines) > m.height {
+		hints = append(hints, keyhint.Bind("↑/↓", "scroll").Dropped(2))
+	}
+	hints = append(hints, keyhint.Bind("e", "edit"))
+	if len(m.readable()) > 0 {
+		hints = append(hints, keyhint.Bind("s", "settings"))
+	}
+	return append(hints, keyhint.Bind("D", "delete").Dropped(1))
 }

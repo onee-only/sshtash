@@ -4,6 +4,8 @@
 package plugin
 
 import (
+	"context"
+
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
@@ -104,4 +106,25 @@ type RevMsg struct{ Commit string }
 type Label struct {
 	Tag  string
 	Note string
+}
+
+// Setting is a plugin's setting of a repository, on its Manage tab: one of
+// some choices, which the admin switches between and saves.
+type Setting struct {
+	// Name is its heading, as "Mail".
+	Name string
+	// Choices are what it may be, in the order they are switched through.
+	Choices []Choice
+	// Get is the choice it is, by its Value. It is called off the screen,
+	// as the tab opens; until it answers, the setting is not changed.
+	Get func(ctx context.Context) (string, error)
+	// Set makes it the choice value; an error, shown, says why it was not.
+	// It is called off the screen.
+	Set func(ctx context.Context, value string) error
+}
+
+// Choice is one of what a Setting may be: Value is how Get and Set say it,
+// Name how the tab shows it, and Note what it means, shown under it.
+type Choice struct {
+	Value, Name, Note string
 }

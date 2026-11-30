@@ -102,6 +102,10 @@ func (s *session) Data(r io.Reader) error {
 	}
 	env := envelope{MailFrom: s.from, Rcpts: s.to, IP: s.ip, Helo: s.helo}
 	if err := s.d.ingest(s.ctx, env, b.Bytes()); err != nil {
+		var refused *smtp.SMTPError
+		if errors.As(err, &refused) {
+			return refused
+		}
 		s.d.log.Error("Could not take a message", "error", err)
 		return errTemp
 	}

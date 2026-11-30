@@ -13,6 +13,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
+	"github.com/onee-only/sshtash/plugin"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
@@ -205,5 +206,38 @@ func TestManageFollowsWidth(t *testing.T) {
 	m = typeInto(drive.Press(switchTo(m, tabManage), "e", "tab"), long)
 	if !strings.Contains(plainView(m), long) {
 		t.Errorf("widened, the form cuts the description:\n%s", plainView(m))
+	}
+}
+
+// TestManageSettings checks the plugins' settings are made for the
+// repository and read as the screen opens, shown on the Manage tab, and
+// s switches them there, taking every key; without the tab, none are made.
+func TestManageSettings(t *testing.T) {
+	var asked []string
+	settings := func(_ context.Context, repo metadata.Repo) []plugin.Setting {
+		asked = append(asked, repo.Name)
+		return []plugin.Setting{{
+			Name:    "Mail",
+			Choices: []plugin.Choice{{Value: "none", Name: "Closed"}, {Value: "all", Name: "Everything"}},
+			Get:     func(context.Context) (string, error) { return "none", nil },
+			Set:     func(context.Context, string) error { return nil },
+		}}
+	}
+	repo := metadata.Repo{Name: "readme", Path: "repo"}
+	m := newModel(t, builder(git_util.FileTree), repo, withEditor(&fakeEditor{}), func(m *Model) { *m = m.WithSettings(settings) })
+	m = switchTo(m, tabManage)
+	if len(asked) != 1 || asked[0] != "readme" || !strings.Contains(plainView(m), "Mail\n\nClosed") {
+		t.Fatalf("asked %v:\n%s", asked, plainView(m))
+	}
+	if m = drive.Press(m, "s", "right"); m.tab != tabManage || !strings.Contains(plainView(m), "‹ Everything ›") {
+		t.Errorf("s, right:\n%s", plainView(m))
+	}
+	if m = drive.Press(m, "q", "esc"); m.closed || m.tab != tabManage || !strings.Contains(plainView(m), "Mail\n\nClosed") {
+		t.Errorf("q, esc: closed %v:\n%s", m.closed, plainView(m))
+	}
+
+	newModel(t, builder(git_util.FileTree), repo, func(m *Model) { *m = m.WithSettings(settings) })
+	if len(asked) != 1 {
+		t.Errorf("made without the Manage tab: %v", asked)
 	}
 }

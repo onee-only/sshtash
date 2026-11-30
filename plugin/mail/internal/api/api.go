@@ -11,7 +11,7 @@ import "time"
 // Plugin and Protocol are what the daemon answers Hello with.
 const (
 	Plugin   = "mail"
-	Protocol = 1
+	Protocol = 2
 )
 
 // The paths the daemon answers.
@@ -36,6 +36,10 @@ const (
 	PathHide = "/v1/hide"
 	// PathRead, POST ReadRequest: the admin has read a thread.
 	PathRead = "/v1/read"
+	// PathAccepts, GET ?repo=: what a repository takes by mail
+	// (RepoAccepts); POST RepoAccepts: the admin sets it, answered with
+	// it.
+	PathAccepts = "/v1/accepts"
 )
 
 // Repo is a repository, as sshtash tells the daemon of it. Only a public
@@ -47,10 +51,46 @@ type Repo struct {
 }
 
 // Repos is the daemon's answer to PathRepos: the domain it is mailed at,
-// and each repository's counts, by ID.
+// and each public repository's counts, and what it takes, by ID.
 type Repos struct {
-	Domain string            `json:"domain"`
-	Counts map[string]Counts `json:"counts"`
+	Domain  string             `json:"domain"`
+	Counts  map[string]Counts  `json:"counts"`
+	Accepts map[string]Accepts `json:"accepts"`
+}
+
+// Accepts is what a repository takes by mail that opens a thread: replies
+// to its threads, and new versions of its series, it takes whatever it
+// is, and so it does whatever the admin mails. Mail it does not take is
+// refused as it is sent, and not kept.
+type Accepts string
+
+const (
+	// AcceptsNone takes nothing new: a repository's, until the admin says
+	// otherwise ("" is it too).
+	AcceptsNone Accepts = "none"
+	// AcceptsIssues takes issues, plain mail, and refuses patches.
+	AcceptsIssues Accepts = "issues"
+	// AcceptsAll takes issues and patches.
+	AcceptsAll Accepts = "all"
+)
+
+// Known reports whether a is one of the Accepts.
+func (a Accepts) Known() bool {
+	return a == AcceptsNone || a == AcceptsIssues || a == AcceptsAll
+}
+
+// OrNone is a, or AcceptsNone if it is "".
+func (a Accepts) OrNone() Accepts {
+	if a == "" {
+		return AcceptsNone
+	}
+	return a
+}
+
+// RepoAccepts is what the repository Repo, by ID, takes by mail.
+type RepoAccepts struct {
+	Repo    string  `json:"repo"`
+	Accepts Accepts `json:"accepts"`
 }
 
 // Counts is how many open threads a repository has, of those anyone may

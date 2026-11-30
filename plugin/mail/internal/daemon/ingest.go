@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/emersion/go-smtp"
 	bolt "go.etcd.io/bbolt"
 
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
@@ -59,6 +60,18 @@ func (d *Daemon) ingest(ctx context.Context, env envelope, raw []byte) error {
 	var a auth
 	if perr == nil {
 		a = check(ctx, d.resolver, raw, m.From.Addr, env.IP, env.Helo, env.MailFrom)
+		taken, refused, err := d.taken(env.Rcpts, m, a)
+		if err != nil {
+			return err
+		}
+		if len(taken) == 0 {
+			d.log.Info("Refused a message", "from", env.MailFrom, "why", refused[0])
+			return &smtp.SMTPError{Code: 550, EnhancedCode: smtp.EnhancedCode{5, 7, 1}, Message: refused[0]}
+		}
+		if len(refused) > 0 {
+			d.log.Info("Refused a message for some of its recipients", "from", env.MailFrom, "why", strings.Join(refused, "; "))
+		}
+		env.Rcpts = taken
 	}
 	received := d.now()
 	trace := fmt.Sprintf("Received: from %s (%s) by %s (sshtash-mail) with %s; %s\r\nAuthentication-Results: %s\r\n",
@@ -117,6 +130,65 @@ func ipString(ip net.IP) string {
 
 // file files m, to r, in its repository's threads, and returns what
 // happened, nil if nothing did.
+// taken is the recipients of m, from a's sender, whose repositories take
+// it, and why the others refuse it.
+func (d *Daemon) taken(rcpts []rcpt, m *message.Message, a auth) (taken []rcpt, refused []string, err error) {
+	admin := a.Verified && d.conf.isAdmin(m.From.Addr)
+	err = d.store.db.View(func(tx *bolt.Tx) error {
+		for _, r := range rcpts {
+			why, err := refuses(tx, r, m, admin)
+			if err != nil {
+				return err
+			}
+			if why == "" {
+				taken = append(taken, r)
+			} else {
+				refused = append(refused, why)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not read the repositories: %w", err)
+	}
+	return taken, refused, nil
+}
+
+// refuses is why r's repository does not take m, "" if it does: as
+// Accepts has it, but that a reply to a thread of it, a new version of a
+// series of it, and what the admin mails, it takes whatever it is.
+func refuses(tx *bolt.Tx, r rcpt, m *message.Message, admin bool) (string, error) {
+	if r.Bounce != "" || r.Unsubscribe || admin {
+		return "", nil
+	}
+	repo, ok, err := getRepo(tx, r.Repo)
+	if err != nil || !ok {
+		return "", err // gone since the RCPT: file's
+	}
+	accepts := repo.Accepts.OrNone()
+	if accepts == api.AcceptsAll || (accepts == api.AcceptsIssues && m.Patch == nil) {
+		return "", nil
+	}
+	num := r.Num
+	if num == 0 {
+		num = threadOf(tx, r.Repo, append(slices.Clone(m.References), m.InReplyTo...)...)
+	}
+	if num != 0 {
+		if _, ok, err := getThread(tx, r.Repo, num); err != nil || ok {
+			return "", err
+		}
+	}
+	if m.Patch != nil && m.Prefix.Version > 1 {
+		if t, err := sameSeries(tx, r.Repo, m); err != nil || t != nil {
+			return "", err
+		}
+	}
+	if accepts == api.AcceptsIssues {
+		return repo.Name + " takes issues by mail, not patches", nil
+	}
+	return repo.Name + " takes no new issues or patches by mail", nil
+}
+
 func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash string, received time.Time) (*api.Event, error) {
 	repo, ok, err := getRepo(tx, r.Repo)
 	if err != nil || !ok || repo.Gone || !repo.Public {

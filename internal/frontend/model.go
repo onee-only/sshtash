@@ -73,6 +73,9 @@ type Options struct {
 	// Labels is the plugins' labels of repositories: their tags in the
 	// index, their notes on a repository's screen. Nil for none.
 	Labels detail.LabelMaker
+	// Settings is the plugins' settings of a repository, on its Manage
+	// tab; nil for none.
+	Settings detail.SettingMaker
 	// Relabeled waits for the plugins to say their labels changed, for
 	// the index and the screens to ask again; nil if they do not.
 	Relabeled detail.Relabeled
@@ -139,6 +142,7 @@ type Model struct {
 	tabs       detail.TabMaker // the plugins' tabs; nil for none
 	labels     detail.LabelMaker
 	relabeled  detail.Relabeled
+	settings   detail.SettingMaker
 	private    bool // the viewer is the admin (Options.Private)
 
 	// dark is the terminal background as last reported (assumed dark until
@@ -197,6 +201,7 @@ func New(opts Options) Model {
 		tabs:       opts.Tabs,
 		labels:     opts.Labels,
 		relabeled:  opts.Relabeled,
+		settings:   opts.Settings,
 		private:    private,
 		remoteAddr: opts.RemoteAddr,
 		dark:       true,
@@ -304,6 +309,9 @@ func (m Model) openDetail(repo metadata.Repo) (tea.Model, tea.Cmd) {
 	m.detail = detail.New(m.ctx, repo, m.open, m.addrOf(repo), m.dark)
 	if m.manage != nil {
 		m.detail = m.detail.WithEditor(m.manage)
+		if m.settings != nil {
+			m.detail = m.detail.WithSettings(m.settings)
+		}
 	}
 	if m.tabs != nil {
 		m.detail = m.detail.WithTabs(m.tabs, plugin.Viewer{Admin: m.private})

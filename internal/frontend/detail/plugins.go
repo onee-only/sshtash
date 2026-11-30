@@ -22,6 +22,19 @@ type TabMaker func(ctx context.Context, tc plugin.TabContext) []plugin.Tab
 // pluginhost.Host.Labels).
 type LabelMaker func(ctx context.Context, repos []metadata.Repo, v plugin.Viewer) map[string][]plugin.Label
 
+// SettingMaker is the plugins' settings of a repository, on its Manage tab
+// (see pluginhost.Host.Settings).
+type SettingMaker func(ctx context.Context, repo metadata.Repo) []plugin.Setting
+
+// WithSettings shows the plugins' settings of the repository, as settings
+// makes them, on the Manage tab: if it is offered (WithEditor, first).
+func (m Model) WithSettings(settings SettingMaker) Model {
+	if m.manage.Available() {
+		m.manage = m.manage.WithSettings(settings(m.ctx, m.repo)).SetHeight(max(m.contentH, 1))
+	}
+	return m
+}
+
 // Relabeled is a command waiting for the plugins to say their labels
 // changed, replying msg once they have; nothing once ctx is done (see
 // pluginhost.Host.Relabeled).

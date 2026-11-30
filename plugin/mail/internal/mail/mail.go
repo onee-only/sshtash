@@ -5,7 +5,8 @@
 // sshtash-mail, of the repositories, follows what the daemon takes, and
 // shows a repository's issues and patches on its Issues and Patches tabs,
 // numbered as one sequence. What is said is said by mail; the tabs read,
-// and the admin opens, closes and hides.
+// and the admin opens, closes and hides, and says on the Manage tab what a
+// repository takes by mail.
 package mail
 
 import (
@@ -15,6 +16,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -66,6 +68,8 @@ type Mail struct {
 	mu     sync.Mutex
 	domain string
 	counts map[plugin.RepoID]api.Counts
+	// accepts is what each public repository takes by mail.
+	accepts map[plugin.RepoID]api.Accepts
 	// changes tells each repository's tabs of its events, to read again.
 	changes map[plugin.RepoID]*plugin.Signal
 	// events counts the events followed, and told is each repository's
@@ -85,12 +89,18 @@ func New() plugin.Plugin {
 
 func (m *Mail) Config() any { return &m.conf }
 
-// The KV: the daemon's domain, and each repository's counts, for labels
-// while the daemon does not answer.
+// The KV: the daemon's domain, and each repository's counts and what it
+// takes (kept), for labels while the daemon does not answer.
 var (
 	keyDomain    = []byte("domain")
 	bucketCounts = []byte("counts")
 )
+
+// kept is what the KV keeps of a repository.
+type kept struct {
+	api.Counts
+	Accepts api.Accepts `json:"accepts,omitempty"`
+}
 
 func (m *Mail) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 	var err error
@@ -103,6 +113,7 @@ func (m *Mail) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 	}
 	m.host, m.sync = h, make(chan struct{}, 1)
 	m.counts, m.changes, m.told = map[plugin.RepoID]api.Counts{}, map[plugin.RepoID]*plugin.Signal{}, map[plugin.RepoID]uint64{}
+	m.accepts = map[plugin.RepoID]api.Accepts{}
 	err = h.KV().View(func(b plugin.Bucket) error {
 		m.domain = string(b.Get(keyDomain))
 		cb, err := b.Bucket(bucketCounts)
@@ -110,9 +121,9 @@ func (m *Mail) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 			return err
 		}
 		return cb.ForEach(nil, func(k, v []byte) error {
-			var c api.Counts
+			var c kept
 			if json.Unmarshal(v, &c) == nil {
-				m.counts[string(k)] = c
+				m.counts[string(k)], m.accepts[string(k)] = c.Counts, c.Accepts.OrNone()
 			}
 			return nil
 		})
@@ -122,7 +133,7 @@ func (m *Mail) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 	}
 	h.Go("repos", m.tellRepos)
 	h.Go("follow", m.follow)
-	return plugin.Hooks{Changed: m.changed, Tabs: m.tabs, Labels: m.labels}, nil
+	return plugin.Hooks{Changed: m.changed, Tabs: m.tabs, Labels: m.labels, Settings: m.settings}, nil
 }
 
 // changed is told a repository changed: if the catalog's, the daemon is
@@ -213,8 +224,12 @@ func (m *Mail) putRepos(ctx context.Context) error {
 	m.mu.Lock()
 	counts := newer(out.Counts, m.counts, m.told, asked)
 	out.Counts = counts
-	same := m.domain == out.Domain && maps.Equal(m.counts, counts)
+	same := m.domain == out.Domain && maps.Equal(m.counts, counts) && maps.Equal(m.accepts, out.Accepts)
 	m.domain, m.counts = out.Domain, counts
+	if out.Accepts != nil {
+		m.accepts = out.Accepts
+	}
+	keep := m.kept()
 	m.mu.Unlock()
 	if !same {
 		m.host.Relabel()
@@ -241,14 +256,23 @@ func (m *Mail) putRepos(ctx context.Context) error {
 				return err
 			}
 		}
-		for id, c := range out.Counts {
-			raw, _ := json.Marshal(c)
+		for id, k := range keep {
+			raw, _ := json.Marshal(k)
 			if err := cb.Put([]byte(id), raw); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// kept is what the KV is to keep of each repository; m.mu is held.
+func (m *Mail) kept() map[plugin.RepoID]kept {
+	out := make(map[plugin.RepoID]kept, len(m.counts))
+	for id, c := range m.counts {
+		out[id] = kept{Counts: c, Accepts: m.accepts[id]}
+	}
+	return out
 }
 
 // newer is the counts listed, asked for as the asked'th event was
@@ -276,6 +300,7 @@ func (m *Mail) follow(ctx context.Context) error {
 		m.mu.Lock()
 		m.events++
 		m.counts[ev.Repo], m.told[ev.Repo] = ev.Counts, m.events
+		k := kept{Counts: ev.Counts, Accepts: m.accepts[ev.Repo]}
 		m.mu.Unlock()
 		m.signal(ev.Repo).Notify()
 		m.host.Relabel()
@@ -284,7 +309,7 @@ func (m *Mail) follow(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			raw, _ := json.Marshal(ev.Counts)
+			raw, _ := json.Marshal(k)
 			return cb.Put([]byte(ev.Repo), raw)
 		})
 		if err != nil {
@@ -326,7 +351,7 @@ func (m *Mail) address(name string) string {
 
 // labels tags each public repository with its open issues and patches,
 // and the admin's with what they have not read; and notes where it is
-// mailed.
+// mailed, if it takes anything new.
 func (m *Mail) labels(_ context.Context, repos []plugin.Repo, v plugin.Viewer) map[plugin.RepoID]plugin.Label {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -347,8 +372,8 @@ func (m *Mail) labels(_ context.Context, repos []plugin.Repo, v plugin.Viewer) m
 			parts = append(parts, fmt.Sprintf("%d new", c.Unread))
 		}
 		l := plugin.Label{Tag: strings.Join(parts, ", ")}
-		if m.domain != "" {
-			l.Note = "Issues and patches by mail: " + r.Name + "@" + m.domain
+		if what := takes(m.accepts[r.Path]); m.domain != "" && what != "" {
+			l.Note = what + " by mail: " + r.Name + "@" + m.domain
 		}
 		if l != (plugin.Label{}) {
 			out[r.Path] = l
@@ -365,4 +390,83 @@ func plural(n int, what string) string {
 		return fmt.Sprintf("%d %ses", n, what)
 	}
 	return fmt.Sprintf("%d %ss", n, what)
+}
+
+// takes is what a repository that accepts a takes, said: "" for nothing
+// new.
+func takes(a api.Accepts) string {
+	switch a {
+	case api.AcceptsAll:
+		return "Issues and patches"
+	case api.AcceptsIssues:
+		return "Issues"
+	}
+	return ""
+}
+
+// accepted is what the repository id takes by mail, as last told.
+func (m *Mail) accepted(id plugin.RepoID) api.Accepts {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.accepts[id].OrNone()
+}
+
+// choices are what a repository may take by mail, as the Manage tab
+// switches between them.
+var choices = []plugin.Choice{
+	{Value: string(api.AcceptsNone), Name: "Closed", Note: "Nothing new is taken by mail: replies to its issues and patches still are."},
+	{Value: string(api.AcceptsIssues), Name: "Issues only", Note: "Issues are taken by mail, patches refused; replies always are."},
+	{Value: string(api.AcceptsAll), Name: "Issues and patches", Note: "Issues and patches are taken by mail."},
+}
+
+// settings is what repo takes by mail, read from the daemon and set
+// there: while it is public, mail that it does not take is refused.
+func (m *Mail) settings(_ context.Context, repo plugin.Repo) []plugin.Setting {
+	id := repo.Path
+	return []plugin.Setting{{
+		Name:    "Mail",
+		Choices: choices,
+		Get: func(ctx context.Context) (string, error) {
+			var out api.RepoAccepts
+			err := m.client.JSON(ctx, http.MethodGet, api.PathAccepts+"?"+url.Values{"repo": {id}}.Encode(), nil, &out)
+			if err != nil {
+				return "", fmt.Errorf("sshtash-mail did not answer: %w", err)
+			}
+			m.setAccepts(id, out.Accepts.OrNone())
+			return string(out.Accepts.OrNone()), nil
+		},
+		Set: func(ctx context.Context, value string) error {
+			req := api.RepoAccepts{Repo: id, Accepts: api.Accepts(value)}
+			if err := m.client.JSON(ctx, http.MethodPost, api.PathAccepts, req, nil); err != nil {
+				return fmt.Errorf("sshtash-mail did not answer: %w", err)
+			}
+			m.setAccepts(id, req.Accepts)
+			return nil
+		},
+	}}
+}
+
+// setAccepts keeps what the repository id takes, as the daemon says, and
+// relabels if it changed.
+func (m *Mail) setAccepts(id plugin.RepoID, a api.Accepts) {
+	m.mu.Lock()
+	was, known := m.accepts[id]
+	m.accepts[id] = a
+	k := kept{Counts: m.counts[id], Accepts: a}
+	m.mu.Unlock()
+	if known && was == a {
+		return
+	}
+	m.host.Relabel()
+	err := m.host.KV().Update(func(b plugin.Bucket) error {
+		cb, err := b.Bucket(bucketCounts)
+		if err != nil {
+			return err
+		}
+		raw, _ := json.Marshal(k)
+		return cb.Put([]byte(id), raw)
+	})
+	if err != nil {
+		m.host.Logger().Error("Could not keep what a repository takes", "error", err)
+	}
 }

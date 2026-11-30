@@ -113,7 +113,10 @@ git_idle_timeout = "1m"
 # thread #n. Issues and patches are numbered in one sequence, and shown on
 # the repository's Issues and Patches tabs: a patch applied in memory to
 # the branch its subject names ([PATCH <branch>]), or else the default one.
-# Nothing is written to the repository. The mail is taken and kept by the
+# Nothing is written to the repository. A repository takes nothing new by
+# mail until the admin says, on its Manage tab, that it takes issues, or
+# issues and patches; mail it does not take is refused as it is sent, but
+# replies to its threads it always takes. The mail is taken and kept by the
 # plugin's daemon, sshtash-mail, which runs beside sshtash with a
 # configuration of its own (plugin/mail/sshtash-mail.example.toml).
 # [plugins.mail]

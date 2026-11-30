@@ -611,6 +611,8 @@ func (r *refusing) Changed(id string, what repos.Changes) {
 
 func (r *refusing) Tabs(context.Context, plugin.TabContext) []plugin.Tab { return nil }
 
+func (r *refusing) Settings(context.Context, metadata.Repo) []plugin.Setting { return nil }
+
 func (r *refusing) Relabeled(context.Context, tea.Msg) tea.Cmd { return nil }
 
 func (r *refusing) Labels(context.Context, []metadata.Repo, plugin.Viewer) map[string][]plugin.Label {

@@ -80,6 +80,7 @@ func NewCmd() *cobra.Command {
 				Tabs:      plugins.Tabs,
 				Labels:    plugins.Labels,
 				Relabeled: plugins.Relabeled,
+				Settings:  plugins.Settings,
 			})
 			p := tea.NewProgram(
 				m,
