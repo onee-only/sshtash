@@ -19,8 +19,10 @@
 // fixtures.go composes the Builder into ready-made repositories.
 //
 // Fixtures live entirely in the supplied filesystem, so they never touch the
-// OS and never inherit the host's global git config (e.g. commit.gpgSign),
-// which go-git would otherwise read when committing.
+// OS. Nor do they inherit the host's global or system git config (e.g.
+// commit.gpgSign), which go-git reads when committing and tagging: the
+// package registers go-git's config loader plugin with an empty config, for
+// the whole process, before anything asks for it.
 package git_util
 
 import (
@@ -32,13 +34,24 @@ import (
 	"github.com/go-git/go-billy/v6/memfs"
 	billyutil "github.com/go-git/go-billy/v6/util"
 	gogit "github.com/go-git/go-git/v6"
-	"github.com/go-git/go-git/v6/config"
 	"github.com/go-git/go-git/v6/plumbing"
 	"github.com/go-git/go-git/v6/plumbing/cache"
 	"github.com/go-git/go-git/v6/plumbing/filemode"
 	"github.com/go-git/go-git/v6/plumbing/object"
 	"github.com/go-git/go-git/v6/storage/filesystem"
+	"github.com/go-git/go-git/v6/x/plugin"
+	xconfig "github.com/go-git/go-git/v6/x/plugin/config"
 )
+
+// The global and system git config, as go-git loads them for commits and
+// tags, are empty: go-git's default loader would read the host's. The
+// loader freezes once asked, so it is replaced as the package starts.
+func init() {
+	err := plugin.Register(plugin.ConfigLoader(), func() plugin.ConfigSource { return xconfig.NewEmpty() })
+	if err != nil {
+		panic(fmt.Sprintf("git_util: the config loader: %v", err))
+	}
+}
 
 // Author identifies a commit author/committer. The zero Author falls back to
 // DefaultAuthor, so callers only set it when a scenario cares about identity.
@@ -428,8 +441,7 @@ func (b *Builder) AnnotatedTag(name, msg string) *Builder {
 	return b
 }
 
-// initRepo initialises a non-bare repository at rel and returns it. Signing is
-// disabled so commits do not depend on the host's git config.
+// initRepo initialises a non-bare repository at rel and returns it.
 func initRepo(fs billy.Filesystem, rel string) (*gogit.Repository, error) {
 	worktree, err := chroot(fs, rel)
 	if err != nil {
@@ -445,9 +457,6 @@ func initRepo(fs billy.Filesystem, rel string) (*gogit.Repository, error) {
 	if err != nil {
 		return nil, fmt.Errorf("init %s: %w", rel, err)
 	}
-	if err := disableSigning(gr); err != nil {
-		return nil, err
-	}
 	return gr, nil
 }
 
@@ -455,8 +464,8 @@ func initRepo(fs billy.Filesystem, rel string) (*gogit.Repository, error) {
 // directly at rel, paired with a throwaway in-memory working tree the Builder
 // stages against. The commit machinery needs a working tree, but only the
 // storage at rel is kept, so the on-disk result is a genuine bare layout
-// (HEAD/objects/refs at rel, no .git directory). Signing is disabled so commits
-// do not depend on the host's git config.
+// (HEAD/objects/refs and a config saying it is bare at rel, no .git
+// directory).
 func initBareRepoWorktree(fs billy.Filesystem, rel string) (*gogit.Repository, error) {
 	dotgit, err := chroot(fs, rel)
 	if err != nil {
@@ -468,8 +477,15 @@ func initBareRepoWorktree(fs billy.Filesystem, rel string) (*gogit.Repository, e
 	if err != nil {
 		return nil, fmt.Errorf("init bare %s: %w", rel, err)
 	}
-	if err := disableSigning(gr); err != nil {
-		return nil, err
+	// Init, given a working tree, writes no config: a bare repository has
+	// one, saying it is bare, which is how it is told one when served.
+	cfg, err := gr.Config()
+	if err != nil {
+		return nil, fmt.Errorf("config %s: %w", rel, err)
+	}
+	cfg.Core.IsBare = true
+	if err := gr.SetConfig(cfg); err != nil {
+		return nil, fmt.Errorf("config %s: %w", rel, err)
 	}
 	return gr, nil
 }
@@ -492,20 +508,4 @@ func chroot(fs billy.Filesystem, rel string) (billy.Filesystem, error) {
 		return nil, err
 	}
 	return fs.Chroot(rel)
-}
-
-// disableSigning writes commit.gpgSign=false into the repository's local
-// config. go-git merges system/global/local config when committing (with
-// local winning), and the Auto config loader it registers by default would
-// otherwise pick up the host's global commit.gpgSign=true.
-func disableSigning(gr *gogit.Repository) error {
-	cfg, err := gr.Config()
-	if err != nil {
-		return fmt.Errorf("config: %w", err)
-	}
-	cfg.Commit.GpgSign = config.NewOptBool(false)
-	if err := gr.SetConfig(cfg); err != nil {
-		return fmt.Errorf("set config: %w", err)
-	}
-	return nil
 }

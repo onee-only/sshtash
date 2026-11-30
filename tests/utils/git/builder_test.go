@@ -4,6 +4,8 @@
 package git_util
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -466,5 +468,46 @@ func TestCommitMerge(t *testing.T) {
 	files := treeFiles(t, repo, head.Hash())
 	if !files["base.txt"] || !files["login.go"] {
 		t.Fatalf("merged tree = %v, want base.txt and login.go", files)
+	}
+}
+
+// TestBuilderIgnoresHostConfig checks the host's global and system git
+// config are not read: signing asked for there, commits and annotated tags
+// are made unsigned, by DefaultAuthor, and the repositories' own config
+// says nothing of signing, only whether it is bare.
+func TestBuilderIgnoresHostConfig(t *testing.T) {
+	host := filepath.Join(t.TempDir(), "gitconfig")
+	body := "[user]\n\tname = Host\n\temail = host@example.org\n[commit]\n\tgpgSign = true\n[tag]\n\tgpgSign = true\n"
+	if err := os.WriteFile(host, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", host)
+	t.Setenv("GIT_CONFIG_SYSTEM", host)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "")
+
+	for name, b := range map[string]*Builder{
+		"repo": NewRepo(memfs.New(), "repo"),
+		"bare": NewBareRepo(memfs.New(), "repo"),
+	} {
+		b = mustBuild(t, b.Write("a.txt", "a\n").Commit("first").AnnotatedTag("v1", "release\n"))
+		c, err := b.Repository().CommitObject(b.Head())
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if c.Signature != "" || c.Author.Name != DefaultAuthor.Name {
+			t.Errorf("%s: commit by %s, signed %q", name, c.Author.Name, c.Signature)
+		}
+		ref, err := b.Repository().Tag("v1")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		tag, err := b.Repository().TagObject(ref.Hash())
+		if err != nil || tag.Signature != "" {
+			t.Errorf("%s: tag %v, signed %q", name, err, tag.Signature)
+		}
+		local, err := b.Repository().Config()
+		if err != nil || local.Commit.GpgSign.IsSet() || local.Core.IsBare != (name == "bare") {
+			t.Errorf("%s: local config %v, commit.gpgSign set %v, bare %v", name, err, local.Commit.GpgSign.IsSet(), local.Core.IsBare)
+		}
 	}
 }
