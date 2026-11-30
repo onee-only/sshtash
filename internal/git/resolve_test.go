@@ -4,6 +4,7 @@
 package git
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -165,5 +166,54 @@ func TestCommitRef(t *testing.T) {
 	// The Full name resolves like any other ref's.
 	if c, err := r.Commit(t.Context(), ref.Full); err != nil || c.Hash != head.Hash {
 		t.Errorf("Commit(%s) = %v, %v", ref.Full, c, err)
+	}
+}
+
+// revisions is a Revisions with the refs given, whose commits' hashes are
+// commits.
+type revisions struct {
+	branches, tags []Ref
+	commits        []string
+}
+
+func (r revisions) Branches(context.Context) ([]Ref, error) { return r.branches, nil }
+func (r revisions) Tags(context.Context) ([]Ref, error)     { return r.tags, nil }
+func (r revisions) ResolveCommit(_ context.Context, prefix string) (*Commit, error) {
+	if len(prefix) < MinPrefixLen || strings.Trim(prefix, "0123456789abcdef") != "" {
+		return nil, ErrBadPrefix
+	}
+	var found []string
+	for _, c := range r.commits {
+		if strings.HasPrefix(c, prefix) {
+			found = append(found, c)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return nil, ErrResolve
+	case 1:
+		return &Commit{Hash: found[0]}, nil
+	}
+	return nil, ErrAmbiguous
+}
+
+func TestFindRev(t *testing.T) {
+	main := Ref{Name: "main", Full: "refs/heads/main", Kind: RefBranch, Hash: "aaaa1111"}
+	both := Ref{Name: "both", Full: "refs/heads/both", Kind: RefBranch, Hash: "aaaa1111"}
+	bothTag := Ref{Name: "both", Full: "refs/tags/both", Kind: RefTag, Hash: "bbbb2222"}
+	v1 := Ref{Name: "v1", Full: "refs/tags/v1", Kind: RefTag, Hash: "bbbb2222"}
+	src := revisions{branches: []Ref{both, main}, tags: []Ref{bothTag, v1}, commits: []string{"aaaa1111", "bbbb2222", "bbbb3333"}}
+	for rev, want := range map[string]Ref{
+		"main": main, "refs/heads/main": main, "v1": v1, "both": both,
+		"refs/tags/both": bothTag, "aaaa": CommitRef("aaaa1111"), "bbbb3": CommitRef("bbbb3333"),
+	} {
+		if got, err := FindRev(t.Context(), src, rev); err != nil || got != want {
+			t.Errorf("FindRev(%q) = %+v, %v; want %+v", rev, got, err, want)
+		}
+	}
+	for rev, want := range map[string]error{"nope": ErrResolve, "cccc": ErrResolve, "bbbb": ErrAmbiguous} {
+		if _, err := FindRev(t.Context(), src, rev); !errors.Is(err, want) {
+			t.Errorf("FindRev(%q) err = %v, want %v", rev, err, want)
+		}
 	}
 }

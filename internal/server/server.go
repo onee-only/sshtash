@@ -14,6 +14,7 @@ package server
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/url"
 	"sync/atomic"
@@ -27,6 +28,7 @@ import (
 	"charm.land/wish/v2/bubbletea"
 
 	"github.com/onee-only/sshtash/internal/access"
+	"github.com/onee-only/sshtash/internal/address"
 	"github.com/onee-only/sshtash/internal/frontend"
 	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/git"
@@ -99,6 +101,9 @@ type Plugins interface {
 	Settings(ctx context.Context, repo metadata.Repo) []plugin.Setting
 	// Relabeled waits for them to say their labels changed.
 	Relabeled(ctx context.Context, msg tea.Msg) tea.Cmd
+	// Export writes an item of theirs as it is, or returns
+	// plugin.ErrNotMine.
+	Export(ctx context.Context, repo metadata.Repo, v plugin.Viewer, it plugin.Item, w io.Writer) error
 }
 
 // Server is an SSH server for the TUI and git fetches.
@@ -144,13 +149,15 @@ func New(opts Options) (*Server, error) {
 		},
 		wish.WithMiddleware(
 			// Run last to first: every session's client is identified as
-			// the admin or anonymous, and logged; git commands are served
-			// before activeterm turns away sessions without a terminal, and
-			// what is left of them is the TUI. (A session that panics is
-			// ended by the ssh package, with exit status 1.)
+			// the admin or anonymous, and logged; git commands are served,
+			// and then addresses, raw or told how to be had without a
+			// terminal, before activeterm turns away the other sessions
+			// without one, and what is left of them is the TUI. (A session
+			// that panics is ended by the ssh package, with exit status 1.)
 			bubbletea.Middleware(s.teaHandler(opts)),
 			idleNotice(opts.IdleTimeout),
 			activeterm.Middleware(),
+			addressed(s.git, opts.CloneAddr),
 			gitCommands(s.git),
 			identify(opts.Access),
 		),
@@ -221,6 +228,7 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 		// Anonymous clients see the public repositories, and change
 		// nothing.
 		admin := isAdmin(sess.Context())
+		target, _ := sess.Context().Value(targetKey{}).(*address.Target)
 		var manage frontend.Manager
 		if admin {
 			manage = opts.Manage
@@ -243,6 +251,7 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 			Labels:     labels,
 			Relabeled:  relabeled,
 			Settings:   settings,
+			Target:     target,
 		})
 		if opts.IdleTimeout > 0 {
 			idled := new(atomic.Bool)

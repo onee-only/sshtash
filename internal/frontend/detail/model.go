@@ -171,6 +171,11 @@ type Model struct {
 	// Manage tab: the repository's name and description, and deleting it.
 	manage manage.Model
 
+	// Where an address has the screen open, as far as it is not there yet
+	// (see WithTarget), and a note on the control row, until the next key.
+	goal   goal
+	notice string
+
 	// The plugins' tabs, between History and Manage (see WithTabs).
 	plugins []pluginTab
 	// The plugins' notes of the repository, by its name (see WithLabels).
@@ -235,7 +240,7 @@ func (m *Model) Init() tea.Cmd {
 	for _, p := range m.plugins {
 		cmds = append(cmds, wrapTab(p.id, p.tab.Init()))
 	}
-	return tea.Batch(cmds...)
+	return tea.Batch(append(cmds, m.gotoItem())...)
 }
 
 // SetSize sets the screen's size before Init. Later resizes arrive as
@@ -301,14 +306,22 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		switch {
 		case msg.err == nil:
 			m.headRef = msg.ref
-			return m.selectRef(msg.ref)
 		case errors.Is(msg.err, git.ErrNoHead):
 			m.noHead = true
-			return m.fallbackRef()
 		default:
 			m.headErr = msg.err
-			return m, nil
 		}
+		if m.goal.rev != "" {
+			// HEAD's, if it is not there.
+			return m, m.findRevCmd(m.goal.rev)
+		}
+		return m.selectDefault()
+
+	case revFoundMsg:
+		return m.revFound(msg)
+
+	case pathFoundMsg:
+		return m.pathFound(msg)
 
 	case refsLoadedMsg:
 		if msg.id != m.req.refs {
@@ -332,7 +345,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.tipCommit = msg.commit
 		m.rev = msg.commit.Hash
 		m, told := m.toPlugins(plugin.RevMsg{Commit: m.rev})
-		return m, tea.Batch(m.loadPinned(), told)
+		return m, tea.Batch(m.loadPinned(), told, m.findPathCmd())
 
 	case readme.AbsentMsg:
 		// The revision has no README, so its tab disappears; leave it for
@@ -437,8 +450,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 // that was never created, for example), so the screen still has something to
 // show.
 func (m Model) fallbackRef() (Model, tea.Cmd) {
-	if !m.noHead || m.ref.Full != "" {
-		return m, nil
+	if !m.noHead || m.ref.Full != "" || m.goal.rev != "" {
+		return m, nil // or a Target's revision is being found
 	}
 	switch {
 	case len(m.branches) > 0:
@@ -465,7 +478,7 @@ func (m Model) uninitialized() bool {
 func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	// Notes on a missing path or a file without blame last until the next
 	// key.
-	m.code, m.fileNotice = m.code.ClearNote(), ""
+	m.code, m.fileNotice, m.notice = m.code.ClearNote(), "", ""
 	if m.picker.IsOpen() {
 		var cmd tea.Cmd
 		m.picker, cmd = m.picker.Update(msg)
@@ -500,6 +513,8 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m.leave()
 	case "c":
 		return m.copyRemote()
+	case "y", "Y":
+		return m.copyLink(msg.String() == "Y")
 	case "?":
 		m.footer = m.footer.Toggle()
 		return m, nil

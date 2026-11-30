@@ -17,6 +17,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/assets/license"
+	"github.com/onee-only/sshtash/internal/address"
 	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/frontend/hello"
 	"github.com/onee-only/sshtash/internal/frontend/index"
@@ -79,6 +80,11 @@ type Options struct {
 	// Relabeled waits for the plugins to say their labels changed, for
 	// the index and the screens to ask again; nil if they do not.
 	Relabeled detail.Relabeled
+
+	// Target is where an address has the UI open, past the hello screen
+	// and the index: a repository's screen, at what it names. Nil opens
+	// the hello screen.
+	Target *address.Target
 }
 
 // Manager changes the catalog; *repos.Manager is one. Its methods block, and
@@ -145,6 +151,12 @@ type Model struct {
 	settings   detail.SettingMaker
 	private    bool // the viewer is the admin (Options.Private)
 
+	// target is where the UI opens, nil at the hello screen (see
+	// Options.Target); listed, whether the index has been started.
+	target *address.Target
+	listed bool
+	svc    *metadata.Service
+
 	// dark is the terminal background as last reported (assumed dark until
 	// the terminal answers), passed to a detail screen when it opens.
 	dark bool
@@ -189,11 +201,15 @@ func New(opts Options) Model {
 		}
 	}
 
+	first := screenHello
+	if opts.Target != nil {
+		first = screenIndex // until the Target's repository is found
+	}
 	return Model{
 		ctx:        ctx,
 		width:      opts.Width,
 		height:     opts.Height,
-		screen:     screenHello,
+		screen:     first,
 		hello:      hello.New(opts.Term, opts.Width, opts.Height, cmp.Or(opts.Source, license.Source)),
 		index:      index.New(loader).WithCreator(create).WithTags(tagger(ctx, opts.Labels, private), relabeler(ctx, opts.Relabeled)),
 		open:       open,
@@ -204,6 +220,8 @@ func New(opts Options) Model {
 		settings:   opts.Settings,
 		private:    private,
 		remoteAddr: opts.RemoteAddr,
+		target:     opts.Target,
+		svc:        svc,
 		dark:       true,
 		tooSmall:   lipgloss.NewStyle().Foreground(palette.Red).Align(lipgloss.Center),
 	}
@@ -213,7 +231,58 @@ func New(opts Options) Model {
 // repository index is intentionally not initialized yet: its loader runs only
 // once the user advances past diagnostics.
 func (m Model) Init() tea.Cmd {
+	if m.target != nil {
+		// Past the hello screen, whose query of the background is asked
+		// here.
+		return tea.Batch(tea.RequestBackgroundColor, m.findTarget())
+	}
 	return m.hello.Init()
+}
+
+// targetMsg is the repository the Target names, found, or not.
+type targetMsg struct {
+	repo metadata.Repo
+	err  error
+}
+
+// findTarget finds the repository the Target names, as the viewer may see
+// it.
+func (m Model) findTarget() tea.Cmd {
+	ctx, svc, name, private := m.ctx, m.svc, m.target.Repo, m.private
+	return func() tea.Msg {
+		repo, err := svc.Get(ctx, name)
+		if err == nil && repo.Private && !private {
+			err = metadata.ErrNotFound
+		}
+		return targetMsg{repo: repo, err: err}
+	}
+}
+
+// targetFound opens the repository's screen at the Target, or, if it is
+// not there to be seen, the index, saying so.
+func (m Model) targetFound(msg targetMsg) (tea.Model, tea.Cmd) {
+	t := *m.target
+	m.target = nil
+	if msg.err != nil || m.open == nil {
+		m.index = m.index.SetNotice(fmt.Sprintf("There is no repository %q.", t.Repo))
+		return m.toIndex()
+	}
+	m.screen = screenDetail // as openDetail asks, from the index
+	model, cmd := m.openDetail(msg.repo, detail.Target{Rev: t.Rev, Path: t.Path, Item: t.Item})
+	return model, cmd
+}
+
+// toIndex shows the index, listed again: started, the first time.
+func (m Model) toIndex() (tea.Model, tea.Cmd) {
+	m.screen = screenIndex
+	m.index.SetSize(m.width, m.height)
+	if !m.listed {
+		m.listed = true
+		return m, m.index.Init()
+	}
+	var cmd tea.Cmd
+	m.index, cmd = m.index.Refresh()
+	return m, cmd
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -258,9 +327,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case hello.DoneMsg:
 		// Advance to the repository index and kick off its initial load now.
-		m.screen = screenIndex
-		m.index.SetSize(m.width, m.height)
-		return m, m.index.Init()
+		return m.toIndex()
+
+	case targetMsg:
+		return m.targetFound(msg)
 
 	case index.SelectedMsg:
 		// Asked for on the index: one that arrives once the user has left
@@ -268,16 +338,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.screen != screenIndex {
 			return m, nil
 		}
-		return m.openDetail(msg.Repo)
+		return m.openDetail(msg.Repo, detail.Target{})
 
 	case detail.BackMsg:
 		// Leave the detail view and return to the repository index, listed
 		// again: what was seen there may have changed it.
-		m.screen = screenIndex
 		m.detail = detail.Model{}
-		var cmd tea.Cmd
-		m.index, cmd = m.index.Refresh()
-		return m, cmd
+		return m.toIndex()
 
 	case detail.UpdatedMsg:
 		// Renamed perhaps: the clone address follows the name.
@@ -285,28 +352,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case detail.DeletedMsg:
-		m.screen = screenIndex
 		m.detail = detail.Model{}
 		notice := "Deleted " + msg.Repo.Name + "."
 		if msg.Err != nil {
 			notice = "Deleted " + msg.Repo.Name + ", but its storage could not be removed."
 		}
-		var cmd tea.Cmd
-		m.index, cmd = m.index.SetNotice(notice).Refresh()
-		return m, cmd
+		m.index = m.index.SetNotice(notice)
+		return m.toIndex()
 	}
 
 	return m.updateActive(msg)
 }
 
-// openDetail switches to the detail screen for the activated repository. The
-// screen opens the repository itself, off the UI goroutine, and reports a
-// failure to open in place. Without an opener activation does nothing.
-func (m Model) openDetail(repo metadata.Repo) (tea.Model, tea.Cmd) {
+// openDetail switches to the detail screen for the activated repository, at
+// t. The screen opens the repository itself, off the UI goroutine, and
+// reports a failure to open in place. Without an opener activation does
+// nothing.
+func (m Model) openDetail(repo metadata.Repo, t detail.Target) (tea.Model, tea.Cmd) {
 	if m.open == nil {
 		return m, nil
 	}
-	m.detail = detail.New(m.ctx, repo, m.open, m.addrOf(repo), m.dark)
+	m.detail = detail.New(m.ctx, repo, m.open, m.addrOf(repo), m.dark).WithTarget(t)
 	if m.manage != nil {
 		m.detail = m.detail.WithEditor(m.manage)
 		if m.settings != nil {

@@ -63,9 +63,11 @@ func Bind(key, desc string) Hint { return keyhint.Bind(key, desc) }
 // revision to tell it of (RevMsg).
 //
 // The screen keeps its keys: tab and shift+tab move between tabs, b opens
-// the branch picker, c copies the clone address, ? folds the hints, and
-// esc and q step back (but in a tab that is Nested, see Nester); the tab
-// has the others. While it Typing, it has every key.
+// the branch picker, c copies the clone address, y and Y a link to what is
+// shown (see Linker), ? folds the hints, and esc and q step back (but in a
+// tab that is Nested, see Nester); the tab has the others. While it
+// Typing, it has every key: a text input of it has the cursor, or it asks
+// a question its next key answers.
 //
 // What a tab's commands reply comes back to that tab alone, a batch's and
 // a sequence's too: a tab is not told other tabs' or the screen's
@@ -84,7 +86,7 @@ type Tab interface {
 	// Hints are the tab's key hints.
 	Hints() []Hint
 	// Typing reports whether the tab takes every key: a text input of it
-	// has the cursor.
+	// has the cursor, or it asks a question its next key answers.
 	Typing() bool
 }
 
@@ -95,6 +97,26 @@ type Nester interface {
 	Tab
 	Nested() bool
 }
+
+// Linker is a Tab with items an address names (see Item), which it can
+// open: "ssh -t host repo:3" opens the repository's screen, and on it the
+// tab whose item 3 is.
+type Linker interface {
+	Tab
+	// Goto has the tab open it, if it is the tab's: ok, the tab finds out,
+	// and a command of it replies GotoMsg once it knows, which the screen
+	// is told, not the tab; else the tab is unchanged, and has nothing to
+	// reply. Every Linker of the screen is asked, as it opens.
+	Goto(it Item) (t Tab, cmd tea.Cmd, ok bool)
+	// Link is the item the tab shows, as an address names it raw (with
+	// Patch, if what it shows has patches to apply); the zero Item for
+	// none.
+	Link() Item
+}
+
+// GotoMsg is what a Linker replies to Goto: Found, the item is the tab's,
+// open, and the screen shows the tab.
+type GotoMsg struct{ Found bool }
 
 // RevMsg tells the tabs of the revision the screen shows, when it pins one:
 // Commit is its commit's hash.

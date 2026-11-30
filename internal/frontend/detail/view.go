@@ -42,6 +42,9 @@ func (m Model) View() string {
 // place of the Code tab.
 func (m Model) uninitializedView() string {
 	header := m.headerView()
+	if m.notice != "" {
+		header = stack(header, "", m.styles.notice.Render(widget.Truncate(m.notice, m.maxWidth())))
+	}
 	hints := m.footerView()
 	h := max(m.height-lipgloss.Height(header)-lipgloss.Height(hints)-2, 1)
 	note := m.styles.dim.Render("This repository is not initialized.")
@@ -122,11 +125,18 @@ func (m Model) renderHeader() string {
 // copied with a key binding, so there is no Copy button here.
 func (m Model) controlRow() string {
 	if m.ref.Full == "" {
+		if m.notice != "" {
+			return m.styles.notice.Render(widget.Truncate(m.notice, m.maxWidth()))
+		}
 		return m.styles.dim.Render("…")
 	}
 	left := m.styles.refButton.Render(m.ref.Name) + " " + m.styles.dim.Render(m.refNote())
 
 	switch {
+	case m.notice != "":
+		// In place of the subject, until the next key.
+		room := m.maxWidth() - lipgloss.Width(left) - 2
+		return left + "  " + m.styles.notice.Render(widget.Truncate(m.notice, room))
 	case m.tipErr != nil:
 		return left + "  " + m.styles.dim.Render("(unresolved)")
 	case m.tipCommit == nil:
@@ -247,7 +257,7 @@ func (m Model) hints() []keyhint.Binding {
 	case m.file.IsOpen():
 		extra := []keyhint.Binding{keyhint.Bind("b", "branch/tag").Dropped(4)}
 		if m.remoteAddr != "" {
-			extra = append(extra, keyhint.Bind("c", "copy remote").Dropped(5))
+			extra = append(extra, keyhint.Bind("c", "copy remote").Dropped(5), linkHint.Dropped(6))
 		}
 		return m.file.Hints(extra...)
 	}
@@ -270,7 +280,7 @@ func (m Model) hints() []keyhint.Binding {
 			hints = append(hints, m.plugins[shown].tab.Hints()...)
 		}
 		if m.remoteAddr != "" {
-			hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(1))
+			hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(1), linkHint.Dropped(2))
 		}
 		return append(hints, keyhint.Bind("esc/q", "back"))
 	}
@@ -288,13 +298,17 @@ func (m Model) hints() []keyhint.Binding {
 		hints = append(hints, m.plugins[shown].tab.Hints()...)
 	}
 	if m.remoteAddr != "" {
-		hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(5))
+		hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(5), linkHint.Dropped(6))
 	}
 	if len(m.back) > 0 {
 		return append(hints, keyhint.Bind("esc/q", "prev rev"))
 	}
 	return append(hints, keyhint.Bind("esc/q", "back"))
 }
+
+// linkHint is y and Y's: they copy the command that has what is shown,
+// shown or raw.
+var linkHint = keyhint.Bind("y/Y", "copy link/raw")
 
 // maxWidth is the usable content width (never below 1).
 func (m Model) maxWidth() int {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -635,5 +636,84 @@ func TestTabPanics(t *testing.T) {
 	tab, _ = tab.Update(batch[1]())
 	if !failed(tab) {
 		t.Errorf("after a command panicked: %q", tab.View())
+	}
+}
+
+// linked is a tab an address opens: it has item 1, and panics in Goto on
+// item 2.
+type linked struct {
+	panicky
+	shown plugin.Item
+}
+
+func (l linked) Goto(it plugin.Item) (plugin.Tab, tea.Cmd, bool) {
+	switch it.Num {
+	case 1:
+		l.shown = it
+		return l, func() tea.Msg { return plugin.GotoMsg{Found: true} }, true
+	case 2:
+		panic("in Goto")
+	}
+	return l, nil, false
+}
+
+func (l linked) Link() plugin.Item { return l.shown }
+
+// TestLinkerGuarded checks a guarded tab is a Linker whether it is or not:
+// one that is not has no items; one that is is asked, a panic in it a tab
+// failed with nothing.
+func TestLinkerGuarded(t *testing.T) {
+	w := newWorld(t)
+	tabs := &fake{start: func(context.Context, plugin.Host) (plugin.Hooks, error) {
+		return plugin.Hooks{Tabs: func(context.Context, plugin.TabContext) []plugin.Tab { return []plugin.Tab{panicky{}, linked{}} }}, nil
+	}}
+	h := start(t, w, map[string]any{"p": map[string]any{}}, manifest("p", tabs))
+	got := h.Tabs(t.Context(), plugin.TabContext{})
+	plain, link := got[0].(plugin.Linker), got[1].(plugin.Linker)
+	if _, cmd, ok := plain.Goto(plugin.Item{Num: 1}); ok || cmd != nil || plain.Link() != (plugin.Item{}) {
+		t.Error("a tab that is no Linker took an item")
+	}
+	tab, cmd, ok := link.Goto(plugin.Item{Num: 1})
+	if !ok || cmd() != (plugin.GotoMsg{Found: true}) || tab.(plugin.Linker).Link() != (plugin.Item{Num: 1}) {
+		t.Errorf("Goto(1): %v, link %v", ok, tab.(plugin.Linker).Link())
+	}
+	if _, _, ok := link.Goto(plugin.Item{Num: 4}); ok {
+		t.Error("Goto(4) taken")
+	}
+	if tab, _, ok := link.Goto(plugin.Item{Num: 2}); ok || !strings.Contains(tab.View(), "failed") {
+		t.Errorf("a Goto that panicked: %v, %q", ok, tab.View())
+	}
+}
+
+// TestExport checks the plugins are asked for an item in turn, until one
+// has it; one whose hook panics fails it.
+func TestExport(t *testing.T) {
+	w := newWorld(t)
+	exporter := func(num int, panics bool) *fake {
+		return &fake{start: func(context.Context, plugin.Host) (plugin.Hooks, error) {
+			return plugin.Hooks{Export: func(_ context.Context, repo plugin.Repo, v plugin.Viewer, it plugin.Item, out io.Writer) error {
+				switch {
+				case panics && it.Num == num:
+					panic("oops")
+				case it.Num != num:
+					return plugin.ErrNotMine
+				}
+				_, err := fmt.Fprintf(out, "%s:%s admin=%v", repo.Name, it, v.Admin)
+				return err
+			}}, nil
+		}}
+	}
+	h := start(t, w, map[string]any{"a": map[string]any{}, "b": map[string]any{}, "c": map[string]any{}},
+		manifest("a", exporter(1, false)), manifest("b", exporter(2, false)), manifest("c", exporter(3, true)))
+	repo := metadata.Repo{Name: "x", Path: "x.git"}
+	var b strings.Builder
+	if err := h.Export(t.Context(), repo, plugin.Viewer{Admin: true}, plugin.Item{Num: 2, Patch: true}, &b); err != nil || b.String() != "x:2.patch admin=true" {
+		t.Errorf("2: %q, %v", b.String(), err)
+	}
+	if err := h.Export(t.Context(), repo, plugin.Viewer{}, plugin.Item{Num: 4}, io.Discard); !errors.Is(err, plugin.ErrNotMine) {
+		t.Errorf("4, none's: %v", err)
+	}
+	if err := h.Export(t.Context(), repo, plugin.Viewer{}, plugin.Item{Num: 3}, io.Discard); err == nil || errors.Is(err, plugin.ErrNotMine) {
+		t.Errorf("3, panicking: %v", err)
 	}
 }

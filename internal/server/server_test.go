@@ -234,6 +234,13 @@ func openTUIOn(t *testing.T, client *gossh.Client) (*gossh.Session, *terminal) {
 // startTUI starts the TUI in sess, in a 120x40 terminal.
 func startTUI(t *testing.T, sess *gossh.Session) *terminal {
 	t.Helper()
+	return startCommand(t, sess, "")
+}
+
+// startCommand runs cmd in sess, in a 120x40 terminal; "" for none, the
+// TUI from its start.
+func startCommand(t *testing.T, sess *gossh.Session, cmd string) *terminal {
+	t.Helper()
 	if err := sess.RequestPty("xterm-256color", 40, 120, gossh.TerminalModes{}); err != nil {
 		t.Fatalf("pty: %v", err)
 	}
@@ -262,8 +269,12 @@ func startTUI(t *testing.T, sess *gossh.Session) *terminal {
 		stop.Store(true)
 		_, _ = term.vt.InputPipe().Write([]byte{0})
 	})
-	if err := sess.Shell(); err != nil {
-		t.Fatalf("shell: %v", err)
+	start := sess.Shell
+	if cmd != "" {
+		start = func() error { return sess.Start(cmd) }
+	}
+	if err := start(); err != nil {
+		t.Fatalf("starting %q: %v", cmd, err)
 	}
 	return term
 }
@@ -624,8 +635,6 @@ func TestUploadPackRefused(t *testing.T) {
 		{"git-receive-pack /nope.git", "sshtash: repository not found"},
 		{"git-receive-pack", "sshtash: usage: git-receive-pack <repository>"},
 		{"git-upload-archive /team/linear.git", "sshtash: git-upload-archive is not supported"},
-		// Anything else without a terminal never reaches the TUI.
-		{"ls", "Requires an active PTY"},
 	} {
 		out, errOut, status := f.run(t, tc.cmd, "")
 		got := strings.TrimSpace(errOut + out)

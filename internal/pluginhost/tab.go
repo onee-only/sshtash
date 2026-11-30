@@ -28,7 +28,10 @@ type guardedTab struct {
 // to know it failed.
 type tabFailed struct{}
 
-var _ plugin.Nester = guardedTab{}
+var (
+	_ plugin.Nester = guardedTab{}
+	_ plugin.Linker = guardedTab{}
+)
 
 // guard is t, guarded, styled as tc has it.
 func (p *running) guard(t plugin.Tab, tc plugin.TabContext) plugin.Tab {
@@ -121,4 +124,30 @@ func (g guardedTab) Nested() bool {
 	var nested bool
 	g.call("Nested", func() { nested = n.Nested() })
 	return nested
+}
+
+func (g guardedTab) Goto(it plugin.Item) (plugin.Tab, tea.Cmd, bool) {
+	l, ok := g.tab.(plugin.Linker)
+	if !ok {
+		return g, nil, false
+	}
+	var t plugin.Tab
+	var c tea.Cmd
+	if !g.call("Goto", func() { t, c, ok = l.Goto(it) }) || !ok {
+		return g, nil, false
+	}
+	if t != nil {
+		g.tab = t
+	}
+	return g, g.cmd(c), true
+}
+
+func (g guardedTab) Link() plugin.Item {
+	l, ok := g.tab.(plugin.Linker)
+	if !ok {
+		return plugin.Item{}
+	}
+	var it plugin.Item
+	g.call("Link", func() { it = l.Link() })
+	return it
 }

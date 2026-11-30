@@ -23,7 +23,7 @@ type pong struct{ n int }
 
 // fakeTab is a plugin's tab: it shows what it was told, replies to "p"
 // with a pong, and to "s" with a sequence of two, takes every key after "i" until enter, and asks for the
-// clipboard on "y".
+// clipboard on "w".
 type fakeTab struct {
 	title         string
 	width, height int
@@ -65,7 +65,7 @@ func (f fakeTab) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
 		case msg.String() == "p":
 			n := f.pongs
 			return f, tea.Batch(func() tea.Msg { return pong{n + 1} })
-		case msg.String() == "y":
+		case msg.String() == "w":
 			return f, tea.SetClipboard("copied")
 		case msg.String() == "s":
 			n := f.pongs
@@ -187,7 +187,7 @@ func TestPluginTabRuntime(t *testing.T) {
 	var seen plugin.TabContext
 	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "poem", Path: "repo"}, withFakeTabs(plugin.Viewer{}, &seen))
 	m = drive.Press(m, "tab", "tab", "tab")
-	_, cmd := m.Update(drive.Key("y"))
+	_, cmd := m.Update(drive.Key("w"))
 	if cmd == nil {
 		t.Fatal("no command")
 	}

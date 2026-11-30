@@ -29,7 +29,7 @@ func track(slot *uint64) uint64 {
 
 // requests holds the id of the latest request of each kind.
 type requests struct {
-	open, head, refs, commit uint64
+	open, head, refs, commit, find uint64
 }
 
 // Loaded-data messages. Each carries its request id, so a reply to a request

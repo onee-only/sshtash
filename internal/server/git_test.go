@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -614,6 +615,10 @@ func (r *refusing) Tabs(context.Context, plugin.TabContext) []plugin.Tab { retur
 func (r *refusing) Settings(context.Context, metadata.Repo) []plugin.Setting { return nil }
 
 func (r *refusing) Relabeled(context.Context, tea.Msg) tea.Cmd { return nil }
+
+func (r *refusing) Export(context.Context, metadata.Repo, plugin.Viewer, plugin.Item, io.Writer) error {
+	return plugin.ErrNotMine
+}
 
 func (r *refusing) Labels(context.Context, []metadata.Repo, plugin.Viewer) map[string][]plugin.Label {
 	return nil

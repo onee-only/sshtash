@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -327,6 +328,25 @@ func (h *Host) Settings(ctx context.Context, repo metadata.Repo) []plugin.Settin
 		}
 	}
 	return out
+}
+
+// Export writes the item it of repo, as v may see it, to w: as the plugin
+// whose it is writes it, each asked in turn. It returns plugin.ErrNotMine
+// if it is none's.
+func (h *Host) Export(ctx context.Context, repo metadata.Repo, v plugin.Viewer, it plugin.Item, w io.Writer) error {
+	for _, p := range h.enabled {
+		if p.hooks.Export == nil {
+			continue
+		}
+		var err error
+		if p.recovered("Export", func() { err = p.hooks.Export(ctx, repo, v, it, w) }) {
+			return errFailed
+		}
+		if !errors.Is(err, plugin.ErrNotMine) {
+			return err
+		}
+	}
+	return plugin.ErrNotMine
 }
 
 // errFailed is what a plugin's call that panicked returns.

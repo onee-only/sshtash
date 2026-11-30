@@ -56,6 +56,9 @@ type styles struct {
 
 	keys keyhint.Styles // the key hints line
 	dim  lipgloss.Style // muted helper text (empty states, errors)
+	// notice is a note on the control row: a revision an address named
+	// that is not there, a link copied.
+	notice lipgloss.Style
 }
 
 // defaultStyles returns the standard styling.
@@ -115,6 +118,9 @@ func defaultStyles() styles {
 			Foreground(palette.Red),
 		diffHunk: lipgloss.NewStyle().
 			Foreground(accent),
+
+		notice: lipgloss.NewStyle().
+			Foreground(palette.Yellow),
 
 		keys: keyhint.DefaultStyles(),
 		dim: lipgloss.NewStyle().

@@ -169,6 +169,62 @@ func (r *Repository) Blob(ctx context.Context, hash string, maxSize int64) ([]by
 	return content, nil
 }
 
+// Trees lists the trees of revisions, as a Repository does.
+type Trees interface {
+	Tree(ctx context.Context, rev, dir string) ([]TreeEntry, error)
+}
+
+// Locate finds the entry at p in rev's tree, of any kind, by listing its
+// directory in src; the root, "", is a directory with no hash. It returns
+// ErrPathNotFound if rev has nothing at p.
+func Locate(ctx context.Context, src Trees, rev, p string) (TreeEntry, error) {
+	p = cleanTreePath(p)
+	if p == "" {
+		return TreeEntry{Kind: EntryDir}, nil
+	}
+	dir := path.Dir(p)
+	if dir == "." {
+		dir = ""
+	}
+	entries, err := src.Tree(ctx, rev, dir)
+	if err != nil {
+		return TreeEntry{}, err
+	}
+	for _, e := range entries {
+		if e.Path == p {
+			return e, nil
+		}
+	}
+	return TreeEntry{}, fmt.Errorf("%w: %s", ErrPathNotFound, p)
+}
+
+// WriteBlob writes the content of the blob with the given hash to w, as it
+// is read: a blob of any size. It returns ErrNotBlob if hash does not name a
+// blob in this repository. Writing stops when ctx is done.
+func (r *Repository) WriteBlob(ctx context.Context, hash string, w io.Writer) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	id, ok := plumbing.FromHex(hash)
+	if !ok {
+		return fmt.Errorf("%w: malformed hash %q", ErrNotBlob, hash)
+	}
+	blob, err := r.repo.BlobObject(id)
+	if err != nil {
+		if errors.Is(err, plumbing.ErrObjectNotFound) {
+			return errors.Join(ErrNotBlob, err)
+		}
+		return err
+	}
+	reader, err := blob.Reader()
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	_, err = io.Copy(w, ctxReader{ctx, reader})
+	return err
+}
+
 // ctxReader reads from r until ctx is done.
 type ctxReader struct {
 	ctx context.Context

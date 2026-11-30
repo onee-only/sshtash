@@ -66,7 +66,9 @@ func (v Tab) SetSize(width, height int) plugin.Tab {
 	v.t.width, v.t.height = width, height
 	return v
 }
-func (v Tab) Typing() bool         { return v.t.form != nil }
+
+// Typing is a form open, or a removal to confirm: the tab has every key.
+func (v Tab) Typing() bool         { return v.t.form != nil || v.t.confirm }
 func (v Tab) View() string         { return v.t.view() }
 func (v Tab) Hints() []plugin.Hint { return v.t.hints() }
 

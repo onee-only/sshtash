@@ -167,6 +167,9 @@ func (m Model) toPlugins(msg tea.Msg) (Model, tea.Cmd) {
 func (m Model) replyToPlugin(msg tabMsg) (Model, tea.Cmd) {
 	for i, p := range m.plugins {
 		if p.id == msg.id {
+			if g, ok := msg.msg.(plugin.GotoMsg); ok {
+				return m.gone(i, g), nil // the screen's
+			}
 			return m.updatePlugin(i, msg.msg)
 		}
 	}

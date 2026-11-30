@@ -4,8 +4,10 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -253,6 +255,37 @@ func TestSortEntries(t *testing.T) {
 		sortEntries(got)
 		if !slices.Equal(got, want) {
 			t.Fatalf("sorted to %v", names(got))
+		}
+	}
+}
+
+func TestWriteBlob(t *testing.T) {
+	r := openFileTree(t)
+	hash := entryHash(t, r, "", "README.md")
+	want, err := r.Blob(t.Context(), hash, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got bytes.Buffer
+	if err := r.WriteBlob(t.Context(), hash, &got); err != nil || !bytes.Equal(got.Bytes(), want) {
+		t.Errorf("WriteBlob = %q, %v; want %q", got.Bytes(), err, want)
+	}
+	tree := entryHash(t, r, "", "cmd")
+	if err := r.WriteBlob(t.Context(), tree, io.Discard); !errors.Is(err, ErrNotBlob) {
+		t.Errorf("WriteBlob(a tree) err = %v, want ErrNotBlob", err)
+	}
+}
+
+func TestLocate(t *testing.T) {
+	r := openFileTree(t)
+	for p, kind := range map[string]EntryKind{"": EntryDir, "/": EntryDir, "cmd": EntryDir, "/README.md": EntryFile, "cmd/../go.mod": EntryFile} {
+		if e, err := Locate(t.Context(), r, "HEAD", p); err != nil || e.Kind != kind {
+			t.Errorf("Locate(%q) = %+v, %v; want kind %v", p, e, err, kind)
+		}
+	}
+	for _, p := range []string{"nope", "README.md/x", "nope/deeper"} {
+		if _, err := Locate(t.Context(), r, "HEAD", p); !errors.Is(err, ErrPathNotFound) {
+			t.Errorf("Locate(%q) err = %v, want ErrPathNotFound", p, err)
 		}
 	}
 }

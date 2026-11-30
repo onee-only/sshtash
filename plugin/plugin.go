@@ -31,7 +31,9 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -111,7 +113,18 @@ type Hooks struct {
 	// it answers at once, leaving the reading to Setting.Get. ctx is the
 	// screen's.
 	Settings func(ctx context.Context, repo Repo) []Setting
+
+	// Export writes the item it of repo, as v may see it, to w, as it
+	// is: what "ssh host repo:3 --raw" asks for. It returns ErrNotMine if
+	// it is not the plugin's, and the next plugin is asked; any other
+	// error is the client's to be told, after what was written. ctx is
+	// the session's.
+	Export func(ctx context.Context, repo Repo, v Viewer, it Item, w io.Writer) error
 }
+
+// ErrNotMine is what Hooks.Export returns for an item that is not the
+// plugin's.
+var ErrNotMine = errors.New("plugin: not an item of mine")
 
 // Mode is how sshtash runs.
 type Mode int

@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/assets/license"
+	"github.com/onee-only/sshtash/internal/address"
 	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/frontend/index"
 	"github.com/onee-only/sshtash/internal/git"
@@ -367,5 +368,52 @@ func TestLicensesFromHello(t *testing.T) {
 	}
 	if m = drive.Press(tea.Model(m), "esc").(Model); m.screen != screenHello {
 		t.Errorf("esc on the list: screen %d, want hello", m.screen)
+	}
+}
+
+// openAt builds the root model over the stub catalog, sized 100×30, opening
+// at target, as the admin if private.
+func openAt(t *testing.T, target address.Target, private bool) Model {
+	t.Helper()
+	fs, store, err := stub.Build()
+	if err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	svc := metadata.NewService(store)
+	if _, err := repos.New(svc, git.NewPool(fs, 0)).Create(t.Context(), repos.Change{Name: "Hidden", Private: true}); err != nil {
+		t.Fatal(err)
+	}
+	m := New(Options{
+		Context: t.Context(), Repos: svc, Private: private, Target: &target,
+		Open: func(r metadata.Repo) (detail.Git, error) { return git.Open(fs, r.Path) },
+	})
+	tm := drive.Send(tea.Model(m), tea.WindowSizeMsg{Width: 100, Height: 30})
+	return drive.Run(tm, m.Init()).(Model)
+}
+
+// TestTarget checks an address opens the repository it names, in any case,
+// past the hello screen and at what it names, and back goes to the index;
+// and one not there to be seen opens the index, saying so.
+func TestTarget(t *testing.T) {
+	m := openAt(t, address.Target{Repo: "TAGGED", Rev: "v0.1.0", Path: "version.txt"}, false)
+	if m.screen != screenDetail || !strings.Contains(plain(m), "0.1.0") || !strings.Contains(plain(m), "version.txt") {
+		t.Fatalf("screen %d, want tagged's version.txt at v0.1.0:\n%s", m.screen, plain(m))
+	}
+	if m = drive.Press(tea.Model(m), "q", "q").(Model); m.screen != screenIndex || !strings.Contains(plain(m), "tagged") {
+		t.Errorf("back: screen %d, want the index, listed:\n%s", m.screen, plain(m))
+	}
+
+	for _, tc := range []struct {
+		name    string
+		private bool
+		opens   bool
+	}{{"nope", true, false}, {"hidden", false, false}, {"hidden", true, true}} {
+		m := openAt(t, address.Target{Repo: tc.name}, tc.private)
+		switch {
+		case tc.opens && m.screen != screenDetail:
+			t.Errorf("%s, private %v: screen %d, want it open", tc.name, tc.private, m.screen)
+		case !tc.opens && (m.screen != screenIndex || !strings.Contains(plain(m), fmt.Sprintf("There is no repository %q.", tc.name))):
+			t.Errorf("%s, private %v: screen %d, want the index saying so:\n%s", tc.name, tc.private, m.screen, plain(m))
+		}
 	}
 }

@@ -171,7 +171,8 @@ func (v Tab) SetSize(width, height int) plugin.Tab {
 	return v
 }
 
-func (v Tab) Typing() bool         { return false }
+// Typing is spam to confirm: the tab has every key.
+func (v Tab) Typing() bool         { return v.t.open != nil && v.t.open.confirm }
 func (v Tab) Nested() bool         { return v.t.open != nil }
 func (v Tab) View() string         { return v.t.view() }
 func (v Tab) Hints() []plugin.Hint { return v.t.hints() }
