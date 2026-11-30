@@ -441,7 +441,7 @@ func TestGitPushWaits(t *testing.T) {
 func TestGitPushShownInTUI(t *testing.T) {
 	p := startPush(t)
 	_, _, term := p.openTUI(t)
-	term.waitFor(t, shows("TTY diagnostics"), "(querying…)")
+	term.waitFor(t, shows("Your TTY:"), "(querying…)")
 	term.press(t, "\r")
 	term.waitFor(t, shows("Repositories", "proj"))
 	term.press(t, "\r")

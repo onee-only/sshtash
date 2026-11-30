@@ -70,6 +70,7 @@ func NewCmd() *cobra.Command {
 
 			m := frontend.New(frontend.Options{
 				Context: cmd.Context(),
+				Source:  cfg.SourceURL,
 				Repos:   svc,
 				Open:    open,
 				// Whoever runs sshtash locally has its data: they are the

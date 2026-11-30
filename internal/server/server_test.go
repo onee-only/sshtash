@@ -386,10 +386,10 @@ func TestTUI(t *testing.T) {
 	sess, _, term := f.openTUI(t)
 
 	// The emulator answers the screen's queries, as a terminal would.
-	term.waitFor(t, shows("TTY diagnostics", "xterm-256color", "120×40", "Background      dark"), "(querying…)")
+	term.waitFor(t, shows("Your TTY:", "xterm-256color", "120×40", "Background      dark"), "(querying…)")
 
 	term.press(t, "\r")
-	term.waitFor(t, shows("Repositories", "the team/linear fixture", "the tagged fixture"), "TTY diagnostics")
+	term.waitFor(t, shows("Repositories", "the team/linear fixture", "the tagged fixture"), "Your TTY:")
 
 	// The catalog lists in its own order, so team/linear is selected.
 	term.press(t, "\r")
@@ -416,7 +416,7 @@ func TestTUI(t *testing.T) {
 	term.press(t, "q")
 	term.waitFor(t, shows("Repositories"), "print greeting")
 	term.press(t, "q")
-	term.waitFor(t, shows("TTY diagnostics"), "Repositories")
+	term.waitFor(t, shows("Your TTY:"), "Repositories")
 	term.press(t, "q")
 	if err := waitEnd(t, sess); err != nil {
 		t.Errorf("session ended with %v, want a clean exit", err)
@@ -449,7 +449,7 @@ func TestTUICreates(t *testing.T) {
 		Manage: repos.New(svc, pool),
 	})
 	_, _, term := f.openTUI(t)
-	term.waitFor(t, shows("TTY diagnostics"), "(querying…)")
+	term.waitFor(t, shows("Your TTY:"), "(querying…)")
 	term.press(t, "\r")
 	term.waitFor(t, shows("Repositories", "n new"))
 	term.press(t, "n")
@@ -478,7 +478,7 @@ func TestTUIAccess(t *testing.T) {
 		{"admin", []gossh.AuthMethod{f.admin.auth()}},
 	} {
 		_, _, term := f.openTUI(t, c.auth...)
-		term.waitFor(t, shows("TTY diagnostics"), "(querying…)")
+		term.waitFor(t, shows("Your TTY:"), "(querying…)")
 		term.press(t, "\r")
 		term.waitFor(t, shows("Repositories", "the team/linear fixture"))
 		screen := term.screen()
@@ -498,7 +498,7 @@ func TestTUIAccess(t *testing.T) {
 func TestShutdownEndsTUI(t *testing.T) {
 	f := start(t)
 	sess, client, term := f.openTUI(t)
-	term.waitFor(t, shows("TTY diagnostics"))
+	term.waitFor(t, shows("Your TTY:"))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -525,7 +525,7 @@ func TestShutdownEndsTUI(t *testing.T) {
 func TestShutdownTimesOut(t *testing.T) {
 	f := start(t)
 	_, client, term := f.openTUI(t)
-	term.waitFor(t, shows("TTY diagnostics"))
+	term.waitFor(t, shows("Your TTY:"))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()

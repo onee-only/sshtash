@@ -4,8 +4,10 @@ PKG     := ./cmd/sshtash
 
 TOOLS_DIR     := tools
 GOLANGCI_LINT := $(TOOLS_DIR)/golangci-lint
+GOCREDITS     := $(TOOLS_DIR)/gocredits
+GO_LICENSES   := $(TOOLS_DIR)/go-licenses
 
-.PHONY: build mail-daemon plugins-known local serve run test bench vet lint tools tidy clean
+.PHONY: build mail-daemon plugins-known local serve run test bench vet lint credits credits-check licenses-check tools tidy clean
 
 # PLUGINS="a b" builds those plugins in (see package plugin); PLUGINS=all,
 # every one. Each is built with its tag, plugin_<name>.
@@ -49,8 +51,24 @@ bench: ## Run benchmarks (pass BENCH=regexp to pick some)
 vet: ## Run go vet
 	go vet ./...
 
-lint: $(GOLANGCI_LINT) ## Run golangci-lint
+lint: $(GOLANGCI_LINT) credits-check licenses-check ## Run golangci-lint, and check the dependencies' licenses
 	$(GOLANGCI_LINT) run ./...
+
+credits: $(GOCREDITS) ## Write the dependencies' notices (assets/license, plugin/mail/CREDITS)
+	GOCREDITS=$(abspath $(GOCREDITS)) go generate ./assets/license
+
+# The notices are as the dependencies are: make credits writes them anew.
+credits-check: $(GOCREDITS)
+	cd assets/license && GOCREDITS=$(abspath $(GOCREDITS)) go run gen.go -check
+
+# No dependency the binaries are built with has a license that asks more
+# than a notice (or none known). Its warnings, of assembly it cannot read,
+# are not shown.
+licenses-check: $(GO_LICENSES)
+	GOFLAGS=-tags=plugin_all $(GO_LICENSES) check $(PKG) ./plugin/mail/cmd/sshtash-mail \
+		--ignore github.com/onee-only/sshtash \
+		--disallowed_types=forbidden,restricted,reciprocal,unknown \
+		--logtostderr=false --stderrthreshold=ERROR --log_file=/dev/null
 
 tools: ## Install dev tools
 	./$(TOOLS_DIR)/install.sh

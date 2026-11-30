@@ -3,6 +3,8 @@
 
 // Package config reads sshtash's configuration from a TOML file:
 //
+//	source_url = "https://git.example.com/sshtash"
+//
 //	[server]
 //	host = "0.0.0.0"
 //	port = 23234
@@ -39,6 +41,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -46,14 +49,22 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/onee-only/sshtash/assets/license"
 	"github.com/onee-only/sshtash/internal/access"
 )
 
+// DefaultSourceURL is where sshtash's source is: SourceURL's default.
+const DefaultSourceURL = license.Source
+
 // Config is the whole configuration.
 type Config struct {
-	Server  Server  `toml:"server"`
-	Storage Storage `toml:"storage"`
-	Access  Access  `toml:"access"`
+	// SourceURL is where the source of the sshtash running is, shown to
+	// whoever uses it. Running a version of it changed, it is where the
+	// changes are: the AGPL asks it of who serves it (its section 13).
+	SourceURL string  `toml:"source_url"`
+	Server    Server  `toml:"server"`
+	Storage   Storage `toml:"storage"`
+	Access    Access  `toml:"access"`
 	// Plugins is each plugin's table, [plugins.<name>], as read: a plugin
 	// decodes its own (see internal/pluginhost), and is enabled by having
 	// one.
@@ -150,6 +161,7 @@ func (d *Duration) UnmarshalText(text []byte) error {
 // Default is the configuration with nothing set.
 func Default() Config {
 	return Config{
+		SourceURL: DefaultSourceURL,
 		Server: Server{
 			Host:                     "localhost",
 			Port:                     23234,
@@ -218,6 +230,9 @@ func under(dir, p string) string {
 // withDefaults is c with what is left unset taken from Default.
 func (c Config) withDefaults() Config {
 	d := Default()
+	if c.SourceURL == "" {
+		c.SourceURL = d.SourceURL
+	}
 	if c.Server.Host == "" {
 		c.Server.Host = d.Server.Host
 	}
@@ -262,6 +277,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("config: server.idle_timeout %v is not positive", time.Duration(s.IdleTimeout))
 	case s.GitIdleTimeout <= 0:
 		return fmt.Errorf("config: server.git_idle_timeout %v is not positive", time.Duration(s.GitIdleTimeout))
+	}
+	if u, err := url.Parse(c.SourceURL); err != nil || u.Scheme == "" || u.Host == "" {
+		return fmt.Errorf("config: source_url %q is not a URL", c.SourceURL)
 	}
 	if _, err := c.Access.Policy(); err != nil {
 		return err

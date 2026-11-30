@@ -30,6 +30,8 @@ func write(t *testing.T, body string) string {
 func TestLoad(t *testing.T) {
 	key := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 	path := write(t, `
+source_url = "https://git.example.com/sshtash"
+
 [server]
 host = "0.0.0.0"
 port = 2222
@@ -56,6 +58,7 @@ admin_addrs = ["127.0.0.1", "192.168.0.0/24"]
 	}
 	dir := filepath.Dir(path)
 	want := config.Config{
+		SourceURL: "https://git.example.com/sshtash",
 		Server: config.Server{
 			Host:                     "0.0.0.0",
 			Port:                     2222,
@@ -89,7 +92,7 @@ admin_addrs = ["127.0.0.1", "192.168.0.0/24"]
 // TestLoadDefaults checks what a file leaves out, or sets empty, takes its
 // default; and that absolute paths stay as written.
 func TestLoadDefaults(t *testing.T) {
-	for _, body := range []string{"", "[server]\n[storage]\n", "[server]\nhost = \"\"\nport = 0\n"} {
+	for _, body := range []string{"", "[server]\n[storage]\n", "source_url = \"\"\n[server]\nhost = \"\"\nport = 0\n"} {
 		c, err := config.Load(write(t, body))
 		if err != nil {
 			t.Fatalf("Load(%q): %v", body, err)
@@ -134,6 +137,8 @@ func TestLoadRefuses(t *testing.T) {
 		{"[access]\nadmin_keys = [\"ssh-rsa nope\"]\n", "access.admin_keys[0]"},
 		{"[access]\nadmin_addrs = [\"10.0.0.1\", \"example.com\"]\n", "access.admin_addrs[1]"},
 		{"[access]\nadmin_addrs = \"10.0.0.1\"\n", "sshtash.toml:2"},
+		{"source_url = \"github.com/x\"\n", "source_url"},
+		{"source_url = \"https://\"\n", "source_url"},
 		{"not toml", "sshtash.toml:1"},
 	} {
 		_, err := config.Load(write(t, c.body))

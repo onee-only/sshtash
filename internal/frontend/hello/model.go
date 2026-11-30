@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-// Package hello implements the TTY diagnostics screen shown before the
-// repository index. It reports what the connecting terminal supports (type,
-// version, size, background, color profile) plus an ANSI color palette swatch,
-// so the user can confirm their terminal is set up correctly, then advances to
-// the repository index on enter.
+// Package hello implements the first screen, shown before the repository
+// index. It says which sshtash this is, what it is licensed under and where
+// its source is; then what the connecting terminal supports (type, version,
+// size, background, color profile) plus an ANSI color palette swatch, so the
+// user can confirm their terminal is set up correctly. It advances to the
+// repository index on enter, and shows the licenses of what sshtash is built
+// with on l.
 package hello
 
 import (
@@ -17,6 +19,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/onee-only/sshtash/assets/license"
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 )
 
@@ -24,10 +27,17 @@ import (
 // parent model uses it to advance to the next screen.
 type DoneMsg struct{}
 
-// Model is the TTY diagnostics screen.
+// LicensesMsg is emitted when the user asks for the licenses of what sshtash
+// is built with (l).
+type LicensesMsg struct{}
+
+// Model is the first screen.
 type Model struct {
 	width  int
 	height int
+
+	version string // sshtash's (see license.Version)
+	source  string // where its source is
 
 	// probes is what the terminal has answered so far (see Init); TERM
 	// starts as the value known up front. Hyperlink support has no query
@@ -49,7 +59,7 @@ type styles struct {
 
 func defaultStyles() styles {
 	return styles{
-		title:     lipgloss.NewStyle().Foreground(palette.Green).Bold(true).Padding(0, 1),
+		title:     lipgloss.NewStyle().Foreground(palette.Green).Bold(true),
 		key:       lipgloss.NewStyle().Foreground(palette.Subtle),
 		value:     lipgloss.NewStyle().Foreground(palette.Bright),
 		supported: lipgloss.NewStyle().Foreground(palette.Green),
@@ -58,11 +68,15 @@ func defaultStyles() styles {
 	}
 }
 
-// New builds the diagnostics screen. term/width/height are the values known up
-// front (e.g. from the SSH PTY); they are refined by terminal queries and
-// resize events.
-func New(term string, width, height int) Model {
-	return Model{width: width, height: height, probes: probes{term: term}, styles: defaultStyles()}
+// New builds the first screen, saying source is where sshtash's source is.
+// term/width/height are the values known up front (e.g. from the SSH PTY);
+// they are refined by terminal queries and resize events.
+func New(term string, width, height int, source string) Model {
+	return Model{
+		width: width, height: height,
+		version: license.Version(), source: source,
+		probes: probes{term: term}, styles: defaultStyles(),
+	}
 }
 
 // Init issues the terminal capability queries. Their answers arrive later as
@@ -85,7 +99,7 @@ func (m Model) Init() tea.Cmd {
 	)
 }
 
-// Update handles terminal query answers, resizes, and the enter key.
+// Update handles terminal query answers, resizes, and the enter and l keys.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	if p, ok := m.probes.observe(msg); ok {
 		m.probes = p
@@ -96,8 +110,11 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 	case tea.KeyPressMsg:
-		if s := msg.String(); s == "enter" || s == "space" {
+		switch msg.String() {
+		case "enter", "space":
 			return m, func() tea.Msg { return DoneMsg{} }
+		case "l":
+			return m, func() tea.Msg { return LicensesMsg{} }
 		}
 	}
 	return m, nil
@@ -106,7 +123,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 // pending is how a value still being queried is shown.
 const pending = "(querying…)"
 
-// View renders the diagnostics table.
+// View renders which sshtash this is, then the diagnostics table.
 func (m Model) View() string {
 	p := m.probes
 	term := p.term
@@ -121,7 +138,14 @@ func (m Model) View() string {
 		term += " " + m.styles.key.Render("("+p.version+")")
 	}
 
-	lines := []string{m.styles.title.Render("TTY diagnostics"), ""}
+	lines := []string{
+		m.styles.title.Render("sshtash") + " " + m.styles.value.Render(m.version),
+		m.styles.key.Render("Licensed under " + license.Name + ", without warranty."),
+		m.styles.key.Render("Source: ") + m.styles.value.Render(m.source),
+		"",
+		m.styles.title.Render("Your TTY:"),
+		"",
+	}
 	lines = append(lines, m.table(
 		"Terminal", term,
 		"Size", m.styles.value.Render(fmt.Sprintf("%d×%d", m.width, m.height)),
@@ -137,7 +161,7 @@ func (m Model) View() string {
 		"Sync output", m.capValue(p.sync),
 		"Hyperlink", m.capValue(hyperlinks(p.version, p.term)),
 	)...)
-	lines = append(lines, "", m.styles.hint.Render("  Press enter or space to continue, esc or q to quit."))
+	lines = append(lines, "", m.styles.hint.Render("Press enter or space to continue, l for licenses, esc or q to quit."))
 
 	return lipgloss.JoinVertical(lipgloss.Left, lines...)
 }

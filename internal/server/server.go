@@ -44,6 +44,9 @@ type Options struct {
 	// CloneAddr is how clients reach the server, as host:port; the clone
 	// addresses offered in the TUI are built from it.
 	CloneAddr string
+	// SourceURL is where the source of the sshtash serving is, shown in
+	// the TUI; empty, it is license.Source.
+	SourceURL string
 	// HandshakeTimeout is how long a client is given to finish the SSH
 	// handshake; zero gives it forever.
 	HandshakeTimeout time.Duration
@@ -224,6 +227,7 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 			// then too, once the program has.
 			Context:    sess.Context(),
 			Term:       pty.Term,
+			Source:     opts.SourceURL,
 			Width:      pty.Window.Width,
 			Height:     pty.Window.Height,
 			Repos:      opts.Repos,

@@ -12,6 +12,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/onee-only/sshtash/assets/license"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 )
 
@@ -28,7 +29,7 @@ func row(m Model, key string) string {
 // TestAnswersShown checks the rows read as pending until the terminal
 // answers, and then show its answers.
 func TestAnswersShown(t *testing.T) {
-	m := New("xterm", 80, 24)
+	m := New("xterm", 80, 24, "https://example.com/src")
 	for _, key := range []string{"Background", "Graphics", "Keyboard", "Sync output"} {
 		if !strings.Contains(row(m, key), pending) {
 			t.Errorf("%s row before any answer = %q, want pending", key, row(m, key))
@@ -65,7 +66,7 @@ func TestAnswersShown(t *testing.T) {
 }
 
 func TestContinue(t *testing.T) {
-	m := New("", 80, 24)
+	m := New("", 80, 24, "https://example.com/src")
 	for _, key := range []string{"enter", "space"} {
 		if _, cmd := m.Update(drive.Key(key)); cmd == nil || cmd() != (DoneMsg{}) {
 			t.Errorf("%s did not continue", key)
@@ -73,5 +74,31 @@ func TestContinue(t *testing.T) {
 	}
 	if _, cmd := m.Update(drive.Key("j")); cmd != nil {
 		t.Error("j started something")
+	}
+}
+
+// TestAbout checks the screen says which sshtash it is, its license and
+// where its source is, first, and the keys last, all from the left edge;
+// and that l asks for the licenses.
+func TestAbout(t *testing.T) {
+	m := New("xterm", 100, 40, "https://example.com/src")
+	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	want := []string{
+		"sshtash " + license.Version(),
+		"Licensed under AGPL-3.0-or-later, without warranty.",
+		"Source: https://example.com/src",
+		"",
+		"Your TTY:",
+	}
+	for i, w := range want {
+		if i >= len(lines) || strings.TrimRight(lines[i], " ") != w {
+			t.Fatalf("line %d = %q, want %q\n%s", i, lines[i], w, strings.Join(lines, "\n"))
+		}
+	}
+	if last := strings.TrimRight(lines[len(lines)-1], " "); last != "Press enter or space to continue, l for licenses, esc or q to quit." {
+		t.Errorf("last line %q", last)
+	}
+	if _, cmd := m.Update(drive.Key("l")); cmd == nil || cmd() != (LicensesMsg{}) {
+		t.Error("l did not ask for the licenses")
 	}
 }

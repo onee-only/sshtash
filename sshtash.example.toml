@@ -3,6 +3,11 @@
 # are the defaults. Flags given on the command line override the file.
 # Relative paths are relative to this file's directory.
 
+# Where the source of the sshtash you run is, shown on its first screen.
+# If you changed it, this is where your changes are: the AGPL asks it of
+# whoever serves a changed version.
+source_url = "https://github.com/onee-only/sshtash"
+
 [server]
 # Where to listen. "0.0.0.0" listens on every interface.
 host = "localhost"

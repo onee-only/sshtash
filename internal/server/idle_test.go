@@ -22,7 +22,7 @@ func TestIdleTimeout(t *testing.T) {
 	f := serve(t, Options{Repos: metadata.NewService(catalog{}), IdleTimeout: timeout})
 
 	sess, _, term := f.openTUI(t)
-	term.waitFor(t, shows("TTY diagnostics"))
+	term.waitFor(t, shows("Your TTY:"))
 	// Keys that do nothing on the hello screen, for three timeouts.
 	for range 9 {
 		time.Sleep(timeout / 3)
@@ -56,7 +56,7 @@ func TestIdleTimeout(t *testing.T) {
 func TestIdleNoticeOnlyIfIdle(t *testing.T) {
 	f := serve(t, Options{Repos: metadata.NewService(catalog{}), IdleTimeout: time.Minute})
 	sess, _, term := f.openTUI(t)
-	term.waitFor(t, shows("TTY diagnostics"))
+	term.waitFor(t, shows("Your TTY:"))
 	term.press(t, "q")
 	if err := waitEnd(t, sess); err != nil {
 		t.Errorf("session ended with %v, want a clean exit", err)
@@ -115,9 +115,9 @@ func TestIdleNoticeOwnSession(t *testing.T) {
 	}
 	defer func() { _ = client.Close() }()
 	idle, idleTerm := openTUIOn(t, client)
-	idleTerm.waitFor(t, shows("TTY diagnostics"))
+	idleTerm.waitFor(t, shows("Your TTY:"))
 	_, used := openTUIOn(t, client)
-	used.waitFor(t, shows("TTY diagnostics"))
+	used.waitFor(t, shows("Your TTY:"))
 
 	done := make(chan error, 1)
 	go func() { done <- waitEnd(t, idle) }()

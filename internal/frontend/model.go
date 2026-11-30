@@ -8,6 +8,7 @@
 package frontend
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,9 +16,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/onee-only/sshtash/assets/license"
 	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/frontend/hello"
 	"github.com/onee-only/sshtash/internal/frontend/index"
+	"github.com/onee-only/sshtash/internal/frontend/licenses"
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
@@ -35,6 +38,10 @@ type Options struct {
 	Term   string
 	Width  int
 	Height int
+
+	// Source is where the source of the sshtash running is, shown on the
+	// hello screen; empty, it is license.Source.
+	Source string
 
 	// Repos is the metadata service used to list repositories. It is injected
 	// so the frontend depends only on the service, not on how repository
@@ -95,7 +102,8 @@ const (
 type screen int
 
 const (
-	// screenHello is the TTY diagnostics screen shown first.
+	// screenHello is the first screen: which sshtash this is, and the TTY
+	// diagnostics.
 	screenHello screen = iota
 	// screenIndex is the repository index, reached by pressing enter on the
 	// hello screen.
@@ -103,10 +111,13 @@ const (
 	// screenDetail is a single repository's detail view, reached by activating
 	// a repository in the index.
 	screenDetail
+	// screenLicenses lists what sshtash is built with, and their license
+	// notices, reached by pressing l on the hello screen.
+	screenLicenses
 )
 
 // Model is the root Bubble Tea model. It owns the screens and switches
-// between them: TTY diagnostics first, then the repository index, and a
+// between them: the hello screen first, then the repository index, and a
 // repository's detail screen opened from it.
 type Model struct {
 	ctx    context.Context // the session's (see Options.Context)
@@ -117,6 +128,8 @@ type Model struct {
 	hello  hello.Model
 	index  index.Model
 	detail detail.Model // the open repository's screen, while screen is screenDetail
+	// licenses is the licenses screen, while screen is screenLicenses.
+	licenses licenses.Model
 
 	// open produces the git reader for a repository the user activates; nil
 	// disables the detail screen.
@@ -177,7 +190,7 @@ func New(opts Options) Model {
 		width:      opts.Width,
 		height:     opts.Height,
 		screen:     screenHello,
-		hello:      hello.New(opts.Term, opts.Width, opts.Height),
+		hello:      hello.New(opts.Term, opts.Width, opts.Height, cmp.Or(opts.Source, license.Source)),
 		index:      index.New(loader).WithCreator(create).WithTags(tagger(ctx, opts.Labels, private), relabeler(ctx, opts.Relabeled)),
 		open:       open,
 		manage:     opts.Manage,
@@ -224,6 +237,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Answer to the hello screen's query; record it for detail screens
 		// opened later, and let the active screen see it too.
 		m.dark = msg.IsDark()
+
+	case hello.LicensesMsg:
+		if m.screen != screenHello {
+			return m, nil
+		}
+		m.screen = screenLicenses
+		m.licenses = licenses.New(license.Notices(), m.width, m.height)
+		return m, nil
+
+	case licenses.BackMsg:
+		m.screen = screenHello
+		m.licenses = licenses.Model{}
+		return m, nil
 
 	case hello.DoneMsg:
 		// Advance to the repository index and kick off its initial load now.
@@ -311,9 +337,12 @@ func (m Model) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	cmds = append(cmds, cmd)
 	m.index, cmd = m.index.Update(msg)
 	cmds = append(cmds, cmd)
-	if m.screen == screenDetail {
+	switch m.screen {
+	case screenDetail:
 		m.detail, cmd = m.detail.Update(msg)
 		cmds = append(cmds, cmd)
+	case screenLicenses:
+		m.licenses = m.licenses.SetSize(msg.Width, msg.Height)
 	}
 	return m, tea.Batch(cmds...)
 }
@@ -328,6 +357,8 @@ func (m Model) updateActive(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.index, cmd = m.index.Update(msg)
 	case screenDetail:
 		m.detail, cmd = m.detail.Update(msg)
+	case screenLicenses:
+		m.licenses, cmd = m.licenses.Update(msg)
 	}
 	return m, cmd
 }
@@ -348,6 +379,8 @@ func (m Model) View() tea.View {
 		out = m.index.View()
 	case screenDetail:
 		out = m.detail.View()
+	case screenLicenses:
+		out = m.licenses.View()
 	}
 
 	v := tea.NewView(out)

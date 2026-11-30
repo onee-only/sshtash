@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/onee-only/sshtash/assets/license"
 	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/frontend/index"
 	"github.com/onee-only/sshtash/internal/git"
@@ -338,5 +339,33 @@ func TestLabelsShown(t *testing.T) {
 		if !v.Admin {
 			t.Errorf("asked for %+v, not the admin", v)
 		}
+	}
+}
+
+// TestLicensesFromHello checks l on the hello screen lists what sshtash is
+// built with, a notice opens from the list, and esc or q go back a step at
+// a time, to the hello screen, which says where the source is.
+func TestLicensesFromHello(t *testing.T) {
+	m := drive.Press(tea.Model(openStub(t)), "esc").(Model)
+	if !strings.Contains(plain(m), "Source: "+license.Source) {
+		t.Errorf("hello screen without the source:\n%s", plain(m))
+	}
+	if m = drive.Press(tea.Model(m), "l").(Model); m.screen != screenLicenses || !strings.Contains(plain(m), "Licenses") {
+		t.Fatalf("after l: screen %d:\n%s", m.screen, plain(m))
+	}
+	if !strings.Contains(plain(m), "> Go") {
+		t.Errorf("the list does not start with Go:\n%s", plain(m))
+	}
+	if m = drive.Press(tea.Model(m), "enter").(Model); !strings.Contains(plain(m), "The Go Authors") {
+		t.Errorf("Go's notice:\n%s", plain(m))
+	}
+	if lines := strings.Split(m.View().Content, "\n"); len(lines) != 30 {
+		t.Errorf("a notice is %d lines high, want 30", len(lines))
+	}
+	if m = drive.Press(tea.Model(m), "q").(Model); m.screen != screenLicenses || !strings.Contains(plain(m), "> Go") {
+		t.Errorf("q on a notice: screen %d:\n%s", m.screen, plain(m))
+	}
+	if m = drive.Press(tea.Model(m), "esc").(Model); m.screen != screenHello {
+		t.Errorf("esc on the list: screen %d, want hello", m.screen)
 	}
 }

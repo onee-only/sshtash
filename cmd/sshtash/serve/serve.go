@@ -130,6 +130,7 @@ func run(ctx context.Context, cfg config.Config, dir string) error {
 		Addr:        cfg.Server.Addr(),
 		HostKeyPath: cfg.HostKeyPath(),
 		CloneAddr:   cfg.Server.CloneAddr(),
+		SourceURL:   cfg.SourceURL,
 		Repos:       svc,
 		Pool:        pool,
 
