@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -306,7 +305,7 @@ func lookup(tx *bolt.Tx, name string) (Repo, error) {
 	var found []byte
 	c := tx.Bucket(bucketRepos).Cursor()
 	for k, _ := c.First(); k != nil; k, _ = c.Next() {
-		if strings.EqualFold(string(k), name) {
+		if FoldName(string(k)) == FoldName(name) {
 			if found != nil {
 				return Repo{}, ErrNotFound
 			}
@@ -324,7 +323,7 @@ func lookup(tx *bolt.Tx, name string) (Repo, error) {
 func taken(tx *bolt.Tx, name, but string) bool {
 	c := tx.Bucket(bucketRepos).Cursor()
 	for k, _ := c.First(); k != nil; k, _ = c.Next() {
-		if string(k) != but && strings.EqualFold(string(k), name) {
+		if string(k) != but && FoldName(string(k)) == FoldName(name) {
 			return true
 		}
 	}

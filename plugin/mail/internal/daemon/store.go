@@ -19,6 +19,7 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
+	pluginapi "github.com/onee-only/sshtash/plugin/api"
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
 )
 
@@ -237,7 +238,7 @@ func getRepo(tx *bolt.Tx, id string) (repoRec, bool, error) {
 // another case, if one alone is: a mail's address is not case-sensitive.
 func repoByName(tx *bolt.Tx, name string) (string, repoRec, bool, error) {
 	var ids []string
-	if _, err := getJSON(tx.Bucket(bucketNames), []byte(strings.ToLower(name)), &ids); err != nil {
+	if _, err := getJSON(tx.Bucket(bucketNames), []byte(pluginapi.FoldName(name)), &ids); err != nil {
 		return "", repoRec{}, false, err
 	}
 	var found []repoRec
@@ -275,7 +276,8 @@ func indexNames(tx *bolt.Tx) error {
 			return err
 		}
 		if !r.Gone {
-			byName[strings.ToLower(r.Name)] = append(byName[strings.ToLower(r.Name)], string(k))
+			name := pluginapi.FoldName(r.Name)
+			byName[name] = append(byName[name], string(k))
 		}
 		return nil
 	})

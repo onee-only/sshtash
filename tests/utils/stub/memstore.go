@@ -6,7 +6,6 @@ package stub
 import (
 	"context"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -125,7 +124,7 @@ func (m *memStore) lookup(name string) (metadata.Repo, error) {
 	}
 	var found []metadata.Repo
 	for k, r := range m.repos {
-		if strings.EqualFold(k, name) {
+		if metadata.FoldName(k) == metadata.FoldName(name) {
 			found = append(found, r)
 		}
 	}
@@ -139,7 +138,7 @@ func (m *memStore) lookup(name string) (metadata.Repo, error) {
 // any case.
 func (m *memStore) taken(name, but string) bool {
 	for k := range m.repos {
-		if k != but && strings.EqualFold(k, name) {
+		if k != but && metadata.FoldName(k) == metadata.FoldName(name) {
 			return true
 		}
 	}

@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/plugin/api"
 )
 
@@ -98,7 +99,7 @@ func Parse(args []string) (Target, error) {
 func (t *Target) parseAddr(s string) error {
 	s, item, hasItem := strings.Cut(s, ":")
 	repo, rev, hasRev := strings.Cut(s, "@")
-	t.Repo = strings.TrimSuffix(strings.TrimPrefix(repo, "/"), ".git")
+	t.Repo = metadata.NameOf(repo)
 	if t.Repo == "" || strings.Contains(t.Repo, "/") {
 		return usage(fmt.Sprintf("%q is no repository's name", repo))
 	}

@@ -6,6 +6,7 @@ package metadata
 import (
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -21,6 +22,23 @@ const (
 	// MaxDescriptionLength caps a description, in characters.
 	MaxDescriptionLength = 300
 )
+
+// FoldName is the key of name in any case: names that differ in case alone
+// share it.
+func FoldName(name string) string { return strings.ToLower(name) }
+
+// NameOf is the name a client's repository argument stands for:
+// "/project.git", "project.git" and "project" all name "project", the
+// suffix in any case, as the name is. Dot segments are resolved within the
+// argument, so none can escape it; it is looked up in the catalog, not on
+// a filesystem, either way.
+func NameOf(arg string) string {
+	name := strings.TrimPrefix(path.Clean("/"+arg), "/")
+	if n := len(name) - len(".git"); n >= 0 && strings.EqualFold(name[n:], ".git") {
+		name = name[:n]
+	}
+	return name
+}
 
 // ValidateName reports whether name can name a repository: letters,
 // digits, ".", "_" and "-", starting with a letter, a digit or "_", and not

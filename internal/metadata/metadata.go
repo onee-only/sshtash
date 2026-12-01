@@ -234,7 +234,7 @@ func (s *Service) Misnamed(ctx context.Context) (invalid []string, clashing [][]
 		if ValidateName(r.Name) != nil {
 			invalid = append(invalid, r.Name)
 		}
-		k := strings.ToLower(r.Name)
+		k := FoldName(r.Name)
 		if folded[k] == nil {
 			keys = append(keys, k)
 		}

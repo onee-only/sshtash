@@ -614,7 +614,7 @@ func (f *fixture) runAs(t *testing.T, auth gossh.AuthMethod, cmd, stdin string) 
 func TestUploadPackNames(t *testing.T) {
 	f := start(t)
 	ref := f.heads["team/linear"] + " HEAD"
-	for _, name := range []string{"/team/linear.git", "team/linear.git", "/team/linear", "/team/./x/../linear.git", "'/team/linear.git'"} {
+	for _, name := range []string{"/team/linear.git", "team/linear.git", "/team/linear", "/team/./x/../linear.git", "'/team/linear.git'", "/team/linear.GIT"} {
 		// A flush right away is a client that wants nothing.
 		out, errOut, status := f.run(t, "git-upload-pack "+name, "0000")
 		if status != 0 || !strings.Contains(out, ref) {

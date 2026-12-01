@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path"
 	"strings"
 	"time"
 
@@ -91,7 +90,7 @@ func (g *gitServer) serve(sess ssh.Session, cmd []string) error {
 
 	ctx := sess.Context()
 	admin := isAdmin(ctx)
-	name := repoName(cmd[1])
+	name := metadata.NameOf(cmd[1])
 	repo, err := g.repos.Visible(ctx, name, admin)
 	if err != nil {
 		if !errors.Is(err, metadata.ErrNotFound) {
@@ -157,15 +156,6 @@ func (g *gitServer) receive(sess ssh.Session, repo metadata.Repo) error {
 	// far; why the push failed goes to the log.
 	log.Error("serving receive-pack", "name", repo.Name, "error", err)
 	return errors.New("push failed")
-}
-
-// repoName is the catalog name a client's repository argument stands for:
-// "/team/project.git", "team/project.git" and "team/project" all name
-// "team/project". Dot segments are resolved within the name, so none can
-// escape it; it is looked up in the catalog, not on a filesystem, either way.
-func repoName(arg string) string {
-	name := strings.TrimPrefix(path.Clean("/"+arg), "/")
-	return strings.TrimSuffix(name, ".git")
 }
 
 // gitProtocol is the GIT_PROTOCOL a client sent, which selects the protocol

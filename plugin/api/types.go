@@ -72,6 +72,10 @@ func SSHKey(pem []byte, knownHosts string) (Auth, error) { return git.SSHKey(pem
 // and says where it points.
 func ParseRemoteURL(raw string) (Endpoint, error) { return git.ParseRemoteURL(raw) }
 
+// FoldName is the key of a repository's name in any case, as sshtash finds
+// a repository by its name: names that differ in case alone share it.
+func FoldName(name string) string { return metadata.FoldName(name) }
+
 // What of a repository changed (see plugin.Hooks.Changed).
 const (
 	// ChangedRefs: its branches or tags, as a push or a fetch changes

@@ -5,10 +5,21 @@ package metadata
 
 import (
 	"errors"
-	"path"
 	"strings"
 	"testing"
 )
+
+func TestNameOf(t *testing.T) {
+	for arg, want := range map[string]string{
+		"project": "project", "/project": "project", "project.git": "project", "/project.GIT": "project",
+		"/team/project.git": "team/project", "/a/./b/../project.git": "a/project", "/../../project": "project",
+		"/a.git.b": "a.git.b", "/.git": "", "/": "", "": "",
+	} {
+		if got := NameOf(arg); got != want {
+			t.Errorf("NameOf(%q) = %q, want %q", arg, got, want)
+		}
+	}
+}
 
 func TestValidateName(t *testing.T) {
 	valid := []string{"a", "project", "my-repo", "my_repo", "v1.2", "_private", "A9", "x.github", "a.git.b", "git", "gitx", "my-git-", strings.Repeat("a", MaxNameLength)}
@@ -16,8 +27,8 @@ func TestValidateName(t *testing.T) {
 		if err := ValidateName(name); err != nil {
 			t.Errorf("ValidateName(%q) = %v, want nil", name, err)
 		}
-		// The server reads a name back from its clone address this way.
-		if back := strings.TrimSuffix(strings.TrimPrefix(path.Clean("/"+name+".git"), "/"), ".git"); back != name {
+		// The server reads a name back from its clone address so.
+		if back := NameOf("/" + name + ".git"); back != name {
 			t.Errorf("%q reads back from its address as %q", name, back)
 		}
 	}
