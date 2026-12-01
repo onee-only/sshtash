@@ -168,6 +168,17 @@ func (s *Service) Get(ctx context.Context, name string) (Repo, error) {
 	return s.store.Get(ctx, name)
 }
 
+// Visible returns the repository named name as a viewer sees it, the admin
+// or not: to anyone but the admin, a private repository does not exist
+// (ErrNotFound).
+func (s *Service) Visible(ctx context.Context, name string, admin bool) (Repo, error) {
+	repo, err := s.store.Get(ctx, name)
+	if err == nil && repo.Private && !admin {
+		return Repo{}, ErrNotFound
+	}
+	return repo, err
+}
+
 // GetByPath returns the repository stored at path, or ErrNotFound: Path
 // stays as a repository is renamed.
 func (s *Service) GetByPath(ctx context.Context, path string) (Repo, error) {

@@ -92,15 +92,11 @@ func (g *gitServer) serve(sess ssh.Session, cmd []string) error {
 	ctx := sess.Context()
 	admin := isAdmin(ctx)
 	name := repoName(cmd[1])
-	repo, err := g.repos.Get(ctx, name)
+	repo, err := g.repos.Visible(ctx, name, admin)
 	if err != nil {
 		if !errors.Is(err, metadata.ErrNotFound) {
 			log.Error("looking up repository", "name", name, "error", err)
 		}
-		return errNotFound
-	}
-	// To anyone but the admin, a private repository does not exist.
-	if repo.Private && !admin {
 		return errNotFound
 	}
 	if push && !admin {

@@ -147,6 +147,22 @@ func TestServiceGet(t *testing.T) {
 	}
 }
 
+// TestServiceVisible checks a private repository does not exist to anyone
+// but the admin, and a public one exists to all.
+func TestServiceVisible(t *testing.T) {
+	svc := NewService(newMemStore(Repo{Name: "open", Path: "open"}, Repo{Name: "shut", Path: "shut", Private: true}))
+	for _, c := range []struct {
+		name  string
+		admin bool
+		found bool
+	}{{"open", false, true}, {"open", true, true}, {"shut", false, false}, {"shut", true, true}, {"missing", true, false}} {
+		got, err := svc.Visible(t.Context(), c.name, c.admin)
+		if c.found != (err == nil) || c.found && got.Path != c.name || !c.found && (!errors.Is(err, ErrNotFound) || got.Path != "") {
+			t.Errorf("Visible(%q, admin %v) = %+v, %v; want found %v", c.name, c.admin, got, err, c.found)
+		}
+	}
+}
+
 // TestServiceWrites checks that the Service creates, updates and deletes
 // through the Store, refusing invalid names and descriptions before the
 // Store sees them.

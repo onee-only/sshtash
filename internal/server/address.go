@@ -95,14 +95,11 @@ func (g *gitServer) raw(sess ssh.Session, t address.Target) error {
 	defer end()
 	ctx := sess.Context()
 	admin := isAdmin(ctx)
-	repo, err := g.repos.Get(ctx, t.Repo)
+	repo, err := g.repos.Visible(ctx, t.Repo, admin)
 	if err != nil {
 		if !errors.Is(err, metadata.ErrNotFound) {
 			log.Error("looking up repository", "name", t.Repo, "error", err)
 		}
-		return errNotFound
-	}
-	if repo.Private && !admin {
 		return errNotFound
 	}
 	// Written at the client's pace, as a fetch is: as many at once.

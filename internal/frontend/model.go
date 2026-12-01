@@ -193,8 +193,8 @@ func New(opts Options) Model {
 		// it is looked up again as it is opened.
 		listed := open
 		open = func(repo metadata.Repo) (detail.Git, error) {
-			now, err := svc.Get(ctx, repo.Name)
-			if err != nil || now.Private || now.Path != repo.Path {
+			now, err := svc.Visible(ctx, repo.Name, false)
+			if err != nil || now.Path != repo.Path {
 				return nil, errNotFound
 			}
 			return listed(repo)
@@ -250,10 +250,7 @@ type targetMsg struct {
 func (m Model) findTarget() tea.Cmd {
 	ctx, svc, name, private := m.ctx, m.svc, m.target.Repo, m.private
 	return func() tea.Msg {
-		repo, err := svc.Get(ctx, name)
-		if err == nil && repo.Private && !private {
-			err = metadata.ErrNotFound
-		}
+		repo, err := svc.Visible(ctx, name, private)
 		return targetMsg{repo: repo, err: err}
 	}
 }
