@@ -59,6 +59,7 @@ type Styles struct {
 
 // savedMsg is the Editor's answer to a save.
 type savedMsg struct {
+	tab  uint64 // the tab that saved it
 	name string // the repository saved, by the name it had
 	repo metadata.Repo
 	err  error
@@ -66,6 +67,7 @@ type savedMsg struct {
 
 // deletedMsg is the Editor's answer to a delete.
 type deletedMsg struct {
+	tab  uint64 // the tab that deleted it
 	repo metadata.Repo
 	err  error
 }
@@ -100,6 +102,8 @@ type Model struct {
 
 	settings []setting // the plugins' (see WithSettings)
 	at       int       // choosing: the setting switched
+
+	lines int // how many lines the tab is, as last laid out (see follow)
 }
 
 // New builds the tab for repo, saving through editor in ctx. A nil editor
@@ -133,7 +137,7 @@ func (m Model) SetWidth(width int) Model {
 	m.width = max(width, 1)
 	m.form = m.form.SetWidth(m.width)
 	m.confirm.SetWidth(max(min(m.width, metadata.MaxNameLength), 1))
-	return m
+	return m.follow()
 }
 
 // SetHeight sets how many lines the tab may take: it scrolls to show the
@@ -143,8 +147,20 @@ func (m Model) SetHeight(height int) Model {
 	return m.follow()
 }
 
-// Update handles the tab's keys and the answers of its Editor.
+// Update handles the tab's keys and the answers of its Editor, laying the
+// tab out again after any of them (see follow); not after what is not the
+// tab's.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
+	switch msg.(type) {
+	case repoform.SubmitMsg, repoform.CancelMsg, savedMsg, deletedMsg,
+		settingReadMsg, settingsSavedMsg, tea.KeyPressMsg, tea.PasteMsg:
+		m, cmd := m.update(msg)
+		return m.follow(), cmd
+	}
+	return m, nil
+}
+
+func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case repoform.SubmitMsg: // the form submits only while editing
 		return m, m.save(msg)
@@ -152,7 +168,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		m.mode = viewing
 		return m, nil
 	case savedMsg:
-		if msg.name != m.repo.Name {
+		if msg.tab != m.id || msg.name != m.repo.Name {
 			return m, nil
 		}
 		m.form = m.form.Done(msg.err)
@@ -163,7 +179,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		repo := msg.repo
 		return m, func() tea.Msg { return UpdatedMsg{Repo: repo} }
 	case deletedMsg:
-		if msg.repo.Name != m.repo.Name || !m.busy {
+		if msg.tab != m.id || msg.repo.Name != m.repo.Name || !m.busy {
 			return m, nil
 		}
 		m.busy = false
@@ -178,8 +194,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	case settingsSavedMsg:
 		return m.settingsSaved(msg), nil
 	case tea.KeyPressMsg:
-		m, cmd := m.key(msg)
-		return m.follow(), cmd
+		return m.key(msg)
 	case tea.PasteMsg:
 		return m.paste(msg)
 	}
@@ -262,18 +277,18 @@ func (m Model) confirmKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 
 // save saves the form.
 func (m Model) save(msg repoform.SubmitMsg) tea.Cmd {
-	ctx, editor, name := m.ctx, m.editor, m.repo.Name
+	ctx, editor, name, tab := m.ctx, m.editor, m.repo.Name, m.id
 	return func() tea.Msg {
 		repo, err := editor.Update(ctx, name, repos.Change{Name: msg.Name, Description: msg.Description, Private: msg.Private})
-		return savedMsg{name: name, repo: repo, err: err}
+		return savedMsg{tab: tab, name: name, repo: repo, err: err}
 	}
 }
 
 // remove deletes the repository.
 func (m Model) remove() tea.Cmd {
-	ctx, editor, repo := m.ctx, m.editor, m.repo
+	ctx, editor, repo, tab := m.ctx, m.editor, m.repo, m.id
 	return func() tea.Msg {
-		return deletedMsg{repo: repo, err: editor.Delete(ctx, repo.Name)}
+		return deletedMsg{tab: tab, repo: repo, err: editor.Delete(ctx, repo.Name)}
 	}
 }
 
@@ -303,6 +318,7 @@ func (m Model) scrolled(total int) int {
 // far as it was, viewing, but no further than the end.
 func (m Model) follow() Model {
 	lines, start, end := m.render()
+	m.lines = len(lines)
 	m.offset = m.scrolled(len(lines))
 	if m.mode != viewing {
 		m.offset = widget.Follow(m.offset, start, end, len(lines), m.height)
@@ -372,7 +388,7 @@ func (m Model) Hints() []keyhint.Binding {
 		return []keyhint.Binding{keyhint.Bind("enter", "delete"), keyhint.Bind("esc", "cancel")}
 	}
 	var hints []keyhint.Binding
-	if lines, _, _ := m.render(); len(lines) > m.height {
+	if m.lines > m.height {
 		hints = append(hints, keyhint.Bind("↑/↓", "scroll").Dropped(2))
 	}
 	hints = append(hints, keyhint.Bind("e", "edit"))

@@ -71,7 +71,7 @@ func Bind(key, desc string) Hint { return keyhint.Bind(key, desc) }
 //
 // What a tab's commands reply comes back to that tab alone, a batch's and
 // a sequence's too: a tab is not told other tabs' or the screen's
-// messages, but for tea.BackgroundColorMsg and RevMsg.
+// messages, but for tea.BackgroundColorMsg, RevMsg and RenamedMsg.
 type Tab interface {
 	// Init is the tab's first command, run as the screen opens.
 	Init() tea.Cmd
@@ -121,6 +121,10 @@ type GotoMsg struct{ Found bool }
 // RevMsg tells the tabs of the revision the screen shows, when it pins one:
 // Commit is its commit's hash.
 type RevMsg struct{ Commit string }
+
+// RenamedMsg tells the tabs the repository was saved, renamed perhaps: Repo
+// is it as it is now. Its Path does not change; its Name and the rest may.
+type RenamedMsg struct{ Repo Repo }
 
 // Label is what a plugin says of a repository, where it is shown: Tag, a
 // word, by its name in the index, as "(mirror)"; Note by its name on its

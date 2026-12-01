@@ -30,6 +30,7 @@ type fakeTab struct {
 	keys          []string
 	pongs, revs   int
 	commit        string
+	renamedTo     string // the name of the last RenamedMsg
 	typing        bool
 	started       bool
 	nested        bool // "n" opens a view within it, esc steps out of
@@ -78,6 +79,8 @@ func (f fakeTab) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
 	case plugin.RevMsg:
 		f.revs++
 		f.commit = msg.Commit[:7]
+	case plugin.RenamedMsg:
+		f.renamedTo = msg.Repo.Name
 	}
 	return f, nil
 }

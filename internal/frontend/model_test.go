@@ -417,3 +417,45 @@ func TestTarget(t *testing.T) {
 		}
 	}
 }
+
+// TestIndexRelabeledFromDetail checks the index is told its tags may have
+// changed while a repository's screen is shown, and waits again: else it
+// would never be told again.
+func TestIndexRelabeledFromDetail(t *testing.T) {
+	fs, store, err := stub.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var waiting []tea.Msg // what each wait would reply, in turn
+	m := New(Options{
+		Context: t.Context(), Repos: metadata.NewService(store), Private: true,
+		Labels: func(context.Context, []metadata.Repo, plugin.Viewer) map[string][]plugin.Label { return nil },
+		Relabeled: func(_ context.Context, msg tea.Msg) tea.Cmd {
+			waiting = append(waiting, msg)
+			return nil
+		},
+		Open: func(r metadata.Repo) (detail.Git, error) { return git.Open(fs, r.Path) },
+	})
+	tm := drive.Run(tea.Model(m), m.Init())
+	tm = drive.Send(tm, tea.WindowSizeMsg{Width: 100, Height: 30})
+	tm = drive.Press(tm, "enter", "enter")
+	if tm.(Model).screen != screenDetail {
+		t.Fatalf("screen %d, want detail", tm.(Model).screen)
+	}
+	indexes := func() (n int, last tea.Msg) {
+		for _, msg := range waiting {
+			if strings.HasPrefix(fmt.Sprintf("%T", msg), "index.") {
+				n, last = n+1, msg
+			}
+		}
+		return n, last
+	}
+	n, msg := indexes()
+	if n != 1 {
+		t.Fatalf("the index waits %d times, want once: %v", n, waiting)
+	}
+	drive.Send(tm, msg)
+	if again, _ := indexes(); again != 2 {
+		t.Errorf("told while the repository's screen is shown, the index waits %d times, want again", again)
+	}
+}

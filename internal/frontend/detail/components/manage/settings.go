@@ -54,7 +54,7 @@ func (m Model) WithSettings(settings []plugin.Setting) Model {
 	for _, st := range settings {
 		m.settings = append(m.settings, setting{Setting: st})
 	}
-	return m
+	return m.follow()
 }
 
 // Init reads the settings.

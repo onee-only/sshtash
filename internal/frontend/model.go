@@ -360,6 +360,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.index = m.index.SetNotice(notice)
 		return m.toIndex()
 	}
+	if index.Owns(msg) {
+		var cmd tea.Cmd
+		m.index, cmd = m.index.Update(msg)
+		return m, cmd
+	}
 
 	return m.updateActive(msg)
 }

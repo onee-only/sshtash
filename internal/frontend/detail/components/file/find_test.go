@@ -276,3 +276,21 @@ func TestFindInputFits(t *testing.T) {
 		}
 	}
 }
+
+// TestFindPaintsWrapped checks moving the current match repaints it where
+// lines wrap too: on the rows the viewport shows, not the lines they are
+// cut from.
+func TestFindPaintsWrapped(t *testing.T) {
+	s := "pin one\npin two\n" + strings.Repeat("x", 300) + "\n"
+	h := findFor(drive.Press(openText(t, s), "w"), "pin")
+	current, other := styles.FindCurrent.Render("pin"), styles.FindHit.Render("pin")
+	rows := strings.Split(h.m.View(), "\n")
+	if !strings.Contains(rows[0], current) || !strings.Contains(rows[1], other) {
+		t.Fatalf("rows 1 and 2 = %q, %q; want the current match on 1", rows[0], rows[1])
+	}
+	h = drive.Press(h, "n")
+	rows = strings.Split(h.m.View(), "\n")
+	if !strings.Contains(rows[1], current) || !strings.Contains(rows[0], other) {
+		t.Errorf("after n, rows 1 and 2 = %q, %q; want the current match on 2", rows[0], rows[1])
+	}
+}

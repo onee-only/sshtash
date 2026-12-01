@@ -133,6 +133,24 @@ func TestManageRenames(t *testing.T) {
 	}
 }
 
+// TestManageRenameTellsTabs checks a saved rename is told to the plugin
+// tabs, which hold the repository: else an address one shows would stay the
+// old name.
+func TestManageRenameTellsTabs(t *testing.T) {
+	var seen plugin.TabContext
+	repo := metadata.Repo{Name: "readme", Path: "repo"}
+	m := newModel(t, builder(git_util.FileTree), repo,
+		withEditor(&fakeEditor{}), withFakeTabs(plugin.Viewer{Admin: true}, &seen))
+	m = drive.Press(switchTo(m, tabManage), "e")
+	m = typeInto(m, "-renamed")
+	m, _ = pressEmitting(m, "tab", "enter")
+	for _, p := range m.plugins {
+		if to := p.tab.(fakeTab).renamedTo; to != "readme-renamed" {
+			t.Errorf("tab %q told of rename to %q, want readme-renamed", p.tab.Title(), to)
+		}
+	}
+}
+
 // TestManageDeletes checks a deletion leaves the screen, stopping its
 // work, and tells the parent.
 func TestManageDeletes(t *testing.T) {

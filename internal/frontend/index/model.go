@@ -122,6 +122,10 @@ func newModel(loader Loader, now func() time.Time) Model {
 	ti.Prompt = ""
 	ti.CharLimit = 128
 	ti.SetWidth(24)
+	// A cursor that does not blink needs no timer messages.
+	is := ti.Styles()
+	is.Cursor.Blink = false
+	ti.SetStyles(is)
 
 	return Model{
 		loader:  loader,
@@ -160,6 +164,17 @@ func (m Model) WithTags(tagger Tagger, relabeled func(tea.Msg) tea.Cmd) Model {
 // change.
 func (m *Model) Init() tea.Cmd {
 	return tea.Batch(m.relabelCmd(), m.loadCmd())
+}
+
+// Owns reports whether msg is the index's whatever screen is shown: what
+// keeps its tags up to date, which it waits for again only as it is told
+// them (see WithTags).
+func Owns(msg tea.Msg) bool {
+	switch msg.(type) {
+	case relabeledMsg, retaggedMsg:
+		return true
+	}
+	return false
 }
 
 // relabelCmd waits for the tags to change; nil if they do not.

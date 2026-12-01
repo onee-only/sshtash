@@ -285,6 +285,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, tea.Batch(m.relabelCmd(), m.labelsCmd())
 
 	case labelsMsg:
+		if msg.id != m.req.labels {
+			return m, nil // asked for again since
+		}
 		m.notes, m.headerFor = msg.notes, 0
 		return m, nil
 
@@ -421,7 +424,10 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	case manage.UpdatedMsg:
 		m.repo, m.headerFor = msg.Repo, 0
 		repo := msg.Repo
-		return m, func() tea.Msg { return UpdatedMsg{Repo: repo} }
+		// The plugin tabs hold the repository as it was: tell them of the
+		// save, a rename perhaps, so an address they show stays right.
+		m, told := m.toPlugins(plugin.RenamedMsg{Repo: repo})
+		return m, tea.Batch(told, func() tea.Msg { return UpdatedMsg{Repo: repo} })
 
 	case manage.DeletedMsg:
 		m, _ = m.leave()
@@ -727,6 +733,7 @@ func (m Model) pin(ref git.Ref, rev string) (Model, tea.Cmd) {
 	m.history = m.history.Reset()
 	m.ref = ref
 	m.rev = ""
+	m.req.path = 0 // the Target's path, if it is being found, is not shown
 	m.tipCommit, m.tipErr = nil, nil
 	return m, m.resolveCmd(rev)
 }

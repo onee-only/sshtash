@@ -188,11 +188,15 @@ func (m *Model) moveHit(delta int) {
 	m.cur = (old + delta + len(m.hits)) % len(m.hits)
 	base := m.base()
 	// The viewport holds shown itself (SetContentLines keeps the slice it is
-	// given), so repainting its lines in place is enough: painting does not
-	// change a line's width, which SetContentLines would measure again over
-	// the whole file.
+	// given), or, wrapped, the rows it is cut to, so repainting its lines in
+	// place is enough: painting does not change a line's width, which
+	// SetContentLines would measure again over the whole file.
 	for _, l := range []int{m.hits[old].Line, m.hits[m.cur].Line} {
 		m.shown[l] = m.paintLine(base[l], l)
+		if !m.rows.Repaint(l, m.shown[l]) {
+			m.layout(true) // cut otherwise: laid out anew
+			break
+		}
 	}
 	m.revealHit()
 }

@@ -36,6 +36,28 @@ type Rows struct {
 	Total  int
 	lineOf []int32 // each row's line, when wrapped
 	lines  int
+
+	// The rows the viewport holds, and how wide they were cut, when
+	// wrapped: Repaint changes them in place.
+	rows  []string
+	width int
+}
+
+// Repaint has the viewport show line, painted otherwise than it was but as
+// wide, as line i, and reports whether it does: wrapped, the rows it is cut
+// to replace those of the line, if they are as many; else nothing is
+// changed. Without wrapping, the viewport holds the lines themselves,
+// which the caller changes in place.
+func (r Rows) Repaint(i int, line string) bool {
+	if r.Starts == nil {
+		return true
+	}
+	rows := text.Rows(line, r.width)
+	if len(rows) != r.Height(i) {
+		return false
+	}
+	copy(r.rows[r.Starts[i]:], rows)
+	return true
 }
 
 // Row is the row line i starts on.
@@ -91,7 +113,7 @@ func SetLines(vp *viewport.Model, lines []string, wrap bool) Rows {
 		gutter = viewport.NoGutter
 	}
 	width := max(vp.Width()-ansi.StringWidth(gutter(viewport.GutterContext{})), 1)
-	r := Rows{Starts: make([]int, len(lines)), lines: len(lines)}
+	r := Rows{Starts: make([]int, len(lines)), lines: len(lines), width: width}
 	var rows []string
 	for i, l := range lines {
 		r.Starts[i] = len(rows)
@@ -100,7 +122,7 @@ func SetLines(vp *viewport.Model, lines []string, wrap bool) Rows {
 			r.lineOf = append(r.lineOf, int32(i)) //nolint:gosec // as many lines as a file has
 		}
 	}
-	r.Total = len(rows)
+	r.Total, r.rows = len(rows), rows
 	vp.LeftGutterFunc = r.Gutter(gutter)
 	vp.SetContentLines(rows)
 	return r

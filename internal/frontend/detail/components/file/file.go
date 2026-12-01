@@ -197,6 +197,7 @@ type content struct {
 	md      string   // the rendered Markdown, for mdKey
 	mdKey   key      // what md was rendered at
 	mdDoing key      // the render in flight
+	mdJob   uint64   // its job
 
 	hunks    []git.BlameHunk // the blame, once blamed
 	blamed   bool            // the blame has arrived (hunks or blameErr)
@@ -227,6 +228,7 @@ type (
 		err   error
 	}
 	renderedMsg struct {
+		job uint64
 		key key
 		out string
 		err error
@@ -408,9 +410,10 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		m.applyPaint(msg)
 	case renderedMsg:
-		if msg.key == m.mdDoing {
-			m.mdDoing = key{}
+		if msg.job != m.mdJob || m.mdJob == 0 {
+			return m, nil // another view's
 		}
+		m.mdDoing, m.mdJob = key{}, 0
 		m.applyRender(msg)
 	case blamedMsg:
 		if msg.job != m.blameJob || m.blameJob == 0 {
@@ -457,11 +460,11 @@ func (m Model) Work() (Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	// One render at a time, as the README's (see readme.Model.Work).
 	if want := m.renderWant(); want != (key{}) && want != m.mdKey && m.mdDoing == (key{}) {
-		m.mdDoing = want
-		raw := m.raw
+		m.mdDoing, m.mdJob = want, jobs.Add(1)
+		raw, job := m.raw, m.mdJob
 		cmds = append(cmds, func() tea.Msg {
 			out, err := markdown.Render(raw, want.width, want.dark)
-			return renderedMsg{key: want, out: out, err: err}
+			return renderedMsg{job: job, key: want, out: out, err: err}
 		})
 	}
 	switch want := m.paintWant(); {
@@ -535,7 +538,7 @@ func (m *Model) applyRender(msg renderedMsg) {
 	if msg.key != m.renderWant() {
 		return
 	}
-	m.md, m.mdKey, m.mdDoing = msg.out, msg.key, key{}
+	m.md, m.mdKey = msg.out, msg.key
 	if msg.err != nil {
 		m.md = m.styles.Note.Render("Failed to render Markdown:\n" + msg.err.Error())
 	}

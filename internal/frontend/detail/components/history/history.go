@@ -85,7 +85,8 @@ type Model struct {
 	git   browse.Reader
 	rev   string // the revision asked for ("" = none)
 	pager *browse.Pager
-	job   uint64 // the load in flight (0 = none)
+	job   uint64             // the load in flight (0 = none)
+	stop  context.CancelFunc // stops it; nil with none
 	// restore is where to put the tab once the next page loads: a page to
 	// load, and a commit to put the cursor on.
 	restore Place
@@ -150,7 +151,8 @@ func (m Model) Load(r browse.Reader, rev string) (Model, tea.Cmd) {
 // Reset forgets the revision asked for, for the screen to pin another: the
 // load in flight is dropped, and so is the place Resume asked for.
 func (m Model) Reset() Model {
-	m.rev, m.job, m.restore = "", 0, Place{}
+	m = m.Close()
+	m.rev, m.restore = "", Place{}
 	return m
 }
 
@@ -169,14 +171,23 @@ func (m Model) Place() Place {
 	return Place{Page: m.page, Commit: m.commits[m.cursor].Hash}
 }
 
-// Close stops reading the history, closing its walk.
+// Close stops reading the history: the load in flight, if any, and its
+// walk.
 func (m Model) Close() Model {
+	m.stopLoad()
 	if m.pager != nil {
 		m.pager.Close()
 		m.pager = nil
 	}
-	m.job = 0
 	return m
+}
+
+// stopLoad stops the load in flight, if any: its reply is not shown.
+func (m *Model) stopLoad() {
+	if m.stop != nil {
+		m.stop()
+	}
+	m.job, m.stop = 0, nil
 }
 
 // loadPage reads page of the history asked for, through its pager: a new
@@ -188,8 +199,11 @@ func (m *Model) loadPage(page int) tea.Cmd {
 		}
 		m.pager = browse.NewPager(m.git, m.rev)
 	}
+	m.stopLoad()
+	var ctx context.Context
+	ctx, m.stop = context.WithCancel(m.ctx)
 	m.job = jobs.Add(1)
-	ctx, pager, rev, size, job := m.ctx, m.pager, m.rev, m.pageSize, m.job
+	pager, rev, size, job := m.pager, m.rev, m.pageSize, m.job
 	return func() tea.Msg {
 		commits, hasNext, err := pager.Page(ctx, page, size)
 		return loadedMsg{job: job, rev: rev, page: page, commits: commits, hasNext: hasNext, err: err}
@@ -218,7 +232,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		if msg.job != m.job || m.job == 0 {
 			return m, nil
 		}
-		m.job = 0
+		m.stopLoad()
 		m.apply(msg)
 	case tea.KeyPressMsg:
 		return m.press(msg)

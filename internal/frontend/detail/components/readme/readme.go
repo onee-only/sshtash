@@ -62,6 +62,7 @@ type loadedMsg struct {
 
 // renderedMsg is a README as rendered.
 type renderedMsg struct {
+	job uint64
 	key key
 	out string
 	err error
@@ -85,10 +86,11 @@ type Model struct {
 
 	// The rendering shown, its lines (also in the viewport, which scrolls
 	// them), and the rendering in flight.
-	vp    viewport.Model
-	lines []string
-	shown key
-	doing key
+	vp      viewport.Model
+	lines   []string
+	shown   key
+	doing   key
+	doingAt uint64 // its job
 }
 
 // New builds the tab, whose loads run in ctx.
@@ -158,9 +160,10 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, func() tea.Msg { return AbsentMsg{Rev: rev} }
 		}
 	case renderedMsg:
-		if msg.key == m.doing {
-			m.doing = key{}
+		if msg.job != m.doingAt || m.doingAt == 0 {
+			return m, nil // another tab's
 		}
+		m.doing, m.doingAt = key{}, 0
 		m.apply(msg)
 	case tea.KeyPressMsg:
 		m.scroll(msg.String())
@@ -204,11 +207,11 @@ func (m Model) Work() (Model, tea.Cmd) {
 	if want == (key{}) || want == m.shown || m.doing != (key{}) {
 		return m, nil
 	}
-	m.doing = want
-	raw := m.readme.Raw
+	m.doing, m.doingAt = want, jobs.Add(1)
+	raw, job := m.readme.Raw, m.doingAt
 	return m, func() tea.Msg {
 		out, err := markdown.Render(raw, want.width, want.dark)
-		return renderedMsg{key: want, out: out, err: err}
+		return renderedMsg{job: job, key: want, out: out, err: err}
 	}
 }
 
@@ -248,7 +251,7 @@ func (m *Model) apply(msg renderedMsg) {
 	} else {
 		m.vp.GotoTop()
 	}
-	m.shown, m.doing = msg.key, key{}
+	m.shown = msg.key
 }
 
 // View renders the tab, exactly as tall as the height set. The rendering is

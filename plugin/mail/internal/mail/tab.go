@@ -239,6 +239,11 @@ func (v Tab) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
 
 func (t *tab) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
+	case plugin.RenamedMsg:
+		// The repository was saved, renamed perhaps: its Path is the same,
+		// so what was asked for still holds, but its address, from its
+		// name, may have changed.
+		t.repo = msg.Repo
 	case changedMsg:
 		// Waiting first, then reading: no change is missed.
 		cmds := []tea.Cmd{t.m.signal(t.repo.Path).Wait(t.ctx, changedMsg{}), t.load()}

@@ -396,6 +396,25 @@ func TestTabWakes(t *testing.T) {
 	}
 }
 
+// TestRenamed checks a RenamedMsg updates the address a tab shows: the
+// repository's Path is the same, so what it asks for still holds, but its
+// name, which its address is of, changed.
+func TestRenamed(t *testing.T) {
+	s := serve(t)
+	if err := s.h.Settings("proj")[0].Set(t.Context(), "all"); err != nil {
+		t.Fatal(err)
+	}
+	tab := drive.Press(tabNamed(t, s.h, "Issues", plugin.Viewer{}), "r")
+	if v := view(tab); !strings.Contains(v, "mail proj@forge.example to open one") {
+		t.Fatalf("the address before the rename:\n%s", v)
+	}
+	tab, _ = tab.Update(plugin.RenamedMsg{Repo: plugin.Repo{Name: "renamed", Path: "proj.git"}})
+	tab = drive.Press(tab, "r")
+	if v := view(tab); !strings.Contains(v, "mail renamed@forge.example to open one") {
+		t.Errorf("the address after the rename:\n%s", v)
+	}
+}
+
 // TestAccepts checks what a repository takes is read and set on its
 // Manage tab, and said where it is mailed: its note, and its tabs.
 func TestAccepts(t *testing.T) {

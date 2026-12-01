@@ -41,7 +41,10 @@ func (m Model) WithSettings(settings SettingMaker) Model {
 type Relabeled func(ctx context.Context, msg tea.Msg) tea.Cmd
 
 // labelsMsg is the plugins' notes of the repository, as asked for.
-type labelsMsg struct{ notes []string }
+type labelsMsg struct {
+	id    uint64
+	notes []string
+}
 
 // relabeledMsg: the plugins' labels may have changed.
 type relabeledMsg struct{}
@@ -63,10 +66,11 @@ func (m Model) relabelCmd() tea.Cmd {
 }
 
 // labelsCmd asks the plugins for their notes of the repository.
-func (m Model) labelsCmd() tea.Cmd {
+func (m *Model) labelsCmd() tea.Cmd {
 	if m.labels == nil {
 		return nil
 	}
+	id := track(&m.req.labels)
 	labels, ctx, repo, v := m.labels, m.ctx, m.repo, m.viewer
 	return func() tea.Msg {
 		var notes []string
@@ -75,7 +79,7 @@ func (m Model) labelsCmd() tea.Cmd {
 				notes = append(notes, l.Note)
 			}
 		}
-		return labelsMsg{notes: notes}
+		return labelsMsg{id: id, notes: notes}
 	}
 }
 

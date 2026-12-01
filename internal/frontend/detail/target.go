@@ -48,6 +48,7 @@ type (
 	// pathFoundMsg is the Target's path, found at rev: its entry, or the
 	// nearest directory rev has, if it has nothing there.
 	pathFoundMsg struct {
+		id        uint64
 		rev, path string
 		entry     git.TreeEntry
 		missing   bool
@@ -116,8 +117,9 @@ func (m *Model) findPathCmd() tea.Cmd {
 	}
 	p, rev, ctx, g := m.goal.path, m.rev, m.ctx, m.git
 	m.goal.path = ""
+	id := track(&m.req.path)
 	return func() tea.Msg {
-		msg := pathFoundMsg{rev: rev, path: p}
+		msg := pathFoundMsg{id: id, rev: rev, path: p}
 		e, err := git.Locate(ctx, g, rev, p)
 		if err == nil {
 			msg.entry = e
@@ -135,7 +137,7 @@ func (m *Model) findPathCmd() tea.Cmd {
 // in the file view, and a path the revision does not have as the Code tab
 // shows one.
 func (m Model) pathFound(msg pathFoundMsg) (Model, tea.Cmd) {
-	if msg.rev != m.rev {
+	if msg.id != m.req.path || msg.rev != m.rev {
 		return m, nil // another revision since
 	}
 	m.tab = tabCode
