@@ -66,8 +66,9 @@ func BenchmarkBlameUnchanged(b *testing.B) {
 	}
 }
 
-// BenchmarkTags lists tags, each peeled to its commit.
-func BenchmarkTags(b *testing.B) {
+// annotated is a repository of 50 commits, each with an annotated tag,
+// named vAa to vXb.
+func annotated(b *testing.B) *Repository {
 	fs := memfs.New()
 	builder := git_util.NewBareRepo(fs, "repo").Write("f", "x\n").Commit("one")
 	for i := range 50 {
@@ -80,8 +81,25 @@ func BenchmarkTags(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	return r
+}
+
+// BenchmarkTags lists tags, each peeled to its commit.
+func BenchmarkTags(b *testing.B) {
+	r := annotated(b)
 	for b.Loop() {
 		if _, err := r.Tags(b.Context()); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkFindRev finds a tag of 50 by its name, as an address with a
+// revision is.
+func BenchmarkFindRev(b *testing.B) {
+	r := annotated(b)
+	for b.Loop() {
+		if _, err := FindRev(b.Context(), r, "vXb"); err != nil {
 			b.Fatal(err)
 		}
 	}

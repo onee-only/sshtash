@@ -26,6 +26,8 @@ type Git interface {
 	// Branches and Tags list the selectable revisions for the ref picker.
 	Branches(ctx context.Context) ([]git.Ref, error)
 	Tags(ctx context.Context) ([]git.Ref, error)
+	// RefNamed is the branch or tag of a full name, for a Target's revision.
+	RefNamed(ctx context.Context, full string) (git.Ref, error)
 	// Commit resolves a revision to its commit (for the control row, and to
 	// pin a selected ref to a commit hash).
 	Commit(ctx context.Context, rev string) (*git.Commit, error)

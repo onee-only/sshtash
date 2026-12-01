@@ -318,3 +318,44 @@ func findRef(refs []Ref, name string) *Ref {
 	}
 	return nil
 }
+
+// TestRefNamed checks a branch or tag found by its full name is as Branches
+// and Tags list it, and that nothing else is found: a tag of a tree, HEAD,
+// a name git would not take, or none.
+func TestRefNamed(t *testing.T) {
+	fs := memfs.New()
+	b := git_util.Tagged(fs, "repo")
+	if err := b.Err(); err != nil {
+		t.Fatalf("Tagged: %v", err)
+	}
+	gr := b.Repository()
+	head, err := gr.CommitObject(b.Head())
+	if err != nil {
+		t.Fatalf("CommitObject: %v", err)
+	}
+	if err := gr.Storer.SetReference(plumbing.NewHashReference("refs/tags/a-tree", head.TreeHash)); err != nil {
+		t.Fatalf("tag a tree: %v", err)
+	}
+	r, err := Open(fs, "repo")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	branches, err := r.Branches(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags, err := r.Tags(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range append(branches, tags...) {
+		if got, err := r.RefNamed(t.Context(), want.Full); err != nil || got != want {
+			t.Errorf("RefNamed(%s) = %+v, %v; want %+v", want.Full, got, err, want)
+		}
+	}
+	for _, full := range []string{"refs/tags/a-tree", "HEAD", "refs/heads/nope", "refs/heads/../../config", "main", ""} {
+		if got, err := r.RefNamed(t.Context(), full); !errors.Is(err, ErrResolve) {
+			t.Errorf("RefNamed(%q) = %+v, %v; want ErrResolve", full, got, err)
+		}
+	}
+}

@@ -176,8 +176,15 @@ type revisions struct {
 	commits        []string
 }
 
-func (r revisions) Branches(context.Context) ([]Ref, error) { return r.branches, nil }
-func (r revisions) Tags(context.Context) ([]Ref, error)     { return r.tags, nil }
+func (r revisions) RefNamed(_ context.Context, full string) (Ref, error) {
+	for _, ref := range append(r.branches, r.tags...) {
+		if ref.Full == full {
+			return ref, nil
+		}
+	}
+	return Ref{}, ErrResolve
+}
+
 func (r revisions) ResolveCommit(_ context.Context, prefix string) (*Commit, error) {
 	if len(prefix) < MinPrefixLen || strings.Trim(prefix, "0123456789abcdef") != "" {
 		return nil, ErrBadPrefix

@@ -32,10 +32,9 @@ func CommitRef(hash string) Ref {
 	return Ref{Name: ShortHash(hash), Full: hash, Kind: RefCommit, Hash: hash}
 }
 
-// Revisions lists and resolves revisions, as a Repository does.
+// Revisions finds and resolves revisions, as a Repository does.
 type Revisions interface {
-	Branches(ctx context.Context) ([]Ref, error)
-	Tags(ctx context.Context) ([]Ref, error)
+	RefNamed(ctx context.Context, full string) (Ref, error)
 	ResolveCommit(ctx context.Context, prefix string) (*Commit, error)
 }
 
@@ -44,14 +43,15 @@ type Revisions interface {
 // else a commit hash's prefix, in src. It returns ErrResolve if rev names
 // none, and ErrAmbiguous if it is a prefix of several commits' hashes.
 func FindRev(ctx context.Context, src Revisions, rev string) (Ref, error) {
-	for _, list := range []func(context.Context) ([]Ref, error){src.Branches, src.Tags} {
-		refs, err := list(ctx)
-		if err != nil {
-			return Ref{}, err
+	for _, prefix := range []string{"refs/heads/", "refs/tags/"} {
+		names := []string{prefix + rev}
+		if strings.HasPrefix(rev, prefix) {
+			names = append(names, rev)
 		}
-		for _, ref := range refs {
-			if ref.Name == rev || ref.Full == rev {
-				return ref, nil
+		for _, full := range names {
+			ref, err := src.RefNamed(ctx, full)
+			if !errors.Is(err, ErrResolve) {
+				return ref, err
 			}
 		}
 	}

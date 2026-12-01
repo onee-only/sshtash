@@ -143,6 +143,40 @@ func (r *Repository) Tags(ctx context.Context) ([]Ref, error) {
 	return refs, nil
 }
 
+// RefNamed is the branch or tag whose full name is full, as Branches or
+// Tags has it, or ErrResolve if there is none.
+func (r *Repository) RefNamed(ctx context.Context, full string) (Ref, error) {
+	if err := ctx.Err(); err != nil {
+		return Ref{}, err
+	}
+	name := plumbing.ReferenceName(full)
+	kind := RefBranch
+	switch {
+	case name.Validate() != nil: // nor is it looked for, as a path
+		return Ref{}, fmt.Errorf("%w: %q", ErrResolve, full)
+	case name.IsTag():
+		kind = RefTag
+	case !name.IsBranch():
+		return Ref{}, fmt.Errorf("%w: %q", ErrResolve, full)
+	}
+	ref, err := r.repo.Reference(name, false)
+	switch {
+	case errors.Is(err, plumbing.ErrReferenceNotFound):
+		return Ref{}, fmt.Errorf("%w: %q", ErrResolve, full)
+	case err != nil:
+		return Ref{}, err
+	}
+	out := refOf(ref, kind)
+	if kind == RefTag {
+		c, err := r.peel(ref.Hash())
+		if err != nil {
+			return Ref{}, errors.Join(ErrResolve, err)
+		}
+		out.Hash = c.Hash.String()
+	}
+	return out, nil
+}
+
 // Commit resolves a revision (a branch or tag name, HEAD, a full or short
 // hash, or any git revision expression) to its commit. Annotated tags are
 // peeled to the commit they point at. It returns ErrResolve if the revision
