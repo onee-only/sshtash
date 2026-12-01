@@ -10,7 +10,6 @@ import (
 	"maps"
 	"path"
 	"strings"
-	"sync"
 	"time"
 
 	"charm.land/log/v2"
@@ -20,6 +19,7 @@ import (
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
+	"github.com/onee-only/sshtash/internal/tasks"
 )
 
 // gitCommands serves the git commands a client runs over SSH, against the
@@ -52,8 +52,9 @@ type gitServer struct {
 	// (see gitWatch); zero leaves it.
 	idle time.Duration
 	// running counts the commands being served, so that the server can
-	// wait for them to be done with the catalog (see Server.Shutdown).
-	running sync.WaitGroup
+	// wait for them to be done with the catalog, and start no more (see
+	// Server.Shutdown).
+	running tasks.Group
 	// plugins check pushes; nil for none.
 	plugins Plugins
 	// write has a push change a repository: alone, telling the plugins.
@@ -65,10 +66,17 @@ type gitServer struct {
 // from one that is private.
 var errNotFound = errors.New("repository not found")
 
+// errClosing is what a client is told of a command it asks for as the
+// server shuts down.
+var errClosing = errors.New("the server is shutting down")
+
 // serve runs the git command cmd. Its error is what the client is told.
 func (g *gitServer) serve(sess ssh.Session, cmd []string) error {
-	g.running.Add(1)
-	defer g.running.Done()
+	end, ok := g.running.Start()
+	if !ok {
+		return errClosing
+	}
+	defer end()
 	var push bool
 	switch cmd[0] {
 	case "git-upload-pack":
@@ -143,7 +151,7 @@ func (g *gitServer) receive(sess ssh.Session, repo metadata.Repo) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, metadata.ErrNotFound) && pushErr == nil:
-		return errNotFound // deleted, or renamed, while waiting
+		return errNotFound // deleted while waiting
 	case pushErr == nil:
 		// Pushed: what failed was recording it.
 		log.Error("recording a push", "name", repo.Name, "error", err)

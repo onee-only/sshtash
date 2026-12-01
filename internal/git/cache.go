@@ -15,7 +15,8 @@ import (
 // otherwise take every CPU.
 var workSlots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))
 
-// packSlots bounds how many fetches are served at once (see UploadPack).
+// packSlots bounds how many fetches are served at once (see UploadPack),
+// and what else is written to a client at its pace (see AcquireServe).
 // They have slots of their own: a fetch holds one for as long as the client
 // takes to receive its pack, which must not hold back the blames and diffs
 // the screens wait on.
@@ -25,6 +26,14 @@ var packSlots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))
 // slots of their own too, so that the admin's push does not wait for
 // anonymous fetches, however many they are.
 var pushSlots = make(chan struct{}, 2)
+
+// AcquireServe waits for a slot of the fetches' (see packSlots), for
+// writing what a client asks for at the client's pace: a file as it is.
+// It gives up when ctx is done. The caller calls release when it is
+// finished.
+func AcquireServe(ctx context.Context) (release func(), err error) {
+	return acquire(ctx, packSlots)
+}
 
 // acquireWork waits for a work slot, giving up when ctx is done. The caller
 // calls release when it is finished.

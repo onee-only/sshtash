@@ -292,3 +292,70 @@ func TestPushShownWithItsRefs(t *testing.T) {
 		t.Errorf("Tags = %v, %v", tags, err)
 	}
 }
+
+// TestPoolLetGoSeesPushes checks a handle the pool let go of, still held,
+// shares the lock of the refs of the one opened after it, and sees what is
+// pushed through that at once.
+func TestPoolLetGoSeesPushes(t *testing.T) {
+	from, b := build(t, git_util.Tagged)
+	fs := osfs.New(t.TempDir(), osfs.WithBoundOS())
+	for _, rel := range []string{"dst.git", "other.git"} {
+		if err := Init(fs, rel); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := NewPool(fs, 1)
+	old, err := p.Open("dst.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Read once before: the handle knows the packs there are then.
+	if _, err := old.Blob(t.Context(), plumbing.ZeroHash.String(), 0); !errors.Is(err, ErrNotBlob) {
+		t.Fatal(err)
+	}
+	if _, err := p.Open("other.git"); err != nil { // dst.git is let go of
+		t.Fatal(err)
+	}
+	r, err := p.Open("dst.git")
+	if err != nil || r == old {
+		t.Fatalf("Open = %p, %v; want a new handle", r, err)
+	}
+	if r.storage.mu != old.storage.mu {
+		t.Error("the handles lock their refs apart")
+	}
+	push := r.pushStorage()
+	defer func() { _ = push.Close() }()
+	pushInto(t, from, push)
+	head := b.Head().String()
+	if c, err := old.Commit(t.Context(), head); err != nil || c.Hash != head {
+		t.Errorf("through the one let go of, Commit(%s) = %+v, %v", head, c, err)
+	}
+
+	// Forgotten, the repository at the path is another's.
+	p.Forget("dst.git")
+	if again, _ := p.Open("dst.git"); again.storage.mu == r.storage.mu {
+		t.Error("a handle opened once forgotten shares the lock of those before")
+	}
+}
+
+// TestPoolLockKept checks a path's lock is kept while it is held or waited
+// for, and no longer.
+func TestPoolLockKept(t *testing.T) {
+	p := NewPool(memfs.New(), 0)
+	unlock, err := p.Lock(t.Context(), "a.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := p.Lock(ctx, "a.git"); err == nil {
+		t.Fatal("Lock while locked, its context done, took it")
+	}
+	if n := len(p.locks); n != 1 {
+		t.Errorf("%d locks kept while one is held", n)
+	}
+	unlock()
+	if n := len(p.locks); n != 0 {
+		t.Errorf("%d locks kept once none is held", n)
+	}
+}

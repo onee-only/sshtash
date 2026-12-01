@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -399,7 +400,7 @@ func TestChangedTold(t *testing.T) {
 }
 
 // TestWrite checks a write has the repository to itself, records it
-// changed, and is refused one deleted or renamed meanwhile.
+// changed, and is refused one deleted meanwhile, but not one renamed.
 func TestWrite(t *testing.T) {
 	m, svc, _ := setup(t)
 	var told []string
@@ -426,8 +427,86 @@ func TestWrite(t *testing.T) {
 	if _, err := m.Update(ctx, "one", repos.Change{Name: "two"}); err != nil {
 		t.Fatal(err)
 	}
+	// Renamed before, and as it is written: written, and found to be
+	// touched by its new name.
+	before, _ = svc.Get(ctx, "two")
+	err = m.Write(ctx, repo, func(*git.Repository) (bool, error) {
+		_, err := m.Update(ctx, "two", repos.Change{Name: "three"})
+		return true, err
+	})
+	if after, _ := svc.Get(ctx, "three"); err != nil || !after.LastUpdate.After(before.LastUpdate) {
+		t.Errorf("a renamed repository: %v, LastUpdate %v, was %v", err, after.LastUpdate, before.LastUpdate)
+	}
+	if err := m.Delete(ctx, "three"); err != nil {
+		t.Fatal(err)
+	}
 	called := false
 	if err := m.Write(ctx, repo, func(*git.Repository) (bool, error) { called = true; return true, nil }); !errors.Is(err, metadata.ErrNotFound) || called {
-		t.Errorf("a renamed repository: %v, written %v", err, called)
+		t.Errorf("a deleted repository: %v, written %v", err, called)
+	}
+}
+
+// gotStore is a catalog that tells got of each repository Get finds.
+type gotStore struct {
+	metadata.Store
+	got func(name string)
+}
+
+func (s gotStore) Get(ctx context.Context, name string) (metadata.Repo, error) {
+	r, err := s.Store.Get(ctx, name)
+	if s.got != nil {
+		s.got(name)
+	}
+	return r, err
+}
+
+// TestDeleteRenamedWhileWaiting checks a deletion that waits for a write
+// deletes what has the name once it is done, and the storage of that, not
+// of the repository that had the name as it began.
+func TestDeleteRenamedWhileWaiting(t *testing.T) {
+	store, err := metadata.OpenBolt(filepath.Join(t.TempDir(), "sshtash.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	looked := make(chan struct{})
+	gs := &gotStore{Store: store}
+	svc := metadata.NewService(gs)
+	fs := memfs.New()
+	m := repos.New(svc, git.NewPool(fs, 0))
+	ctx := t.Context()
+	a, err := m.Create(ctx, repos.Change{Name: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := m.Create(ctx, repos.Change{Name: "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	err = m.Write(ctx, a, func(*git.Repository) (bool, error) {
+		// Deleting "a" finds a, and waits for this write; as it waits, a
+		// is renamed and c takes its name.
+		var once sync.Once
+		gs.got = func(string) { once.Do(func() { close(looked) }) }
+		go func() { deleted <- m.Delete(ctx, "a") }()
+		<-looked
+		if _, err := m.Update(ctx, "a", repos.Change{Name: "b"}); err != nil {
+			return false, err
+		}
+		_, err := m.Update(ctx, "c", repos.Change{Name: "a"})
+		return false, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err != nil {
+		t.Fatal(err)
+	}
+	if b, err := svc.Get(ctx, "b"); err != nil || b.Path != a.Path || !exists(fs, a.Path) {
+		t.Errorf("the renamed one: %+v, %v, stored %v", b, err, exists(fs, a.Path))
+	}
+	if _, err := svc.Get(ctx, "a"); !errors.Is(err, metadata.ErrNotFound) || exists(fs, c.Path) {
+		t.Errorf("the one named a since: %v, stored %v", err, exists(fs, c.Path))
 	}
 }

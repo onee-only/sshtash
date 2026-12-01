@@ -283,7 +283,7 @@ func (r *Repository) Fetch(ctx context.Context, rem Remote, opts SyncOptions) ([
 	// ReceivePack): written to, go-git closes the packs it has open.
 	push := r.pushStorage()
 	err = fetchInto(ctx, push, rem, c, opts)
-	err = errors.Join(err, push.Close(), r.storage.Reindex())
+	err = errors.Join(err, push.Close(), r.kin.reindex())
 	if err == nil && opts.FollowHead {
 		err = r.followHead(listed)
 	}

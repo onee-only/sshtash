@@ -18,11 +18,12 @@ import (
 const DefaultPoolSize = 32
 
 // Pool opens the repositories in a filesystem, keeping one handle to each,
-// shared by everyone who opens it: what one reads is cached for all, and
-// what is pushed to it through the handle is seen by all at once (a handle
-// of its own would not see the packs another wrote). It keeps the size
-// most recently opened; a handle it lets go of stays good for whoever holds
-// it, and the next to open the repository gets a new one.
+// shared by everyone who opens it: what one reads is cached for all. It
+// keeps the size most recently opened; a handle it lets go of stays good
+// for whoever holds it, and the next to open the repository gets a new one.
+// Whatever is pushed to a repository through any of its handles is seen
+// through all of them at once, and none reads a ref as another writes it
+// (see kin).
 //
 // The handles' caches are their own: objects are addressed by content, but
 // one repository's handle must not find what only another holds.
@@ -36,12 +37,19 @@ type Pool struct {
 	mu    sync.Mutex
 	open  map[string]*list.Element // of *pooled, by path
 	order *list.List               // most recently opened first
-	locks map[string]chan struct{} // by path; see Lock
+	kin   map[string]*kin          // by path, of each opened since forgotten
+	locks map[string]*pathLock     // by path, of each locked or waited for
 }
 
 type pooled struct {
 	path string
 	repo *Repository
+}
+
+// pathLock is the lock of a path, and how many hold it or wait for it.
+type pathLock struct {
+	slot chan struct{}
+	n    int
 }
 
 // NewPool is a Pool over the repositories in fs, keeping size of them open
@@ -55,7 +63,8 @@ func NewPool(fs billy.Filesystem, size int) *Pool {
 		size:  size,
 		open:  map[string]*list.Element{},
 		order: list.New(),
-		locks: map[string]chan struct{}{},
+		kin:   map[string]*kin{},
+		locks: map[string]*pathLock{},
 	}
 }
 
@@ -63,18 +72,36 @@ func NewPool(fs billy.Filesystem, size int) *Pool {
 func (p *Pool) FS() billy.Filesystem { return p.fs }
 
 // Open is the handle to the repository at rel (as for Open), opening it if
-// it is not open already. A repository that fails to open is not kept.
+// it is not open already: while it is, others are opened and found. A
+// repository that fails to open is not kept.
 func (p *Pool) Open(rel string) (*Repository, error) {
 	key := poolKey(rel)
 	p.mu.Lock()
+	if e, ok := p.open[key]; ok {
+		p.order.MoveToFront(e)
+		p.mu.Unlock()
+		return e.Value.(*pooled).repo, nil
+	}
+	k := p.kin[key]
+	if k == nil {
+		k = new(kin)
+		p.kin[key] = k
+	}
+	p.mu.Unlock()
+
+	r, err := open(p.fs, rel, k)
+	if err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
 	defer p.mu.Unlock()
 	if e, ok := p.open[key]; ok {
+		// Opened meanwhile by another: theirs is the one kept.
 		p.order.MoveToFront(e)
 		return e.Value.(*pooled).repo, nil
 	}
-	r, err := Open(p.fs, rel)
-	if err != nil {
-		return nil, err
+	if p.kin[key] != k {
+		return r, nil // forgotten meanwhile: not kept
 	}
 	p.open[key] = p.order.PushFront(&pooled{path: key, repo: r})
 	for p.order.Len() > p.size {
@@ -86,7 +113,8 @@ func (p *Pool) Open(rel string) (*Repository, error) {
 }
 
 // Forget lets go of the handle to the repository at rel, if one is open:
-// for a repository whose storage goes.
+// for a repository whose storage goes. A handle opened after is of another
+// repository's (see kin).
 func (p *Pool) Forget(rel string) {
 	key := poolKey(rel)
 	p.mu.Lock()
@@ -95,6 +123,7 @@ func (p *Pool) Forget(rel string) {
 		p.order.Remove(e)
 		delete(p.open, key)
 	}
+	delete(p.kin, key)
 }
 
 // Lock waits until the repository at rel is not being changed, so that it
@@ -103,13 +132,27 @@ func (p *Pool) Forget(rel string) {
 func (p *Pool) Lock(ctx context.Context, rel string) (unlock func(), err error) {
 	key := poolKey(rel)
 	p.mu.Lock()
-	lock, ok := p.locks[key]
-	if !ok {
-		lock = make(chan struct{}, 1)
-		p.locks[key] = lock
+	l := p.locks[key]
+	if l == nil {
+		l = &pathLock{slot: make(chan struct{}, 1)}
+		p.locks[key] = l
 	}
+	l.n++
 	p.mu.Unlock()
-	return acquire(ctx, lock)
+	// Kept while it is held or waited for, and no longer.
+	done := func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if l.n--; l.n == 0 {
+			delete(p.locks, key)
+		}
+	}
+	release, err := acquire(ctx, l.slot)
+	if err != nil {
+		done()
+		return nil, err
+	}
+	return func() { release(); done() }, nil
 }
 
 // poolKey is the key rel is kept under: the same for every way of writing

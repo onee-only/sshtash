@@ -144,17 +144,17 @@ func (m *Manager) Update(ctx context.Context, name string, c Change) (metadata.R
 
 // Write has write change the repository repo, as catalogued, with it to
 // itself: no push to it, other Write or deletion meanwhile (see
-// git.Pool.Lock). A repository deleted or renamed meanwhile is
-// metadata.ErrNotFound, and not written. If write reports it changed the
-// repository, even as it failed, its LastUpdate is now, and changed is
-// told.
+// git.Pool.Lock). A repository deleted meanwhile is metadata.ErrNotFound,
+// and not written; one renamed is written, as it is stored where it was.
+// If write reports it changed the repository, even as it failed, its
+// LastUpdate is now, and changed is told.
 func (m *Manager) Write(ctx context.Context, repo metadata.Repo, write func(r *git.Repository) (changed bool, err error)) error {
 	unlock, err := m.pool.Lock(ctx, repo.Path)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if now, err := m.repos.Get(ctx, repo.Name); err != nil || now.Path != repo.Path {
+	if _, err := m.repos.GetByPath(ctx, repo.Path); err != nil {
 		return fmt.Errorf("%w: %s", metadata.ErrNotFound, repo.Name)
 	}
 	r, err := m.pool.Open(repo.Path)
@@ -164,28 +164,72 @@ func (m *Manager) Write(ctx context.Context, repo metadata.Repo, write func(r *g
 	changed, err := write(r)
 	if changed {
 		// Recorded however the context ended: the repository did change.
-		_, touchErr := m.repos.Modify(context.WithoutCancel(ctx), repo.Name, func(r metadata.Repo) (metadata.Repo, error) {
-			r.LastUpdate = m.now()
-			return r, nil
-		})
-		err = errors.Join(err, touchErr)
+		err = errors.Join(err, m.touch(context.WithoutCancel(ctx), repo.Path))
 		m.tell(repo.Path, ChangedRefs)
 	}
 	return err
 }
+
+// touch has the repository stored at path last updated now, by whatever
+// name it has: it may be renamed as it is, and is then found again.
+func (m *Manager) touch(ctx context.Context, path string) error {
+	var err error
+	for range renameAttempts {
+		var repo metadata.Repo
+		if repo, err = m.repos.GetByPath(ctx, path); err != nil {
+			return err
+		}
+		_, err = m.repos.Modify(ctx, repo.Name, func(r metadata.Repo) (metadata.Repo, error) {
+			if r.Path != path {
+				return metadata.Repo{}, errRenamed // and another took its name
+			}
+			r.LastUpdate = m.now()
+			return r, nil
+		})
+		if !errors.Is(err, metadata.ErrNotFound) && !errors.Is(err, errRenamed) {
+			return err
+		}
+	}
+	return err
+}
+
+// errRenamed is what a change to a repository found by its name fails with
+// when the name is another's since.
+var errRenamed = errors.New("repos: renamed meanwhile")
+
+// renameAttempts is how many times a change to a repository renamed as it
+// is made looks for it again.
+const renameAttempts = 3
 
 // Delete removes the repository named name: from the catalog first, so it
 // is gone at once, then its storage. A push to it under way is waited for
 // (see git.Pool.Lock). A missing repository is metadata.ErrNotFound; storage
 // that could not be removed is ErrStorageLeft.
 func (m *Manager) Delete(ctx context.Context, name string) error {
-	repo, err := m.repos.Get(ctx, name)
-	if err != nil {
-		return err
-	}
-	unlock, err := m.pool.Lock(ctx, repo.Path)
-	if err != nil {
-		return err
+	var repo metadata.Repo
+	var unlock func()
+	for i := 0; ; i++ {
+		r, err := m.repos.Get(ctx, name)
+		if err != nil {
+			return err
+		}
+		if unlock, err = m.pool.Lock(ctx, r.Path); err != nil {
+			return err
+		}
+		// Named so still, or the name is another's since, renamed to it
+		// as this one waited: that one's lock is taken instead.
+		if now, err := m.repos.Get(ctx, name); err != nil || now.Path == r.Path {
+			if err != nil {
+				unlock()
+				return err
+			}
+			repo = r
+			break
+		}
+		unlock()
+		if i == renameAttempts {
+			return fmt.Errorf("%w: %s", errRenamed, name)
+		}
 	}
 	defer unlock()
 	if err := m.repos.Delete(ctx, name); err != nil {

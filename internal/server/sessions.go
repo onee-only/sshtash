@@ -30,21 +30,28 @@ type connKey struct{}
 
 // connSessions are a connection's sessions.
 type connSessions struct {
-	conn  net.Conn
-	mu    sync.Mutex
-	open  int
-	timer *time.Timer // closes the connection while it has no session
+	conn   net.Conn
+	mu     sync.Mutex
+	open   int
+	timer  *time.Timer // closes the connection while it has no session
+	closed bool        // the connection is: the timer is not set again
 }
 
 // track starts keeping conn's sessions, in its context ctx. A connection
 // is given twice idle at first: to finish its handshake, then to open a
-// session.
+// session. Its timer stops as it closes (as ctx is done).
 func (c *conns) track(ctx ssh.Context, conn net.Conn) {
 	s := &connSessions{conn: conn}
 	if c.idle > 0 {
 		s.timer = time.AfterFunc(2*c.idle, func() {
 			log.Info("connection closed: no session", "remote", conn.RemoteAddr(), "after", c.idle)
 			_ = conn.Close()
+		})
+		context.AfterFunc(ctx, func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.closed = true
+			s.timer.Stop()
 		})
 	}
 	ctx.SetValue(connKey{}, s)
@@ -70,7 +77,7 @@ func (c *conns) handle(srv *ssh.Server, conn *gossh.ServerConn, ch gossh.NewChan
 		defer func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			if s.open--; s.open == 0 && s.timer != nil {
+			if s.open--; s.open == 0 && s.timer != nil && !s.closed {
 				s.timer.Reset(c.idle)
 			}
 		}()

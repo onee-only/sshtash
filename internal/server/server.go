@@ -189,7 +189,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if ctx.Err() != nil {
 		_ = s.ssh.Close()
 	}
-	s.git.running.Wait()
+	<-s.git.running.Close()
 	return err
 }
 
@@ -198,7 +198,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 func (s *Server) Close() error {
 	s.endTUI()
 	err := s.ssh.Close()
-	s.git.running.Wait()
+	<-s.git.running.Close()
 	return err
 }
 

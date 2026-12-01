@@ -15,7 +15,6 @@ package git
 import (
 	"errors"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/go-git/go-billy/v6"
@@ -35,6 +34,7 @@ type Repository struct {
 	repo       *gogit.Repository
 	storage    lockedRefs       // repo's
 	dotgit     billy.Filesystem // where the storage is
+	kin        *kin             // the handles of the same repository
 	blames     *lru[[]BlameHunk]
 	compares   *lru[Comparison]
 	mergeBases *lru[plumbing.Hash]
@@ -72,6 +72,11 @@ type Signature struct {
 // worktree; for bare repos rel itself holds the storage and there is no
 // worktree.
 func Open(fsys billy.Filesystem, rel string) (*Repository, error) {
+	return open(fsys, rel, new(kin))
+}
+
+// open opens the repository at rel as Open does, as one of k.
+func open(fsys billy.Filesystem, rel string, k *kin) (*Repository, error) {
 	worktree, err := fsys.Chroot(rel)
 	if err != nil {
 		return nil, errors.Join(ErrOpen, err)
@@ -88,20 +93,23 @@ func Open(fsys billy.Filesystem, rel string) (*Repository, error) {
 		worktree = nil
 	}
 
-	storer := lockedRefs{Storage: newStorage(dotgit, objectCacheSize), mu: new(sync.RWMutex)}
+	storer := lockedRefs{Storage: newStorage(dotgit, objectCacheSize), mu: &k.refs}
 	gr, err := gogit.Open(storer, worktree)
 	if err != nil {
 		return nil, errors.Join(ErrOpen, err)
 	}
-	return &Repository{
+	r := &Repository{
 		repo:       gr,
 		storage:    storer,
 		dotgit:     dotgit,
+		kin:        k,
 		blames:     newLRU[[]BlameHunk](blameCacheSize),
 		compares:   newLRU[Comparison](comparesCacheSize),
 		mergeBases: newLRU[plumbing.Hash](mergeBasesCacheSize),
 		diffs:      newWeightedLRU(diffCacheBytes, FileDiff.size),
-	}, nil
+	}
+	k.add(r)
+	return r, nil
 }
 
 // newStorage is the storage of the repository in dotgit, keeping cacheSize

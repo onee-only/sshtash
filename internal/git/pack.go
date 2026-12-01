@@ -12,7 +12,6 @@ import (
 	"github.com/go-git/go-git/v6/plumbing"
 	"github.com/go-git/go-git/v6/plumbing/cache"
 	"github.com/go-git/go-git/v6/plumbing/transport"
-	"github.com/go-git/go-git/v6/storage/filesystem"
 )
 
 // UploadPack serves one git-upload-pack exchange, the server side of a clone,
@@ -87,14 +86,14 @@ func (r *Repository) ReceivePackChecked(ctx context.Context, in io.Reader, out i
 		err = nil
 	}
 	// Whatever was written, however far the push got.
-	return errors.Join(err, r.storage.Reindex())
+	return errors.Join(err, r.kin.reindex())
 }
 
 // pushStorage is a storage of its own to receive a push through.
 func (r *Repository) pushStorage() *pushStorage {
 	return &pushStorage{
 		lockedRefs: lockedRefs{Storage: newStorage(r.dotgit, pushCacheSize), mu: r.storage.mu},
-		shared:     r.storage.Storage,
+		kin:        r.kin,
 	}
 }
 
@@ -103,10 +102,10 @@ const pushCacheSize = 8 * cache.MiByte
 
 // pushStorage is the storage a push is received through: one of its own,
 // over the repository's files, whose refs are not written before the
-// repository's handle, shared, knows of the packs they may point into.
+// repository's handles know of the packs they may point into.
 type pushStorage struct {
 	lockedRefs
-	shared *filesystem.Storage
+	kin *kin
 
 	once      sync.Once
 	reindexed error
@@ -114,10 +113,10 @@ type pushStorage struct {
 	check RefCheck // asked about each ref before it is changed, if not nil
 }
 
-// reindex has the shared storage find the pack written, once: a push
-// writes its pack, then its refs.
+// reindex has the repository's handles find the pack written, once: a
+// push writes its pack, then its refs.
 func (s *pushStorage) reindex() error {
-	s.once.Do(func() { s.reindexed = s.shared.Reindex() })
+	s.once.Do(func() { s.reindexed = s.kin.reindex() })
 	return s.reindexed
 }
 

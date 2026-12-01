@@ -554,7 +554,7 @@ func TestShutdownTimesOut(t *testing.T) {
 
 // TestStopWaitsForGit checks Shutdown and Close return only once the git
 // commands are done, so that the catalog they record pushes in is not
-// closed under them.
+// closed under them, and start none meanwhile.
 func TestStopWaitsForGit(t *testing.T) {
 	for name, stop := range map[string]func(*Server) error{
 		"Shutdown": func(s *Server) error {
@@ -565,7 +565,7 @@ func TestStopWaitsForGit(t *testing.T) {
 		"Close": (*Server).Close,
 	} {
 		f := start(t)
-		f.srv.git.running.Add(1) // as a command still recording its push
+		end, _ := f.srv.git.running.Start() // as a command still recording its push
 		stopped := make(chan struct{})
 		go func() { _ = stop(f.srv); close(stopped) }()
 		select {
@@ -573,7 +573,10 @@ func TestStopWaitsForGit(t *testing.T) {
 			t.Errorf("%s returned with a command running", name)
 		case <-time.After(200 * time.Millisecond):
 		}
-		f.srv.git.running.Done()
+		if _, ok := f.srv.git.running.Start(); ok {
+			t.Errorf("a command started as %s waited", name)
+		}
+		end()
 		select {
 		case <-stopped:
 		case <-time.After(5 * time.Second):

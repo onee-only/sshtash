@@ -222,12 +222,14 @@ func TestLifecycle(t *testing.T) {
 }
 
 // TestStopTimesOut checks Stop gives up on a task that does not end with
-// its context, saying so.
+// its context, saying so, and runs none started after.
 func TestStopTimesOut(t *testing.T) {
 	w := newWorld(t)
 	release := make(chan struct{})
 	defer close(release)
+	var host plugin.Host
 	p := &fake{start: func(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
+		host = h
 		h.Go("stuck", func(context.Context) error { <-release; return nil })
 		return plugin.Hooks{}, nil
 	}}
@@ -236,6 +238,13 @@ func TestStopTimesOut(t *testing.T) {
 	defer cancel()
 	if err := h.Stop(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Stop = %v", err)
+	}
+	ran := make(chan struct{}, 1)
+	host.Go("late", func(context.Context) error { ran <- struct{}{}; return nil })
+	select {
+	case <-ran:
+		t.Error("a task started once stopped ran")
+	case <-time.After(20 * time.Millisecond):
 	}
 }
 

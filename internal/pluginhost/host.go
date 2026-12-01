@@ -26,6 +26,7 @@ import (
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
+	"github.com/onee-only/sshtash/internal/tasks"
 	"github.com/onee-only/sshtash/plugin"
 )
 
@@ -63,7 +64,7 @@ type Host struct {
 
 	ctx    context.Context
 	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	tasks  tasks.Group // of Go; closed as Stop begins
 
 	temp    string   // the temporary directory, if one was made
 	tempDB  *bolt.DB // the temporary database, if one was opened
@@ -225,18 +226,19 @@ func (h *Host) reconcile() {
 	}
 }
 
-// Stop stops the plugins: their context is done, and Stop waits for what
-// they run in Host.Go to return, or for ctx to be done, which it returns
-// then.
+// Stop stops the plugins: their context is done, what they run in Host.Go
+// after is not run, and Stop waits for what they run to return, or for ctx
+// to be done, which it returns then. Either way, what was made for them
+// for the while is removed.
 func (h *Host) Stop(ctx context.Context) error {
 	if !h.started {
 		return nil
 	}
 	h.cancel()
-	done := make(chan struct{})
-	go func() { h.wg.Wait(); close(done) }()
+	defer h.release()
 	select {
-	case <-done:
+	case <-h.tasks.Close():
+		return nil
 	case <-ctx.Done():
 		for _, p := range h.enabled {
 			if n := p.running(); n > 0 {
@@ -245,8 +247,6 @@ func (h *Host) Stop(ctx context.Context) error {
 		}
 		return ctx.Err()
 	}
-	h.release()
-	return nil
 }
 
 // Changed tells the plugins what of the repository id may have changed
@@ -440,12 +440,16 @@ func (p *running) Open(ctx context.Context, id plugin.RepoID) (plugin.Reader, er
 
 func (p *running) Go(name string, fn func(ctx context.Context) error) {
 	h := p.host
-	h.wg.Add(1)
+	end, ok := h.tasks.Start()
+	if !ok {
+		p.log.Warn("Plugin task not run: the plugins are stopping", "task", name)
+		return
+	}
 	p.mu.Lock()
 	p.tasks++
 	p.mu.Unlock()
 	go func() {
-		defer h.wg.Done()
+		defer end()
 		defer func() {
 			p.mu.Lock()
 			p.tasks--

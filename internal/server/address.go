@@ -87,8 +87,11 @@ func noTerminal(t address.Target, cloneAddr string) string {
 // it), or a plugin's item as the plugin writes it. Its error is what the
 // client is told, after what was written.
 func (g *gitServer) raw(sess ssh.Session, t address.Target) error {
-	g.running.Add(1)
-	defer g.running.Done()
+	end, ok := g.running.Start()
+	if !ok {
+		return errClosing
+	}
+	defer end()
 	ctx := sess.Context()
 	admin := isAdmin(ctx)
 	repo, err := g.repos.Get(ctx, t.Repo)
@@ -101,6 +104,12 @@ func (g *gitServer) raw(sess ssh.Session, t address.Target) error {
 	if repo.Private && !admin {
 		return errNotFound
 	}
+	// Written at the client's pace, as a fetch is: as many at once.
+	release, err := git.AcquireServe(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 
 	watch := watchGit(sess, g.idle)
 	defer watch.done()

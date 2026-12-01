@@ -25,6 +25,7 @@ type gitWatch struct {
 	written atomic.Bool  // whether anything was written yet
 	timer   *time.Timer
 	stop    sync.Once
+	ended   atomic.Bool // whether done was called
 }
 
 // watchGit starts watching sess, for a git command; nil if timeout is not
@@ -36,13 +37,20 @@ func watchGit(sess ssh.Session, timeout time.Duration) *gitWatch {
 	}
 	w := &gitWatch{sess: sess, timeout: timeout}
 	w.last.Store(time.Now().UnixNano())
-	w.timer = time.AfterFunc(timeout, w.check)
+	// Made stopped, then set going: check uses it, which it could
+	// otherwise run before it is set.
+	w.timer = time.AfterFunc(time.Hour, w.check)
+	w.timer.Stop()
+	w.timer.Reset(timeout)
 	return w
 }
 
 // check ends the command if it has been idle long enough, or looks again
 // when it would have been.
 func (w *gitWatch) check() {
+	if w.ended.Load() {
+		return
+	}
 	idle := time.Since(time.Unix(0, w.last.Load()))
 	if idle < w.timeout {
 		w.timer.Reset(w.timeout - idle)
@@ -64,6 +72,7 @@ func (w *gitWatch) check() {
 // done stops watching.
 func (w *gitWatch) done() {
 	if w != nil {
+		w.ended.Store(true)
 		w.stop.Do(func() {})
 		w.timer.Stop()
 	}

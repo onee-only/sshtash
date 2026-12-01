@@ -468,11 +468,22 @@ func hunksOf(diffs []diffmatchpatch.Diff) FileDiff {
 		d.Hunks = append(d.Hunks, Hunk{
 			OldStart: before[start], OldCount: before[stop] - before[start],
 			NewStart: after[start], NewCount: after[stop] - after[start],
-			Lines: lines[start:stop:stop],
+			Lines: own(lines[start:stop]),
 		})
 		i = stop
 	}
 	return d
+}
+
+// own is a copy of lines with texts of their own: the lines a hunk has are
+// cut from the whole of both sides, which they would otherwise keep, as
+// long as the diff is cached.
+func own(lines []DiffLine) []DiffLine {
+	out := make([]DiffLine, len(lines))
+	for i, l := range lines {
+		out[i] = DiffLine{Op: l.Op, Text: strings.Clone(l.Text)}
+	}
+	return out
 }
 
 // splitLines splits text into its lines, without their endings; a final
