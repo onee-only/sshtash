@@ -6,7 +6,7 @@
 // to its whole message.
 //
 // Pages are read off the UI goroutine through the revision's pager, which
-// keeps one walk open across pages (see browse.Pager); a reply is kept only if
+// keeps one walk open across pages (see pager); a reply is kept only if
 // it is for the page asked for last.
 //
 // The tab talks to the screen through messages: enter (or space) on a commit
@@ -84,7 +84,7 @@ type Model struct {
 
 	git   browse.Reader
 	rev   string // the revision asked for ("" = none)
-	pager *browse.Pager
+	pager *pager
 	job   uint64             // the load in flight (0 = none)
 	stop  context.CancelFunc // stops it; nil with none
 	// restore is where to put the tab once the next page loads: a page to
@@ -197,7 +197,7 @@ func (m *Model) loadPage(page int) tea.Cmd {
 		if m.pager != nil {
 			m.pager.Close()
 		}
-		m.pager = browse.NewPager(m.git, m.rev)
+		m.pager = newPager(m.git, m.rev)
 	}
 	m.stopLoad()
 	var ctx context.Context

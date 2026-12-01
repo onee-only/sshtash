@@ -6,13 +6,10 @@
 package text
 
 import (
-	"strconv"
 	"strings"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 )
 
 // TabWidth is the tab stop width text is expanded to.
@@ -23,9 +20,6 @@ const DateLayout = "2006-01-02"
 
 // MinPathWidth is the least of a path that a line cutting it keeps.
 const MinPathWidth = 8
-
-// TooLarge says how large is too large to display (browse.MaxBlobSize).
-var TooLarge = "over " + strconv.Itoa(browse.MaxBlobSize>>20) + " MiB"
 
 // Lines splits text into lines for display: a final newline does not
 // start another line, CRLF endings lose their CR, and tabs are expanded.

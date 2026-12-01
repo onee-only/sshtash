@@ -655,7 +655,7 @@ func (m Model) gutter() viewport.GutterFunc {
 // errText explains why a file could not be loaded.
 func errText(err error) string {
 	if errors.Is(err, git.ErrTooLarge) {
-		return "File too large to display (" + text.TooLarge + ")."
+		return "File too large to display (" + browse.TooLarge + ")."
 	}
 	return "Failed to load file:\n" + err.Error()
 }

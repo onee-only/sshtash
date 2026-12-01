@@ -2,15 +2,15 @@
 // Copyright (C) 2026 oneee
 
 // Package browse reads what the detail screen shows from a repository: its
-// README, a directory (or the nearest one left when it is gone), a file and
-// what kind it is, and the history a page at a time. It holds the screen's
-// rules for reading, but nothing of how the screen draws or when it reads:
-// it knows no Bubble Tea, and every call blocks, so the screen runs them in
-// its commands.
+// README, a directory (or the nearest one left when it is gone), and a file
+// and what kind it is. It holds the screen's rules for reading, but nothing
+// of how the screen draws or when it reads: it knows no Bubble Tea, and every
+// call blocks, so the screen runs them in its commands.
 package browse
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/onee-only/sshtash/internal/git"
 )
@@ -23,6 +23,9 @@ import (
 // they are fast enough there; raising it means moving them into Cmds, as
 // highlighting and Markdown rendering already are.
 const MaxBlobSize = 1 << 20
+
+// TooLarge says how large is too large to display (MaxBlobSize).
+var TooLarge = "over " + strconv.Itoa(MaxBlobSize>>20) + " MiB"
 
 // Reader is the part of a repository browse reads through; *git.Repository
 // satisfies it.

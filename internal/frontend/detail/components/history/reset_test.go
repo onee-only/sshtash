@@ -10,7 +10,6 @@ import (
 
 	"github.com/go-git/go-billy/v6/memfs"
 
-	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/git"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
@@ -34,10 +33,10 @@ func TestResetStops(t *testing.T) {
 		t.Errorf("after Reset: pager %v, job %d", m.pager, m.job)
 	}
 	msg := cmd().(loadedMsg)
-	if !errors.Is(msg.err, browse.ErrClosed) && !errors.Is(msg.err, context.Canceled) {
+	if !errors.Is(msg.err, errClosed) && !errors.Is(msg.err, context.Canceled) {
 		t.Errorf("the load went on: %+v", msg)
 	}
-	if _, _, err := pager.Page(t.Context(), 0, 10); !errors.Is(err, browse.ErrClosed) {
+	if _, _, err := pager.Page(t.Context(), 0, 10); !errors.Is(err, errClosed) {
 		t.Errorf("its pager is open: %v", err)
 	}
 	if m, _ = m.Update(msg); m.loaded != "" {

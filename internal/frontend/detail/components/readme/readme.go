@@ -271,7 +271,7 @@ func (m Model) note() (string, bool) {
 	case m.rev == "" || m.loaded != m.rev:
 		return "Loading…", true
 	case errors.Is(m.err, git.ErrTooLarge):
-		return m.readme.Name + " is too large to display (" + text.TooLarge + ").", true
+		return m.readme.Name + " is too large to display (" + browse.TooLarge + ").", true
 	case m.err != nil:
 		return "Failed to load README:\n" + m.err.Error(), true
 	case m.readme.Name == "":
