@@ -4,6 +4,7 @@
 package metadata
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -24,6 +25,9 @@ var (
 	bucketByCreated = []byte("by_created")
 	// bucketByPath is a secondary index too: Path -> name.
 	bucketByPath = []byte("by_path")
+	// bucketByFolded is one more: a foldedKey -> nothing, a key for each
+	// name, as more may fold to one (named by an older sshtash).
+	bucketByFolded = []byte("by_folded")
 )
 
 // BoltStore is a Store backed by a single bbolt database file. It keeps a
@@ -54,18 +58,26 @@ func OpenBolt(path string) (*BoltStore, error) {
 	}
 
 	err = db.Update(func(tx *bolt.Tx) error {
-		fresh := tx.Bucket(bucketByPath) == nil
-		for _, name := range [][]byte{bucketRepos, bucketByUpdate, bucketByCreated, bucketByPath} {
+		freshPath, freshFolded := tx.Bucket(bucketByPath) == nil, tx.Bucket(bucketByFolded) == nil
+		for _, name := range [][]byte{bucketRepos, bucketByUpdate, bucketByCreated, bucketByPath, bucketByFolded} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}
 		}
-		if !fresh {
+		if !freshPath && !freshFolded {
 			return nil
 		}
-		// A database from before the path index: it is made now.
-		byPath := tx.Bucket(bucketByPath)
+		// A database from before the path or folded index: it is made now.
+		byPath, byFolded := tx.Bucket(bucketByPath), tx.Bucket(bucketByFolded)
 		return tx.Bucket(bucketRepos).ForEach(func(name, raw []byte) error {
+			if freshFolded {
+				if err := byFolded.Put(foldedKey(string(name)), nil); err != nil {
+					return err
+				}
+			}
+			if !freshPath {
+				return nil
+			}
 			var r Repo
 			if err := json.Unmarshal(raw, &r); err != nil {
 				return fmt.Errorf("metadata: decode %q: %w", name, err)
@@ -302,32 +314,37 @@ func lookup(tx *bolt.Tx, name string) (Repo, error) {
 	if !errors.Is(err, ErrNotFound) {
 		return r, err
 	}
-	var found []byte
-	c := tx.Bucket(bucketRepos).Cursor()
-	for k, _ := c.First(); k != nil; k, _ = c.Next() {
-		if FoldName(string(k)) == FoldName(name) {
-			if found != nil {
-				return Repo{}, ErrNotFound
-			}
-			found = k
-		}
-	}
-	if found == nil {
+	names := folded(tx, name, "", 2)
+	if len(names) != 1 {
 		return Repo{}, ErrNotFound
 	}
-	return get(tx, string(found))
+	return get(tx, names[0])
 }
 
 // taken reports whether a repository but the one named but has name, in
 // any case.
 func taken(tx *bolt.Tx, name, but string) bool {
-	c := tx.Bucket(bucketRepos).Cursor()
-	for k, _ := c.First(); k != nil; k, _ = c.Next() {
-		if string(k) != but && FoldName(string(k)) == FoldName(name) {
-			return true
+	return len(folded(tx, name, but, 1)) > 0
+}
+
+// folded is the names, but but, that fold as name does, up to limit of
+// them.
+func folded(tx *bolt.Tx, name, but string, limit int) []string {
+	prefix := foldedKey(name)[:len(FoldName(name))+1]
+	var names []string
+	c := tx.Bucket(bucketByFolded).Cursor()
+	for k, _ := c.Seek(prefix); bytes.HasPrefix(k, prefix) && len(names) < limit; k, _ = c.Next() {
+		if n := string(k[len(prefix):]); n != but {
+			names = append(names, n)
 		}
 	}
-	return false
+	return names
+}
+
+// foldedKey is name's key in the folded index: it folded, a 0x00
+// separator, and it as it is written.
+func foldedKey(name string) []byte {
+	return []byte(FoldName(name) + "\x00" + name)
 }
 
 // put writes repo's record and its index entries in tx.
@@ -348,6 +365,9 @@ func put(tx *bolt.Tx, repo Repo) error {
 			return err
 		}
 	}
+	if err := tx.Bucket(bucketByFolded).Put(foldedKey(repo.Name), nil); err != nil {
+		return err
+	}
 	return tx.Bucket(bucketByCreated).Put(timeKey(repo.Created, repo.Name), name)
 }
 
@@ -357,6 +377,9 @@ func remove(tx *bolt.Tx, r Repo) error {
 		return err
 	}
 	if err := tx.Bucket(bucketByCreated).Delete(timeKey(r.Created, r.Name)); err != nil {
+		return err
+	}
+	if err := tx.Bucket(bucketByFolded).Delete(foldedKey(r.Name)); err != nil {
 		return err
 	}
 	// Another's, if two were stored at one path: it is left to it.

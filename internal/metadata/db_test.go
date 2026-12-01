@@ -17,7 +17,7 @@ import (
 
 // openTestStore opens a BoltStore in a throwaway temp directory and closes it
 // on test cleanup.
-func openTestStore(t *testing.T) *BoltStore {
+func openTestStore(t testing.TB) *BoltStore {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "metadata.db")
 	store, err := OpenBolt(path)
@@ -289,7 +289,7 @@ func TestBoltPersistsAcrossReopen(t *testing.T) {
 	}
 }
 
-func mustCreate(t *testing.T, store *BoltStore, r Repo) {
+func mustCreate(t testing.TB, store *BoltStore, r Repo) {
 	t.Helper()
 	if err := store.Create(context.Background(), r); err != nil {
 		t.Fatalf("Create(%s): %v", r.Name, err)
@@ -488,16 +488,22 @@ func TestBoltGetByPath(t *testing.T) {
 	}
 }
 
-// TestBoltPathIndexMade checks a database from before the path index has
-// it made as it opens.
-func TestBoltPathIndexMade(t *testing.T) {
+// TestBoltIndexesMade checks a database from before the path and folded
+// indexes has them made as it opens.
+func TestBoltIndexesMade(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "metadata.db")
 	store, err := OpenBolt(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	mustCreate(t, store, Repo{Name: "a", Path: "x.git"})
-	if err := store.db.Update(func(tx *bolt.Tx) error { return tx.DeleteBucket(bucketByPath) }); err != nil {
+	err = store.db.Update(func(tx *bolt.Tx) error {
+		if err := tx.DeleteBucket(bucketByPath); err != nil {
+			return err
+		}
+		return tx.DeleteBucket(bucketByFolded)
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	_ = store.Close()
@@ -508,6 +514,9 @@ func TestBoltPathIndexMade(t *testing.T) {
 	defer func() { _ = store.Close() }()
 	if r, err := store.GetByPath(context.Background(), "x.git"); err != nil || r.Name != "a" {
 		t.Errorf("GetByPath = %+v, %v", r, err)
+	}
+	if r, err := store.Get(context.Background(), "A"); err != nil || r.Name != "a" {
+		t.Errorf("Get(A) = %+v, %v", r, err)
 	}
 }
 
