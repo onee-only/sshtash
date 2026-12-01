@@ -218,6 +218,15 @@ func startPushIn(t *testing.T, fs billy.Filesystem) *pushFixture {
 	return startPushWith(t, fs, nil)
 }
 
+// withChanged is manage telling plugins, if any, of what it changes, as
+// pluginhost.Host.Manager does.
+func withChanged(manage *repos.Manager, plugins Plugins) *repos.Manager {
+	if p, ok := plugins.(interface{ Changed(string, repos.Changes) }); ok {
+		return manage.WithChanged(p.Changed)
+	}
+	return manage
+}
+
 // startPushWith is startPushIn with plugins.
 func startPushWith(t *testing.T, fs billy.Filesystem, plugins Plugins) *pushFixture {
 	t.Helper()
@@ -243,7 +252,7 @@ func startPushWith(t *testing.T, fs billy.Filesystem, plugins Plugins) *pushFixt
 		Access:  policy,
 		Repos:   svc,
 		Pool:    pool,
-		Manage:  manage,
+		Manage:  withChanged(manage, plugins),
 		Plugins: plugins,
 	})
 	p := &pushFixture{fixture: f, svc: svc, fs: fs, pool: pool, manage: manage, admin: newGitClientWith(t, f, key), other: newGitClient(t, f)}

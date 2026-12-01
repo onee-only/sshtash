@@ -80,9 +80,10 @@ type Options struct {
 	// Pool opens the catalogued repositories, at their Path, for the TUI
 	// and git commands alike.
 	Pool *git.Pool
-	// Manage creates, updates and deletes repositories from the TUI, for
-	// the admin; nil leaves the catalog browsed only.
-	Manage frontend.Manager
+	// Manage creates, updates and deletes repositories from the TUI, and
+	// writes the admin's pushes; nil leaves the catalog browsed only. It
+	// tells the plugins of what it changes (see pluginhost.Host.Manager).
+	Manage *repos.Manager
 	// Plugins are asked about each ref a push changes, told of the
 	// repositories pushed to, and add tabs to the TUI; nil for none.
 	Plugins Plugins
@@ -92,8 +93,6 @@ type Options struct {
 type Plugins interface {
 	// PreReceive is whether a push to repo may make u.
 	PreReceive(ctx context.Context, repo metadata.Repo, u git.RefUpdate) error
-	// Changed tells them what of the repository id may have changed.
-	Changed(id string, what repos.Changes)
 	// Tabs are their tabs on a repository's screen.
 	Tabs(ctx context.Context, tc tui.TabContext) []tui.Tab
 	// Labels are their labels of repositories, by Path.
@@ -122,7 +121,7 @@ func New(opts Options) (*Server, error) {
 	// The TUI's context is the server's, not a request's: it lives until
 	// Shutdown or Close ends every session.
 	tui, endTUI := context.WithCancel(context.Background())
-	s := &Server{tui: tui, endTUI: endTUI, git: &gitServer{repos: opts.Repos, pool: opts.Pool, idle: opts.GitIdleTimeout, plugins: opts.Plugins, write: writer(opts)}}
+	s := &Server{tui: tui, endTUI: endTUI, git: &gitServer{repos: opts.Repos, pool: opts.Pool, idle: opts.GitIdleTimeout, plugins: opts.Plugins, write: opts.Manage}}
 
 	srv, err := wish.NewServer(
 		wish.WithAddress(opts.Addr),
@@ -231,7 +230,7 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 		admin := isAdmin(sess.Context())
 		target, _ := sess.Context().Value(targetKey{}).(*address.Target)
 		var manage frontend.Manager
-		if admin {
+		if admin && opts.Manage != nil {
 			manage = opts.Manage
 		}
 		var m tea.Model = frontend.New(frontend.Options{
@@ -286,17 +285,4 @@ func cloneURL(addr string) func(metadata.Repo) string {
 		u := url.URL{Scheme: "ssh", Host: addr, Path: "/" + repo.Name + ".git"}
 		return u.String()
 	}
-}
-
-// writer is what pushes change repositories through, as opts has them:
-// telling the plugins, if any. Without a Pool nothing is served to push to.
-func writer(opts Options) *repos.Manager {
-	if opts.Pool == nil || opts.Repos == nil {
-		return nil
-	}
-	m := repos.New(opts.Repos, opts.Pool)
-	if opts.Plugins != nil {
-		m = m.WithChanged(opts.Plugins.Changed)
-	}
-	return m
 }

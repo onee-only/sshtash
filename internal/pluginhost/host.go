@@ -251,6 +251,11 @@ func (h *Host) Stop(ctx context.Context) error {
 	}
 }
 
+// Manager changes the catalog and the repositories, telling the plugins of
+// what it changes; it is the one sshtash writes through, for its TUI and
+// pushes as for the plugins. It is nil without Options.Repos and Pool.
+func (h *Host) Manager() *repos.Manager { return h.manage }
+
 // Changed tells the plugins what of the repository id may have changed
 // (see plugin.Hooks.Changed). It does not wait for them.
 func (h *Host) Changed(id api.RepoID, what api.Changes) {

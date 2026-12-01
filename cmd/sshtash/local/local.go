@@ -19,7 +19,6 @@ import (
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/pluginhost"
-	"github.com/onee-only/sshtash/internal/repos"
 	"github.com/onee-only/sshtash/plugin"
 	"github.com/onee-only/sshtash/plugin/api"
 )
@@ -77,7 +76,7 @@ func NewCmd() *cobra.Command {
 				// Whoever runs sshtash locally has its data: they are the
 				// admin.
 				Private:   true,
-				Manage:    repos.New(svc, pool).WithChanged(plugins.Changed),
+				Manage:    plugins.Manager(),
 				Tabs:      plugins.Tabs,
 				Labels:    plugins.Labels,
 				Relabeled: plugins.Relabeled,

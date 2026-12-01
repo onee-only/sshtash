@@ -438,6 +438,19 @@ func TestTUI(t *testing.T) {
 	}
 }
 
+// TestTUIManageOff checks the admin's session on a server without a
+// Manager offers to change nothing.
+func TestTUIManageOff(t *testing.T) {
+	f := startWith(t, func(o *Options) { o.Manage = nil })
+	_, _, term := f.openTUI(t, f.admin.auth())
+	term.waitFor(t, shows("Your TTY:"), "(querying…)")
+	term.press(t, "\r")
+	term.waitFor(t, shows("Repositories", "the team/linear fixture"))
+	if screen := term.screen(); strings.Contains(screen, "n new") {
+		t.Errorf("the index offers a new repository:\n%s", screen)
+	}
+}
+
 // TestTUICreates checks the admin's session changes the catalog: a
 // repository created on the index is catalogued, stored and opened.
 func TestTUICreates(t *testing.T) {
@@ -644,6 +657,16 @@ func TestUploadPackRefused(t *testing.T) {
 		if status != 1 || got != tc.stderr {
 			t.Errorf("%s: status %d, output %q; want 1, %q", tc.cmd, status, got, tc.stderr)
 		}
+	}
+}
+
+// TestReceivePackOff checks a server without a Manager takes no pushes,
+// the admin's either.
+func TestReceivePackOff(t *testing.T) {
+	f := startWith(t, func(o *Options) { o.Manage = nil })
+	_, errOut, status := f.runAs(t, f.admin.auth(), "git-receive-pack /team/linear.git", "")
+	if status != 1 || strings.TrimSpace(errOut) != "sshtash: this server takes no pushes" {
+		t.Errorf("status %d, stderr %q; want the push refused", status, errOut)
 	}
 }
 

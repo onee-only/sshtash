@@ -22,7 +22,6 @@ import (
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/pluginhost"
-	"github.com/onee-only/sshtash/internal/repos"
 	"github.com/onee-only/sshtash/internal/server"
 	"github.com/onee-only/sshtash/plugin"
 	"github.com/onee-only/sshtash/plugin/api"
@@ -107,7 +106,7 @@ func run(ctx context.Context, cfg config.Config, dir string) error {
 	}
 	defer stopPlugins(plugins, time.Duration(cfg.Server.ShutdownTimeout)) //nolint:contextcheck // a fresh context, as for the server's shutdown
 
-	manage := repos.New(svc, pool).WithChanged(plugins.Changed)
+	manage := plugins.Manager()
 	if orphans, err := manage.Orphans(ctx); err != nil {
 		log.Warn("Could not look for storage left behind", "error", err)
 	} else if len(orphans) > 0 {

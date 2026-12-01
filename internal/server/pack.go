@@ -101,6 +101,9 @@ func (g *gitServer) serve(sess ssh.Session, cmd []string) error {
 	if push && !admin {
 		return errors.New("only the admin may push")
 	}
+	if push && g.write == nil {
+		return errors.New("this server takes no pushes")
+	}
 	if push {
 		return g.receive(sess, repo)
 	}
