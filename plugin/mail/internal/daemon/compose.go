@@ -7,7 +7,10 @@ import (
 	"bufio"
 	"bytes"
 	"crypto"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -39,15 +42,6 @@ func (d *Daemon) addr(repo string, num int, extra string) string {
 // listID is the List-Id of a repository's mail.
 func (d *Daemon) listID(repo string) string { return repo + "." + d.conf.Domain }
 
-// dropped are the fields a relayed message loses: who it was to and from,
-// and how it came, which are the daemon's now.
-var dropped = []string{
-	"From", "Sender", "Reply-To", "To", "Cc", "Bcc", "Return-Path", "Received", "Authentication-Results",
-	"DKIM-Signature", "ARC-Seal", "ARC-Message-Signature", "ARC-Authentication-Results", "Delivered-To",
-	"X-Original-To", "List-Id", "List-Unsubscribe", "List-Unsubscribe-Post", "List-Post", "List-Archive",
-	"Precedence", "X-Sshtash-Loop", "Received-SPF", "Return-Receipt-To", "Disposition-Notification-To",
-}
-
 // letter is a mail of a thread to write, and to whom: a message relayed,
 // or a notice of the daemon's own. It is queued in the outbox, in the
 // transaction that files what it is of, and written as the outbox comes
@@ -55,7 +49,10 @@ var dropped = []string{
 // sent hold up no one.
 type letter struct {
 	Repo string `json:"repo"` // the repository's name
-	Num  int    `json:"num"`
+	// RepoID is its ID, what its unsubscribe tokens are of; "" in a letter
+	// queued before there were any.
+	RepoID string `json:"repo_id,omitempty"`
+	Num    int    `json:"num"`
 	// Root is the thread's first Message-ID, and Subject what a notice
 	// replies to.
 	Root    string `json:"root,omitempty"`
@@ -75,9 +72,10 @@ type letter struct {
 	To []string `json:"to"`
 }
 
-// letterOf is a letter of thread t of the repository repo, to to.
-func letterOf(repo string, t *threadRec, to []string) letter {
-	return letter{Repo: repo, Num: t.Num, Root: t.Root, Subject: subjectOf(t), To: to}
+// letterOf is a letter of thread t of the repository id, named name, to
+// to.
+func letterOf(id, name string, t *threadRec, to []string) letter {
+	return letter{Repo: name, RepoID: id, Num: t.Num, Root: t.Root, Subject: subjectOf(t), To: to}
 }
 
 // write writes l, and keeps it in sent: its hash.
@@ -108,8 +106,13 @@ func (d *Daemon) relay(raw []byte, l letter) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, k := range dropped {
-		h.Del(k)
+	// What says who wrote it, when, and of what, and how its body is
+	// written; the rest, how it came and whom else it was to, and where
+	// replies were to go, are the daemon's to say now.
+	for f := h.Fields(); f.Next(); {
+		if !exported(f.Key()) {
+			f.Del()
+		}
 	}
 	list := d.addr(l.Repo, l.Num, "")
 	mh := mail.Header{}
@@ -134,10 +137,10 @@ func (d *Daemon) relay(raw []byte, l letter) ([]byte, error) {
 }
 
 // listFields sets the fields of a list's mail, and the one by which the
-// daemon knows its own.
+// daemon knows its own. List-Unsubscribe is each address's own, set as it
+// is sent (see sendMail).
 func (d *Daemon) listFields(h *mail.Header, repo string, num int) {
 	h.Set("List-Id", "<"+d.listID(repo)+">")
-	h.Set("List-Unsubscribe", "<mailto:"+d.addr(repo, num, "unsubscribe")+">")
 	h.Set("List-Post", "<mailto:"+d.addr(repo, num, "")+">")
 	h.Set("Precedence", "list")
 	h.Set("X-Sshtash-Loop", d.listID(repo))
@@ -185,8 +188,26 @@ func subjectOf(t *threadRec) string {
 	return t.Title
 }
 
+// unsubToken is the token that unsubscribes addr from thread num of the
+// repository id: made with the store's secret, so that only who was mailed
+// it has it, and none is kept.
+func (d *Daemon) unsubToken(id string, num int, addr string) string {
+	mac := hmac.New(sha256.New, d.store.secret)
+	_, _ = fmt.Fprintf(mac, "%s\x00%d\x00%s", id, num, strings.ToLower(addr))
+	return hex.EncodeToString(mac.Sum(nil))[:24]
+}
+
+// unsubAddr is the address that unsubscribes addr from thread num of the
+// repository id, named name: with its token, if id is known.
+func (d *Daemon) unsubAddr(id, name string, num int, addr string) string {
+	if id == "" {
+		return d.addr(name, num, "unsubscribe")
+	}
+	return d.addr(name, num, "unsubscribe+"+d.unsubToken(id, num, addr))
+}
+
 // opened is the notice the sender of a new thread is sent.
-func (d *Daemon) opened(repo string, t *threadRec) string {
+func (d *Daemon) opened(id, repo string, t *threadRec, sender string) string {
 	what := "issue"
 	if t.Kind == api.Patch {
 		what = "patch"
@@ -197,7 +218,7 @@ Replies to this mail, or mail to %s, are added to it, and mailed
 to those who wrote to it.
 
 Mail %s to be mailed no more of it.
-`, what, t.Num, repo, d.addr(repo, t.Num, ""), d.addr(repo, t.Num, "unsubscribe"))
+`, what, t.Num, repo, d.addr(repo, t.Num, ""), d.unsubAddr(id, repo, t.Num, sender))
 }
 
 // signer is the key to sign what is sent with, nil if none.

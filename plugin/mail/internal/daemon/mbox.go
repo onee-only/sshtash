@@ -80,10 +80,11 @@ func (d *Daemon) getMbox(w http.ResponseWriter, r *http.Request) {
 	_ = bw.Flush()
 }
 
-// exported is whether a message exported keeps the field k (canonical):
-// what says who wrote it, when, of what, in reply to what, and how its body
-// is written. The rest, how it came and to whom, which would tell others'
-// addresses and where its sender mailed from, it loses.
+// exported is whether a message exported, or relayed, keeps the field k
+// (canonical): what says who wrote it, when, of what, in reply to what, and
+// how its body is written. The rest, how it came and to whom, which would
+// tell others' addresses and where its sender mailed from, or steer
+// replies away from the thread, it loses.
 func exported(k string) bool {
 	switch k {
 	case "From", "Date", "Subject", "Message-Id", "In-Reply-To", "References", "Mime-Version":

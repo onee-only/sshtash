@@ -291,7 +291,7 @@ func (d *Daemon) postState(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		what := map[api.State]string{api.Open: "reopened", api.Closed: "closed"}[req.State]
-		l := letterOf(rec.Name, t, t.Subscribers)
+		l := letterOf(req.Repo, rec.Name, t, t.Subscribers)
 		l.Text, l.Addr = fmt.Sprintf("#%d was %s.\n", t.Num, what), d.addr(rec.Name, t.Num, "")
 		return d.queueLetter(tx, l, d.now())
 	})

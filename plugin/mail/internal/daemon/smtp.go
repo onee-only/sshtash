@@ -126,7 +126,9 @@ func (d *Daemon) recipient(to string) (rcpt, error) {
 	r := rcpt{Addr: to, Name: parts[0]}
 	for _, p := range parts[1:] {
 		switch n, err := strconv.Atoi(p); {
-		case strings.EqualFold(p, "unsubscribe"):
+		case r.Unsubscribe && r.Token == "" && r.Num != 0:
+			r.Token = strings.ToLower(p) // after unsubscribe, of a thread
+		case strings.EqualFold(p, "unsubscribe") && !r.Unsubscribe:
 			r.Unsubscribe = true
 		case err == nil && n > 0 && r.Num == 0:
 			r.Num = n

@@ -4,6 +4,7 @@
 package daemon
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -33,6 +34,7 @@ import (
 //	due       when a job is due, its ID → nothing (see putJob)
 //	hookkeys  the key a hook's events merge by → the job they merge into
 //	tokens    VERP token → address mailed, for bounces
+//	meta      "unsubscribe" → the key unsubscribe tokens are made with
 var (
 	bucketRepos    = []byte("repos")
 	bucketNames    = []byte("names")
@@ -43,11 +45,19 @@ var (
 	bucketDue      = []byte("due")
 	bucketHookKeys = []byte("hookkeys")
 	bucketTokens   = []byte("tokens")
+	bucketMeta     = []byte("meta")
 )
+
+// unsubscribeKey is the meta key of the key unsubscribe tokens are made
+// with (see unsubToken).
+var unsubscribeKey = []byte("unsubscribe")
 
 type store struct {
 	db  *bolt.DB
 	dir string // the data directory
+	// secret is what unsubscribe tokens are made with: made at random as
+	// the store is, and kept, so that a token mailed stays good.
+	secret []byte
 }
 
 // repoRec is a repository, as sshtash last said; Gone once it said no more
@@ -117,6 +127,7 @@ func openStore(dir string) (*store, error) {
 		}
 	}
 	db, err := bolt.Open(filepath.Join(dir, "mail.db"), 0o600, &bolt.Options{Timeout: time.Second})
+	var secret []byte
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w (is another sshtash-mail running?)", dir, err)
 	}
@@ -126,8 +137,16 @@ func openStore(dir string) (*store, error) {
 		fresh := tx.Bucket(bucketRepos) == nil
 		unindexed := !fresh && tx.Bucket(bucketNames) == nil
 		for _, b := range [][]byte{bucketRepos, bucketNames, bucketThreads, bucketMsgIDs, bucketSenders, bucketOutbox,
-			bucketDue, bucketHookKeys, bucketTokens} {
+			bucketDue, bucketHookKeys, bucketTokens, bucketMeta} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
+				return err
+			}
+		}
+		meta := tx.Bucket(bucketMeta)
+		if secret = slices.Clone(meta.Get(unsubscribeKey)); secret == nil {
+			secret = make([]byte, 32)
+			_, _ = rand.Read(secret)
+			if err := meta.Put(unsubscribeKey, secret); err != nil {
 				return err
 			}
 		}
@@ -140,7 +159,7 @@ func openStore(dir string) (*store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &store{db: db, dir: dir}, nil
+	return &store{db: db, dir: dir, secret: secret}, nil
 }
 
 func (s *store) close() error { return s.db.Close() }

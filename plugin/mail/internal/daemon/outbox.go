@@ -44,9 +44,11 @@ type job struct {
 	ID uint64 `json:"id"`
 	// A letter: written, it is a mail to each of its addresses.
 	Letter *letter `json:"letter,omitempty"`
-	// A mail: the hash it is kept under in sent, and its address.
-	File string `json:"file,omitempty"`
-	To   string `json:"to,omitempty"`
+	// A mail: the hash it is kept under in sent, its address, and the
+	// address that unsubscribes it, if it is a thread's.
+	File  string `json:"file,omitempty"`
+	To    string `json:"to,omitempty"`
+	Unsub string `json:"unsub,omitempty"`
 	// An event: the hook's index in the configuration, the key events
 	// merge by, and the event.
 	Hook  int        `json:"hook,omitempty"`
@@ -80,9 +82,9 @@ type HookEvent struct {
 
 // tell mails what came, ref, to thread t, and tells the hooks of it, as
 // the event hookEvent.
-func (d *Daemon) tell(tx *bolt.Tx, repo *repoRec, t *threadRec, ref msgRef, m *message.Message, hookEvent string, verified bool, now time.Time) error {
+func (d *Daemon) tell(tx *bolt.Tx, id string, repo *repoRec, t *threadRec, ref msgRef, m *message.Message, hookEvent string, verified bool, now time.Time) error {
 	if d.conf.Send != nil {
-		if err := d.mailOut(tx, repo, t, ref, verified, hookEvent, now); err != nil {
+		if err := d.mailOut(tx, id, repo, t, ref, verified, hookEvent, now); err != nil {
 			return err
 		}
 	}
@@ -94,7 +96,7 @@ func (d *Daemon) tell(tx *bolt.Tx, repo *repoRec, t *threadRec, ref msgRef, m *m
 		Event: hookEvent, Repo: repo.Name, Num: t.Num, Kind: t.Kind, Title: t.Title, From: m.From.Addr,
 		Verified: verified, Excerpt: string(excerpt), MessageID: m.MessageID, Count: 1, At: now,
 	}
-	if m.Patch != nil && len(t.Series) > 0 {
+	if (ref.Kind == api.PatchMessage || ref.Kind == api.Cover) && len(t.Series) > 0 {
 		v := t.Series[len(t.Series)-1]
 		ev.Version, ev.Patches = v.N, v.Total
 	}
@@ -126,7 +128,7 @@ func (d *Daemon) tell(tx *bolt.Tx, repo *repoRec, t *threadRec, ref msgRef, m *m
 // mailOut mails ref on: to the thread's subscribers, if its sender is
 // verified, and to the hooks that are addresses, whoever sent it; and the
 // sender of a new thread its number.
-func (d *Daemon) mailOut(tx *bolt.Tx, repo *repoRec, t *threadRec, ref msgRef, verified bool, hookEvent string, now time.Time) error {
+func (d *Daemon) mailOut(tx *bolt.Tx, id string, repo *repoRec, t *threadRec, ref msgRef, verified bool, hookEvent string, now time.Time) error {
 	sender := strings.ToLower(ref.From.Addr)
 	var to []string
 	if verified {
@@ -143,15 +145,15 @@ func (d *Daemon) mailOut(tx *bolt.Tx, repo *repoRec, t *threadRec, ref msgRef, v
 		}
 	}
 	if len(to) > 0 {
-		l := letterOf(repo.Name, t, to)
+		l := letterOf(id, repo.Name, t, to)
 		l.Hash, l.From, l.Verified = ref.Hash, ref.From, verified
 		if err := d.queueLetter(tx, l, now); err != nil {
 			return err
 		}
 	}
 	if verified && len(t.Messages) == 1 {
-		l := letterOf(repo.Name, t, []string{sender})
-		l.Text, l.Addr = d.opened(repo.Name, t), sender
+		l := letterOf(id, repo.Name, t, []string{sender})
+		l.Text, l.Addr = d.opened(id, repo.Name, t, sender), sender
 		return d.queueLetter(tx, l, now)
 	}
 	return nil
@@ -162,18 +164,20 @@ func (d *Daemon) queueLetter(tx *bolt.Tx, l letter, now time.Time) error {
 	return d.enqueue(tx, job{Letter: &l, Created: now, Due: now})
 }
 
-// queueMail queues the mail hash, kept in sent, to each of to that may be
-// mailed.
-func (d *Daemon) queueMail(tx *bolt.Tx, hash string, to []string, now time.Time) error {
-	for _, addr := range to {
+// queueMail queues the mail hash, kept in sent, the letter l written, to
+// each of its addresses that may be mailed: not one that bounces, nor one
+// blocked as a spammer's.
+func (d *Daemon) queueMail(tx *bolt.Tx, hash string, l letter, now time.Time) error {
+	for _, addr := range l.To {
 		s, err := getSender(tx, addr)
 		if err != nil {
 			return err
 		}
-		if s.Bounces >= maxBounces || message.Domain(addr) == d.conf.Domain {
+		if s.Bounces >= maxBounces || s.Blocked || message.Domain(addr) == d.conf.Domain {
 			continue
 		}
-		if err := d.enqueue(tx, job{File: hash, To: addr, Created: now, Due: now}); err != nil {
+		j := job{File: hash, To: addr, Unsub: d.unsubAddr(l.RepoID, l.Repo, l.Num, addr), Created: now, Due: now}
+		if err := d.enqueue(tx, j); err != nil {
 			return err
 		}
 	}
@@ -364,9 +368,21 @@ func (d *Daemon) run(ctx context.Context, j job) {
 	case j.File != "":
 		err = d.sendMail(ctx, j)
 	default:
-		// Events that come while it is told are merged into another: this
-		// one is told as it was.
-		if err = d.store.db.Update(func(tx *bolt.Tx) error { return unhook(tx, j) }); err == nil {
+		// Told as it is now, what was merged into it since it was read
+		// with it; events that come while it is told are merged into
+		// another.
+		gone := false
+		err = d.store.db.Update(func(tx *bolt.Tx) error {
+			ok, err := getJSON(tx.Bucket(bucketOutbox), idKey(j.ID), &j)
+			if gone = !ok; err != nil || gone {
+				return err
+			}
+			return unhook(tx, j)
+		})
+		if gone {
+			return
+		}
+		if err == nil {
 			err = d.runHook(ctx, j)
 		}
 	}
@@ -384,7 +400,7 @@ func (d *Daemon) run(ctx context.Context, j job) {
 				}
 			}
 			if err == nil && j.Letter != nil {
-				if err := d.queueMail(tx, written, j.Letter.To, d.now()); err != nil {
+				if err := d.queueMail(tx, written, *j.Letter, d.now()); err != nil {
 					return err
 				}
 			}
@@ -420,6 +436,10 @@ func (d *Daemon) sendMail(ctx context.Context, j job) error {
 	})
 	if err != nil {
 		return err
+	}
+	if j.Unsub != "" {
+		// Its own, outside what is signed (see sign).
+		raw = append([]byte("List-Unsubscribe: <mailto:"+j.Unsub+">\r\n"), raw...)
 	}
 	err = d.send(ctx, "bounces+"+token+"@"+d.conf.Domain, j.To, raw)
 	var se *smtp.SMTPError

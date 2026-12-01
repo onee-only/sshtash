@@ -5,6 +5,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/hmac"
 	"fmt"
 	"net"
 	"slices"
@@ -33,6 +34,9 @@ type envelope struct {
 //	<repo>@domain                 the repository: a new thread, or a reply
 //	<repo>+<n>@domain             its thread n
 //	<repo>+<n>+unsubscribe@domain no more mail of thread n to the sender
+//	<repo>+<n>+unsubscribe+<token>@domain
+//	                              no more of it to the address mailed the
+//	                              token, whoever sends it (see unsubToken)
 //	<repo>+unsubscribe@domain     no more mail of the repository's threads
 //	bounces+<token>@domain        a bounce of a mail the daemon sent
 type rcpt struct {
@@ -41,7 +45,18 @@ type rcpt struct {
 	Name        string
 	Num         int
 	Unsubscribe bool
+	Token       string // the unsubscribe token, if any
 	Bounce      string // the token
+}
+
+// maxPatches is the most patches a series may have: a message of one said
+// to have more is filed as a comment, not as a patch with as many places
+// kept for the others.
+const maxPatches = 1000
+
+// isPatch reports whether m is filed as a patch.
+func isPatch(m *message.Message) bool {
+	return m.Patch != nil && m.Prefix.Index <= maxPatches && m.Prefix.Total <= maxPatches
 }
 
 // seriesWait is how long the hooks wait for a series' patches to come,
@@ -136,7 +151,7 @@ func (d *Daemon) taken(rcpts []rcpt, m *message.Message, a auth) (taken []rcpt, 
 	admin := a.Verified && d.conf.isAdmin(m.From.Addr)
 	err = d.store.db.View(func(tx *bolt.Tx) error {
 		for _, r := range rcpts {
-			why, err := refuses(tx, r, m, admin)
+			why, err := refuses(tx, r, m, admin, a.Verified)
 			if err != nil {
 				return err
 			}
@@ -156,8 +171,9 @@ func (d *Daemon) taken(rcpts []rcpt, m *message.Message, a auth) (taken []rcpt, 
 
 // refuses is why r's repository does not take m, "" if it does: as
 // Accepts has it, but that a reply to a thread of it, a new version of a
-// series of it, and what the admin mails, it takes whatever it is.
-func refuses(tx *bolt.Tx, r rcpt, m *message.Message, admin bool) (string, error) {
+// series of it by its author (see revises), and what the admin mails, it
+// takes whatever it is. verified is whether m's sender is who it says.
+func refuses(tx *bolt.Tx, r rcpt, m *message.Message, admin, verified bool) (string, error) {
 	if r.Bounce != "" || r.Unsubscribe || admin {
 		return "", nil
 	}
@@ -166,7 +182,7 @@ func refuses(tx *bolt.Tx, r rcpt, m *message.Message, admin bool) (string, error
 		return "", err // gone since the RCPT: file's
 	}
 	accepts := repo.Accepts.OrNone()
-	if accepts == api.AcceptsAll || (accepts == api.AcceptsIssues && m.Patch == nil) {
+	if accepts == api.AcceptsAll || (accepts == api.AcceptsIssues && !isPatch(m)) {
 		return "", nil
 	}
 	num := r.Num
@@ -178,8 +194,8 @@ func refuses(tx *bolt.Tx, r rcpt, m *message.Message, admin bool) (string, error
 			return "", err
 		}
 	}
-	if m.Patch != nil && m.Prefix.Version > 1 {
-		if t, err := sameSeries(tx, r.Repo, m); err != nil || t != nil {
+	if isPatch(m) && m.Prefix.Version > 1 {
+		if t, err := sameSeries(tx, r.Repo, m); err != nil || (t != nil && revises(t, m, admin, verified)) {
 			return "", err
 		}
 	}
@@ -245,29 +261,38 @@ func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash stri
 			t = nil
 		}
 	}
+	patch := isPatch(m)
 	switch {
 	case t == nil && auto:
 		return nil, nil // an auto-reply to nothing of ours: kept, that is all
-	case t == nil && m.Patch != nil && m.Prefix.Version > 1:
+	case t == nil && patch && m.Prefix.Version > 1:
 		// A new version not sent as a reply: of the open series of the
-		// same title and author, if there is one.
+		// same title and author, if there is one, and it is theirs.
 		if t, err = sameSeries(tx, r.Repo, m); err != nil {
 			return nil, err
 		}
+		if t != nil && !revises(t, m, admin, a.Verified) {
+			t = nil
+		}
 	}
-	switch {
-	case t == nil:
-		t = newThread(&repo, m, ref, a.Verified)
+	opened := t == nil
+	if opened {
+		t = newThread(&repo, m, ref, a.Verified, patch)
 		event = api.Opened
-	case auto:
-	case m.Patch != nil && t.Kind == api.Patch:
+	}
+	// A patch to a series that is not its author's, or is hidden, is a
+	// comment on it: it changes none of the series.
+	series := patch && t.Kind == api.Patch && !auto && (opened || (hidden == "" && revises(t, m, admin, a.Verified)))
+	switch {
+	case opened, auto:
+	case series:
 		if addVersion(t, m, received) {
 			event = api.Revised
 		}
 	default:
 		event = api.Commented
 	}
-	if m.Patch != nil && t.Kind == api.Patch && !auto {
+	if series {
 		ref.Kind, ref.Version, ref.Index = api.PatchMessage, m.Prefix.Version, max(m.Prefix.Index, 1)
 		if m.Prefix.Index == 0 && m.Prefix.Total > 0 {
 			ref.Kind, ref.Index = api.Cover, 0
@@ -282,13 +307,10 @@ func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash stri
 		t.Unread = t.Unread || !admin
 	}
 	t.refresh()
+	// Who writes to it is mailed what comes to it; not whom they copy, who
+	// had it from them, and have the rest by writing to it too.
 	if a.Verified && hidden == "" && !auto {
 		t.subscribe(m.From.Addr)
-		for _, p := range m.Cc {
-			if message.Domain(p.Addr) != d.conf.Domain {
-				t.subscribe(p.Addr)
-			}
-		}
 	}
 	if err := putThread(tx, r.Repo, t); err != nil {
 		return nil, err
@@ -299,7 +321,8 @@ func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash stri
 	if err := tx.Bucket(bucketMsgIDs).Put(msgIDKey(r.Repo, id), []byte(strconv.Itoa(t.Num))); err != nil {
 		return nil, err
 	}
-	if auto || hidden != "" {
+	if auto || hidden != "" || t.Hidden != "" {
+		// Not mailed on, nor told the hooks: of a thread hidden, too.
 		return d.event(tx, r.Repo, t, api.Commented)
 	}
 
@@ -312,7 +335,7 @@ func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash stri
 			hookEvent = api.Opened
 		}
 	}
-	if err := d.tell(tx, &repo, t, ref, m, hookEvent, a.Verified, received); err != nil {
+	if err := d.tell(tx, r.Repo, &repo, t, ref, m, hookEvent, a.Verified, received); err != nil {
 		return nil, err
 	}
 	return d.event(tx, r.Repo, t, hookEvent)
@@ -327,11 +350,12 @@ func (d *Daemon) event(tx *bolt.Tx, repo string, t *threadRec, name string) (*ap
 	return &api.Event{Repo: repo, Num: t.Num, Kind: t.Kind, Event: name, Counts: c}, nil
 }
 
-// newThread is a thread m opens: the repository's next number.
-func newThread(repo *repoRec, m *message.Message, ref msgRef, verified bool) *threadRec {
+// newThread is a thread m opens, a patch's if patch: the repository's next
+// number.
+func newThread(repo *repoRec, m *message.Message, ref msgRef, verified, patch bool) *threadRec {
 	repo.Next++
 	kind := api.Issue
-	if m.Patch != nil {
+	if patch {
 		kind = api.Patch
 	}
 	title := m.Title
@@ -359,6 +383,14 @@ func sameSeries(tx *bolt.Tx, repo string, m *message.Message) (*threadRec, error
 		return nil
 	})
 	return found, err
+}
+
+// revises reports whether m may change t's series: it is the admin's, or
+// its author's, as sure that it is theirs as the thread's first message
+// was. A message of the author's address that is not verified, where the
+// first was, may be anyone's.
+func revises(t *threadRec, m *message.Message, admin, verified bool) bool {
+	return admin || (strings.EqualFold(m.From.Addr, t.Author.Addr) && (verified || !t.Verified))
 }
 
 // addVersion adds m's version to t, if t has not got it, and reports
@@ -428,9 +460,28 @@ func (t *threadRec) subscribe(addr string) {
 	}
 }
 
-// unsubscribe has the sender of m mailed no more of r's thread, or of any
-// of its repository's.
-func (d *Daemon) unsubscribe(tx *bolt.Tx, r rcpt, m *message.Message, _ auth) error {
+// unsubscribe has the address r's token was mailed to mailed no more of
+// r's thread; or, without a token of a subscriber's, the sender of m, of
+// r's thread or of any of its repository's, if a says it is who it says.
+// An unverified request is let be: it may be anyone's, and is not
+// answered, as the address it says it is from may not have sent it.
+func (d *Daemon) unsubscribe(tx *bolt.Tx, r rcpt, m *message.Message, a auth) error {
+	if r.Token != "" {
+		t, ok, err := getThread(tx, r.Repo, r.Num)
+		if err != nil || !ok {
+			return err
+		}
+		for i, s := range t.Subscribers {
+			if hmac.Equal([]byte(d.unsubToken(r.Repo, r.Num, s)), []byte(r.Token)) {
+				t.Subscribers = slices.Delete(t.Subscribers, i, i+1)
+				return putThread(tx, r.Repo, t)
+			}
+		}
+	}
+	if !a.Verified {
+		d.log.Info("Ignored a request to unsubscribe that could not be verified", "from", m.From.Addr, "to", r.Addr)
+		return nil
+	}
 	addr := strings.ToLower(m.From.Addr)
 	drop := func(t *threadRec) error {
 		if i := slices.Index(t.Subscribers, addr); i >= 0 {
