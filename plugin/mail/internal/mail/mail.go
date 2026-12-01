@@ -76,11 +76,13 @@ type Mail struct {
 	accepts map[pluginapi.RepoID]api.Accepts
 	// changes tells each repository's tabs of its events, to read again.
 	changes map[pluginapi.RepoID]*tui.Signal
-	// events counts the events followed, and told is each repository's
-	// count as its last event was: newer counts than a list of them asked
-	// for before it answers.
+	// events counts the events followed and what is set to be taken, and
+	// told and set are each repository's count as its last event was and
+	// as what it takes was last set: newer than a list asked for before
+	// it answers.
 	events uint64
 	told   map[pluginapi.RepoID]uint64
+	set    map[pluginapi.RepoID]uint64
 
 	behinds behinds // how far branches are past series' bases
 	up      bool    // the daemon answered last
@@ -117,7 +119,7 @@ func (m *Mail) Start(_ context.Context, h pluginapi.Host) (plugin.Hooks, error) 
 	}
 	m.host, m.sync = h, make(chan struct{}, 1)
 	m.counts, m.changes, m.told = map[pluginapi.RepoID]api.Counts{}, map[pluginapi.RepoID]*tui.Signal{}, map[pluginapi.RepoID]uint64{}
-	m.accepts = map[pluginapi.RepoID]api.Accepts{}
+	m.accepts, m.set = map[pluginapi.RepoID]api.Accepts{}, map[pluginapi.RepoID]uint64{}
 	err = h.KV().View(func(b pluginapi.Bucket) error {
 		m.domain = string(b.Get(keyDomain))
 		cb, err := b.Bucket(bucketCounts)
@@ -197,7 +199,6 @@ func (m *Mail) tellRepos(ctx context.Context) error {
 			m.setUp(false)
 		} else {
 			backoff = 0
-			m.setUp(true)
 		}
 		t := time.NewTimer(wait)
 		select {
@@ -255,14 +256,17 @@ func (m *Mail) putRepos(ctx context.Context) error {
 	if err := m.client.JSON(ctx, http.MethodPut, api.PathRepos, repos, &out); err != nil {
 		return err
 	}
+	// It answers, and its tabs are told so before what it answered shows.
+	m.setUp(true)
 	m.mu.Lock()
 	counts := newer(out.Counts, m.counts, m.told, asked)
 	out.Counts = counts
-	same := m.domain == out.Domain && maps.Equal(m.counts, counts) && maps.Equal(m.accepts, out.Accepts)
-	m.domain, m.counts = out.Domain, counts
+	accepts := m.accepts
 	if out.Accepts != nil {
-		m.accepts = out.Accepts
+		accepts = newer(out.Accepts, m.accepts, m.set, asked)
 	}
+	same := m.domain == out.Domain && maps.Equal(m.counts, counts) && maps.Equal(m.accepts, accepts)
+	m.domain, m.counts, m.accepts = out.Domain, counts, accepts
 	keep := m.kept()
 	m.mu.Unlock()
 	if !same {
@@ -309,11 +313,11 @@ func (m *Mail) kept() map[pluginapi.RepoID]kept {
 	return out
 }
 
-// newer is the counts listed, asked for as the asked'th event was
-// followed, but for those of a repository whose event since, as told
-// says, has: as now has them.
-func newer(listed, now map[pluginapi.RepoID]api.Counts, told map[pluginapi.RepoID]uint64, asked uint64) map[pluginapi.RepoID]api.Counts {
-	out := make(map[pluginapi.RepoID]api.Counts, len(listed))
+// newer is what is listed, asked for as the asked'th event was followed,
+// but for a repository's that has changed since, as told says: as now has
+// it.
+func newer[T any](listed, now map[pluginapi.RepoID]T, told map[pluginapi.RepoID]uint64, asked uint64) map[pluginapi.RepoID]T {
+	out := make(map[pluginapi.RepoID]T, len(listed))
 	for id, c := range listed {
 		if told[id] > asked {
 			c = now[id]
@@ -485,7 +489,8 @@ func (m *Mail) settings(_ context.Context, repo pluginapi.Repo) []tui.Setting {
 func (m *Mail) setAccepts(id pluginapi.RepoID, a api.Accepts) {
 	m.mu.Lock()
 	was, known := m.accepts[id]
-	m.accepts[id] = a
+	m.events++
+	m.accepts[id], m.set[id] = a, m.events
 	k := kept{Counts: m.counts[id], Accepts: a}
 	m.mu.Unlock()
 	if known && was == a {

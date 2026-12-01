@@ -73,6 +73,12 @@ lmtp = "unix://` + filepath.Join(dir, "lmtp.sock") + `"
 		_ = d.Close()
 	})
 
+	// The plugin is started once the daemon listens, or it would be told
+	// the daemon is down, waiting a while to ask again.
+	for _, sock := range []string{"d.sock", "lmtp.sock"} {
+		listening(t, filepath.Join(dir, sock))
+	}
+
 	h := plugin_util.New(t)
 	h.AddRepo("proj", plugin_util.Linear)
 	h.Start(plugin.Manifest{Name: mail.Name, New: mail.New}, map[string]any{"endpoint": "unix://" + filepath.Join(dir, "d.sock")})
@@ -88,6 +94,21 @@ lmtp = "unix://` + filepath.Join(dir, "lmtp.sock") + `"
 	}
 	s.wait(t, func() bool { return len(h.Labels("proj", api.Viewer{})) > 0 }, "proj was labelled")
 	return s
+}
+
+// listening waits until a unix socket at path takes connections.
+func listening(t *testing.T, path string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		conn, err := net.Dial("unix", path)
+		if err == nil {
+			_ = conn.Close()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s does not listen: %v", path, err)
+		}
+	}
 }
 
 func (s *served) wait(t *testing.T, ok func() bool, what string) {
