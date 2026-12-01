@@ -13,7 +13,8 @@ import (
 
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/plugin/tui"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
@@ -137,10 +138,10 @@ func TestManageRenames(t *testing.T) {
 // tabs, which hold the repository: else an address one shows would stay the
 // old name.
 func TestManageRenameTellsTabs(t *testing.T) {
-	var seen plugin.TabContext
+	var seen tui.TabContext
 	repo := metadata.Repo{Name: "readme", Path: "repo"}
 	m := newModel(t, builder(git_util.FileTree), repo,
-		withEditor(&fakeEditor{}), withFakeTabs(plugin.Viewer{Admin: true}, &seen))
+		withEditor(&fakeEditor{}), withFakeTabs(api.Viewer{Admin: true}, &seen))
 	m = drive.Press(switchTo(m, tabManage), "e")
 	m = typeInto(m, "-renamed")
 	m, _ = pressEmitting(m, "tab", "enter")
@@ -232,11 +233,11 @@ func TestManageFollowsWidth(t *testing.T) {
 // s switches them there, taking every key; without the tab, none are made.
 func TestManageSettings(t *testing.T) {
 	var asked []string
-	settings := func(_ context.Context, repo metadata.Repo) []plugin.Setting {
+	settings := func(_ context.Context, repo metadata.Repo) []tui.Setting {
 		asked = append(asked, repo.Name)
-		return []plugin.Setting{{
+		return []tui.Setting{{
 			Name:    "Mail",
-			Choices: []plugin.Choice{{Value: "none", Name: "Closed"}, {Value: "all", Name: "Everything"}},
+			Choices: []tui.Choice{{Value: "none", Name: "Closed"}, {Value: "all", Name: "Everything"}},
 			Get:     func(context.Context) (string, error) { return "none", nil },
 			Set:     func(context.Context, string) error { return nil },
 		}}

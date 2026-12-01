@@ -25,6 +25,7 @@ import (
 	"github.com/onee-only/sshtash/internal/repos"
 	"github.com/onee-only/sshtash/internal/server"
 	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // NewCmd returns the "serve" subcommand.
@@ -95,7 +96,7 @@ func run(ctx context.Context, cfg config.Config, dir string) error {
 	// The plugins built in, those configured running until the server has
 	// stopped; they are told of what changes from then.
 	plugins, err := pluginhost.New(plugin.Registered(), pluginhost.Options{
-		Mode: plugin.Serve, Tables: cfg.Plugins, ConfigDir: dir,
+		Mode: api.Serve, Tables: cfg.Plugins, ConfigDir: dir,
 		Repos: svc, Pool: pool, DB: st.DB, Data: cfg.Storage.Data,
 	})
 	if err != nil {

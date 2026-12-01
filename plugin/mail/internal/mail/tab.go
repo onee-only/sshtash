@@ -14,10 +14,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/onee-only/sshtash/plugin"
+	pluginapi "github.com/onee-only/sshtash/plugin/api"
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
 	"github.com/onee-only/sshtash/plugin/mail/internal/patch"
 	"github.com/onee-only/sshtash/plugin/remote"
+	"github.com/onee-only/sshtash/plugin/tui"
 )
 
 // The filters of a list.
@@ -29,11 +30,11 @@ const (
 
 // tabs is the Issues and Patches tabs of a public repository: a private
 // one is mailed nothing.
-func (m *Mail) tabs(ctx context.Context, tc plugin.TabContext) []plugin.Tab {
+func (m *Mail) tabs(ctx context.Context, tc tui.TabContext) []tui.Tab {
 	if tc.Repo.Private {
 		return nil
 	}
-	var out []plugin.Tab
+	var out []tui.Tab
 	for _, kind := range []api.Kind{api.Issue, api.Patch} {
 		t := &tab{m: m, ctx: ctx, repo: tc.Repo, admin: tc.Viewer.Admin, theme: tc.Theme, kind: kind}
 		out = append(out, t.value())
@@ -45,9 +46,9 @@ func (m *Mail) tabs(ctx context.Context, tc plugin.TabContext) []plugin.Tab {
 type tab struct {
 	m             *Mail
 	ctx           context.Context
-	repo          plugin.Repo
+	repo          pluginapi.Repo
 	admin         bool
-	theme         plugin.Theme
+	theme         tui.Theme
 	kind          api.Kind
 	width, height int
 
@@ -82,10 +83,10 @@ type thread struct {
 	// chosen is the branch chosen to apply to, "" for the series' own.
 	chosen   string
 	picking  bool
-	branches []plugin.Ref
+	branches []pluginapi.Ref
 	pick     int
 
-	diff *plugin.DiffView
+	diff *tui.DiffView
 }
 
 // series is a version of a series, and what it does to its target.
@@ -113,7 +114,7 @@ func (t *tab) value() Tab { return Tab{t: *t} }
 
 type (
 	// changedMsg: the repository's threads changed, or may have (see
-	// plugin.Signal).
+	// tui.Signal).
 	changedMsg struct{}
 	listedMsg  struct {
 		seq   int
@@ -134,7 +135,7 @@ type (
 		num, n   int
 		branch   string
 		target   target
-		branches []plugin.Ref
+		branches []pluginapi.Ref
 		result   patch.Result
 		added    int
 		deleted  int
@@ -147,18 +148,18 @@ type (
 	}
 	// gotoMsg is the thread an address names, read for Goto.
 	gotoMsg struct {
-		it  plugin.Item
+		it  pluginapi.Item
 		t   *api.Thread
 		err error
 	}
 )
 
-var _ plugin.Linker = Tab{}
+var _ tui.Linker = Tab{}
 
 // Goto reads the thread it, to open it if it is of the tab's kind: its
 // patches as sent, if it asks for its patches. An issue asked for so is
 // opened as it is, saying it has none.
-func (v Tab) Goto(it plugin.Item) (plugin.Tab, tea.Cmd, bool) {
+func (v Tab) Goto(it pluginapi.Item) (tui.Tab, tea.Cmd, bool) {
 	t := v.t
 	return v, func() tea.Msg {
 		var th api.Thread
@@ -168,18 +169,18 @@ func (v Tab) Goto(it plugin.Item) (plugin.Tab, tea.Cmd, bool) {
 }
 
 // Link is the thread open: with its patches, if it is a patch's.
-func (v Tab) Link() plugin.Item {
+func (v Tab) Link() pluginapi.Item {
 	if v.t.open == nil {
-		return plugin.Item{}
+		return pluginapi.Item{}
 	}
-	return plugin.Item{Num: v.t.open.num, Patch: v.t.kind == api.Patch}
+	return pluginapi.Item{Num: v.t.open.num, Patch: v.t.kind == api.Patch}
 }
 
 // went opens the thread Goto read, if it is the tab's kind, and says
 // whether it was.
 func (t *tab) went(msg gotoMsg) tea.Cmd {
 	if msg.err != nil || msg.t.Kind != t.kind {
-		return func() tea.Msg { return plugin.GotoMsg{} }
+		return func() tea.Msg { return tui.GotoMsg{} }
 	}
 	num := msg.it.Num
 	t.open = &thread{num: num, series: map[int]*series{}}
@@ -192,7 +193,7 @@ func (t *tab) went(msg gotoMsg) tea.Cmd {
 			t.note = fmt.Sprintf("%s:%d is an issue, not a patch.", t.repo.Name, num)
 		}
 	}
-	return tea.Batch(cmd, func() tea.Msg { return plugin.GotoMsg{Found: true} })
+	return tea.Batch(cmd, func() tea.Msg { return tui.GotoMsg{Found: true} })
 }
 
 // Init has the tab read, and wait for changes, as for a change.
@@ -205,7 +206,7 @@ func (v Tab) Title() string {
 	return "Issues"
 }
 
-func (v Tab) SetSize(width, height int) plugin.Tab {
+func (v Tab) SetSize(width, height int) tui.Tab {
 	v.t.width, v.t.height = width, height
 	if o := v.t.open; o != nil {
 		c := *o // a copy, as in Update
@@ -220,12 +221,12 @@ func (v Tab) SetSize(width, height int) plugin.Tab {
 }
 
 // Typing is spam to confirm: the tab has every key.
-func (v Tab) Typing() bool         { return v.t.open != nil && v.t.open.confirm }
-func (v Tab) Nested() bool         { return v.t.open != nil }
-func (v Tab) View() string         { return v.t.view() }
-func (v Tab) Hints() []plugin.Hint { return v.t.hints() }
+func (v Tab) Typing() bool      { return v.t.open != nil && v.t.open.confirm }
+func (v Tab) Nested() bool      { return v.t.open != nil }
+func (v Tab) View() string      { return v.t.view() }
+func (v Tab) Hints() []tui.Hint { return v.t.hints() }
 
-func (v Tab) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
+func (v Tab) Update(msg tea.Msg) (tui.Tab, tea.Cmd) {
 	t := v.t
 	if t.open != nil {
 		// A copy, of this tab: the old value keeps its own.
@@ -239,7 +240,7 @@ func (v Tab) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
 
 func (t *tab) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
-	case plugin.RenamedMsg:
+	case tui.RenamedMsg:
 		// The repository was saved, renamed perhaps: its Path is the same,
 		// so what was asked for still holds, but its address, from its
 		// name, may have changed.
@@ -468,7 +469,7 @@ func (t *tab) apply() tea.Cmd {
 			msg.err = err
 			return msg
 		}
-		behind := func(b plugin.Ref) int { return t.m.behinds.of(t.ctx, t.repo.Path, r, b, v.Base) }
+		behind := func(b pluginapi.Ref) int { return t.m.behinds.of(t.ctx, t.repo.Path, r, b, v.Base) }
 		tg, branches, err := chooseTarget(t.ctx, r, v, behind)
 		msg.branches = branches
 		if err != nil {
@@ -476,7 +477,7 @@ func (t *tab) apply() tea.Cmd {
 			return msg
 		}
 		if chosen != "" {
-			i := slices.IndexFunc(branches, func(b plugin.Ref) bool { return b.Full == chosen })
+			i := slices.IndexFunc(branches, func(b pluginapi.Ref) bool { return b.Full == chosen })
 			if i < 0 {
 				msg.err = fmt.Errorf("%s is not a branch now", chosen)
 				return msg
@@ -490,7 +491,7 @@ func (t *tab) apply() tea.Cmd {
 		}
 		msg.result = patch.Apply(t.ctx, newTreeSource(r, tg.Branch.Hash), patches)
 		for _, f := range msg.result.Files {
-			a, d := plugin.DiffCount(f.Old, f.New, maxFile)
+			a, d := tui.DiffCount(f.Old, f.New, maxFile)
 			msg.added, msg.deleted = msg.added+a, msg.deleted+d
 		}
 		return msg
@@ -572,7 +573,7 @@ func (t *tab) threadKey(msg tea.KeyPressMsg) tea.Cmd {
 		if t.kind == api.Patch && len(o.branches) > 0 {
 			o.picking, o.pick = true, 0
 			if s := t.shownSeries(); s != nil && s.applied != nil {
-				o.pick = max(slices.IndexFunc(o.branches, func(b plugin.Ref) bool { return b.Full == s.applied.target.Branch.Full }), 0)
+				o.pick = max(slices.IndexFunc(o.branches, func(b pluginapi.Ref) bool { return b.Full == s.applied.target.Branch.Full }), 0)
 			}
 		}
 	case "d":
@@ -639,17 +640,17 @@ func (t *tab) openDiff() tea.Cmd {
 		t.note = "It does not apply to " + a.target.Branch.Name + ": p shows the patches as sent."
 		return nil
 	}
-	files := make([]plugin.DiffFile, 0, len(a.result.Files))
+	files := make([]tui.DiffFile, 0, len(a.result.Files))
 	for _, f := range a.result.Files {
-		status := map[patch.Status]plugin.ChangeStatus{
-			patch.Modified: plugin.ChangeModified, patch.Added: plugin.ChangeAdded,
-			patch.Deleted: plugin.ChangeDeleted, patch.Renamed: plugin.ChangeRenamed,
+		status := map[patch.Status]tui.ChangeStatus{
+			patch.Modified: tui.ChangeModified, patch.Added: tui.ChangeAdded,
+			patch.Deleted: tui.ChangeDeleted, patch.Renamed: tui.ChangeRenamed,
 		}[f.Status]
-		files = append(files, plugin.DiffFile{Path: f.Path, From: f.From, Status: status, Old: f.Old, New: f.New})
+		files = append(files, tui.DiffFile{Path: f.Path, From: f.From, Status: status, Old: f.Old, New: f.New})
 	}
 	v, _ := o.shownVersion()
 	title := fmt.Sprintf("#%d v%d on %s %s", o.num, v.N, a.target.Branch.Name, short(a.target.Branch.Hash))
-	d, cmd := plugin.NewDiffView(t.ctx, t.theme, title, files)
+	d, cmd := tui.NewDiffView(t.ctx, t.theme, title, files)
 	d = d.SetSize(t.width, t.height)
 	o.diff = &d
 	return cmd
@@ -657,36 +658,36 @@ func (t *tab) openDiff() tea.Cmd {
 
 func short(hash string) string { return hash[:min(len(hash), 7)] }
 
-func (t *tab) hints() []plugin.Hint {
+func (t *tab) hints() []tui.Hint {
 	o := t.open
 	switch {
 	case o == nil:
-		h := []plugin.Hint{plugin.Bind("↑/↓", "move"), plugin.Bind("enter", "open"), plugin.Bind("o", "open/closed/all")}
+		h := []tui.Hint{tui.Bind("↑/↓", "move"), tui.Bind("enter", "open"), tui.Bind("o", "open/closed/all")}
 		if t.admin {
 			desc := "show hidden"
 			if t.showHidden {
 				desc = "hide hidden"
 			}
-			h = append(h, plugin.Bind("h", desc))
+			h = append(h, tui.Bind("h", desc))
 		}
 		return h
 	case o.diff != nil:
 		return o.diff.Hints()
 	case o.picking:
-		return []plugin.Hint{plugin.Bind("↑/↓", "move"), plugin.Bind("enter", "apply to it"), plugin.Bind("esc", "cancel")}
+		return []tui.Hint{tui.Bind("↑/↓", "move"), tui.Bind("enter", "apply to it"), tui.Bind("esc", "cancel")}
 	case o.confirm:
-		return []plugin.Hint{plugin.Bind("y", "mark spam"), plugin.Bind("any", "keep")}
+		return []tui.Hint{tui.Bind("y", "mark spam"), tui.Bind("any", "keep")}
 	}
-	h := []plugin.Hint{plugin.Bind("↑/↓", "scroll")}
+	h := []tui.Hint{tui.Bind("↑/↓", "scroll")}
 	if t.kind == api.Patch {
-		h = append(h, plugin.Bind("d", "diff"), plugin.Bind("t", "target"))
+		h = append(h, tui.Bind("d", "diff"), tui.Bind("t", "target"))
 		raw := "patches"
 		if o.raw {
 			raw = "thread"
 		}
-		h = append(h, plugin.Bind("p", raw))
+		h = append(h, tui.Bind("p", raw))
 		if o.t != nil && len(o.t.Versions) > 1 {
-			h = append(h, plugin.Bind("[/]", "version"))
+			h = append(h, tui.Bind("[/]", "version"))
 		}
 	}
 	if t.admin && o.t != nil {
@@ -698,10 +699,10 @@ func (t *tab) hints() []plugin.Hint {
 		if o.t.Hidden != "" {
 			hide = "show"
 		}
-		h = append(h, plugin.Bind("s", state), plugin.Bind("u", hide))
+		h = append(h, tui.Bind("s", state), tui.Bind("u", hide))
 		if o.t.Hidden == "" {
-			h = append(h, plugin.Bind("x", "spam"))
+			h = append(h, tui.Bind("x", "spam"))
 		}
 	}
-	return append(h, plugin.Bind("esc/q", "list"))
+	return append(h, tui.Bind("esc/q", "list"))
 }

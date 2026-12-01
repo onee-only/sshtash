@@ -25,7 +25,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // Options configures a new Model. Transport layers (local terminal / SSH PTY)
@@ -385,10 +385,10 @@ func (m Model) openDetail(repo metadata.Repo, t detail.Target) (tea.Model, tea.C
 		}
 	}
 	if m.tabs != nil {
-		m.detail = m.detail.WithTabs(m.tabs, plugin.Viewer{Admin: m.private})
+		m.detail = m.detail.WithTabs(m.tabs, api.Viewer{Admin: m.private})
 	}
 	if m.labels != nil {
-		m.detail = m.detail.WithLabels(m.labels, m.relabeled, plugin.Viewer{Admin: m.private})
+		m.detail = m.detail.WithLabels(m.labels, m.relabeled, api.Viewer{Admin: m.private})
 	}
 	m.detail.SetSize(m.width, m.height)
 	m.screen = screenDetail
@@ -501,7 +501,7 @@ func tagger(ctx context.Context, labels detail.LabelMaker, admin bool) index.Tag
 	}
 	return func(repos []metadata.Repo) map[string][]string {
 		out := map[string][]string{}
-		for path, ls := range labels(ctx, repos, plugin.Viewer{Admin: admin}) {
+		for path, ls := range labels(ctx, repos, api.Viewer{Admin: admin}) {
 			for _, l := range ls {
 				if l.Tag != "" {
 					out[path] = append(out[path], l.Tag)

@@ -9,7 +9,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/utils/teacmd"
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/plugin/tui"
 )
 
 // guardedTab is a plugin's tab as the screen has it: a panic in it, in a
@@ -18,7 +19,7 @@ import (
 // more: it shows that it failed, and has no keys.
 type guardedTab struct {
 	p      *running
-	tab    plugin.Tab
+	tab    tui.Tab
 	title  string
 	failed *atomic.Bool
 	note   string // what it shows, failed
@@ -29,12 +30,12 @@ type guardedTab struct {
 type tabFailed struct{}
 
 var (
-	_ plugin.Nester = guardedTab{}
-	_ plugin.Linker = guardedTab{}
+	_ tui.Nester = guardedTab{}
+	_ tui.Linker = guardedTab{}
 )
 
 // guard is t, guarded, styled as tc has it.
-func (p *running) guard(t plugin.Tab, tc plugin.TabContext) plugin.Tab {
+func (p *running) guard(t tui.Tab, tc tui.TabContext) tui.Tab {
 	g := guardedTab{
 		p: p, tab: t, title: p.name, failed: new(atomic.Bool),
 		note: tc.Theme.Delete.Render("This tab failed, and stopped: sshtash's log says why."),
@@ -75,20 +76,20 @@ func (g guardedTab) Init() tea.Cmd {
 
 func (g guardedTab) Title() string { return g.title }
 
-func (g guardedTab) SetSize(width, height int) plugin.Tab {
-	var t plugin.Tab
+func (g guardedTab) SetSize(width, height int) tui.Tab {
+	var t tui.Tab
 	if g.call("SetSize", func() { t = g.tab.SetSize(width, height) }) && t != nil {
 		g.tab = t
 	}
 	return g
 }
 
-func (g guardedTab) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
+func (g guardedTab) Update(msg tea.Msg) (tui.Tab, tea.Cmd) {
 	if _, ok := msg.(tabFailed); ok {
 		g.failed.Store(true)
 		return g, nil
 	}
-	var t plugin.Tab
+	var t tui.Tab
 	var c tea.Cmd
 	if g.call("Update", func() { t, c = g.tab.Update(msg) }) && t != nil {
 		g.tab = t
@@ -104,8 +105,8 @@ func (g guardedTab) View() string {
 	return v
 }
 
-func (g guardedTab) Hints() []plugin.Hint {
-	var h []plugin.Hint
+func (g guardedTab) Hints() []tui.Hint {
+	var h []tui.Hint
 	g.call("Hints", func() { h = g.tab.Hints() })
 	return h
 }
@@ -117,7 +118,7 @@ func (g guardedTab) Typing() bool {
 }
 
 func (g guardedTab) Nested() bool {
-	n, ok := g.tab.(plugin.Nester)
+	n, ok := g.tab.(tui.Nester)
 	if !ok {
 		return false
 	}
@@ -126,12 +127,12 @@ func (g guardedTab) Nested() bool {
 	return nested
 }
 
-func (g guardedTab) Goto(it plugin.Item) (plugin.Tab, tea.Cmd, bool) {
-	l, ok := g.tab.(plugin.Linker)
+func (g guardedTab) Goto(it api.Item) (tui.Tab, tea.Cmd, bool) {
+	l, ok := g.tab.(tui.Linker)
 	if !ok {
 		return g, nil, false
 	}
-	var t plugin.Tab
+	var t tui.Tab
 	var c tea.Cmd
 	if !g.call("Goto", func() { t, c, ok = l.Goto(it) }) || !ok {
 		return g, nil, false
@@ -142,12 +143,12 @@ func (g guardedTab) Goto(it plugin.Item) (plugin.Tab, tea.Cmd, bool) {
 	return g, g.cmd(c), true
 }
 
-func (g guardedTab) Link() plugin.Item {
-	l, ok := g.tab.(plugin.Linker)
+func (g guardedTab) Link() api.Item {
+	l, ok := g.tab.(tui.Linker)
 	if !ok {
-		return plugin.Item{}
+		return api.Item{}
 	}
-	var it plugin.Item
+	var it api.Item
 	g.call("Link", func() { it = l.Link() })
 	return it
 }

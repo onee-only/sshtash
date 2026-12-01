@@ -10,12 +10,13 @@ import (
 	"testing"
 
 	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 type nop struct{}
 
 func (nop) Config() any { return nil }
-func (nop) Start(context.Context, plugin.Host) (plugin.Hooks, error) {
+func (nop) Start(context.Context, api.Host) (plugin.Hooks, error) {
 	return plugin.Hooks{}, nil
 }
 

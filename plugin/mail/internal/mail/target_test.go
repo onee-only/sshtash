@@ -9,17 +9,18 @@ import (
 	"testing"
 
 	"github.com/onee-only/sshtash/plugin"
+	pluginapi "github.com/onee-only/sshtash/plugin/api"
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
 	plugin_util "github.com/onee-only/sshtash/tests/utils/plugin"
 )
 
 // counting is a Reader counting the histories walked.
 type counting struct {
-	plugin.Reader
+	pluginapi.Reader
 	logs int
 }
 
-func (c *counting) Log(ctx context.Context, rev string) (*plugin.LogIter, error) {
+func (c *counting) Log(ctx context.Context, rev string) (*pluginapi.LogIter, error) {
 	c.logs++
 	return c.Reader.Log(ctx, rev)
 }
@@ -28,7 +29,7 @@ func (c *counting) Log(ctx context.Context, rev string) (*plugin.LogIter, error)
 type idle struct{}
 
 func (idle) Config() any { return nil }
-func (idle) Start(context.Context, plugin.Host) (plugin.Hooks, error) {
+func (idle) Start(context.Context, pluginapi.Host) (plugin.Hooks, error) {
 	return plugin.Hooks{}, nil
 }
 
@@ -75,11 +76,11 @@ func TestBehinds(t *testing.T) {
 // TestNewer checks a list of counts asked for before an event does not
 // take back what the event told.
 func TestNewer(t *testing.T) {
-	listed := map[plugin.RepoID]api.Counts{"a": {Issues: 1}, "b": {Issues: 1}}
-	now := map[plugin.RepoID]api.Counts{"a": {Issues: 2}, "b": {Issues: 5}}
-	told := map[plugin.RepoID]uint64{"a": 7, "b": 3}
+	listed := map[pluginapi.RepoID]api.Counts{"a": {Issues: 1}, "b": {Issues: 1}}
+	now := map[pluginapi.RepoID]api.Counts{"a": {Issues: 2}, "b": {Issues: 5}}
+	told := map[pluginapi.RepoID]uint64{"a": 7, "b": 3}
 	got := newer(listed, now, told, 5) // asked after b's event, before a's
-	if want := (map[plugin.RepoID]api.Counts{"a": {Issues: 2}, "b": {Issues: 1}}); !maps.Equal(got, want) {
+	if want := (map[pluginapi.RepoID]api.Counts{"a": {Issues: 2}, "b": {Issues: 1}}); !maps.Equal(got, want) {
 		t.Errorf("%v, want %v", got, want)
 	}
 }

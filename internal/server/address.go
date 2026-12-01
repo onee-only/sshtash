@@ -16,6 +16,7 @@ import (
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // targetKey is the session's context key of where its TUI opens: the
@@ -120,7 +121,7 @@ func (g *gitServer) raw(sess ssh.Session, t address.Target) error {
 	if !t.Item.IsZero() {
 		err := plugin.ErrNotMine
 		if g.plugins != nil {
-			err = g.plugins.Export(ctx, repo, plugin.Viewer{Admin: admin}, t.Item, out)
+			err = g.plugins.Export(ctx, repo, api.Viewer{Admin: admin}, t.Item, out)
 		}
 		if errors.Is(err, plugin.ErrNotMine) {
 			return fmt.Errorf("%s:%d: nothing has that number", repo.Name, t.Item.Num)

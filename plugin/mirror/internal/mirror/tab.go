@@ -14,8 +14,9 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
 	"github.com/onee-only/sshtash/plugin/text"
+	"github.com/onee-only/sshtash/plugin/tui"
 )
 
 // checkTimeout is how long a remote is given to answer a check.
@@ -23,21 +24,21 @@ const checkTimeout = 30 * time.Second
 
 // tabs is the Mirror tab, the admin's, to set the mirrors. Anyone else
 // sees what a repository is a mirror of by its name (see labels).
-func (m *Mirror) tabs(ctx context.Context, tc plugin.TabContext) []plugin.Tab {
+func (m *Mirror) tabs(ctx context.Context, tc tui.TabContext) []tui.Tab {
 	if !tc.Viewer.Admin {
 		return nil
 	}
 	t := &tab{m: m, ctx: ctx, repo: tc.Repo, theme: tc.Theme}
 	t.reload() // shown at once; read again as it starts waiting (Init)
-	return []plugin.Tab{t.value()}
+	return []tui.Tab{t.value()}
 }
 
 // tab is the Mirror tab's state; Tab is it as a value.
 type tab struct {
 	m             *Mirror
 	ctx           context.Context
-	repo          plugin.Repo
-	theme         plugin.Theme
+	repo          api.Repo
+	theme         tui.Theme
 	width, height int
 
 	ms      Mirrors
@@ -56,23 +57,23 @@ type Tab struct{ t tab }
 
 func (t *tab) value() Tab { return Tab{t: *t} }
 
-// changedMsg: the mirrors changed, or may have (see plugin.Signal).
+// changedMsg: the mirrors changed, or may have (see tui.Signal).
 type changedMsg struct{}
 
 // Init has the tab read, and wait for changes, as for a change.
 func (v Tab) Init() tea.Cmd { return func() tea.Msg { return changedMsg{} } }
 func (v Tab) Title() string { return "Mirror" }
-func (v Tab) SetSize(width, height int) plugin.Tab {
+func (v Tab) SetSize(width, height int) tui.Tab {
 	v.t.width, v.t.height = width, height
 	return v
 }
 
 // Typing is a form open, or a removal to confirm: the tab has every key.
-func (v Tab) Typing() bool         { return v.t.form != nil || v.t.confirm }
-func (v Tab) View() string         { return v.t.view() }
-func (v Tab) Hints() []plugin.Hint { return v.t.hints() }
+func (v Tab) Typing() bool      { return v.t.form != nil || v.t.confirm }
+func (v Tab) View() string      { return v.t.view() }
+func (v Tab) Hints() []tui.Hint { return v.t.hints() }
 
-func (v Tab) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
+func (v Tab) Update(msg tea.Msg) (tui.Tab, tea.Cmd) {
 	t := v.t
 	if t.form != nil {
 		// A copy, of this tab: the old value keeps its own.
@@ -197,21 +198,21 @@ func (t *tab) listKey(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-func (t *tab) hints() []plugin.Hint {
+func (t *tab) hints() []tui.Hint {
 	if t.form != nil {
 		return t.form.hints()
 	}
 	if t.confirm {
-		return []plugin.Hint{plugin.Bind("y", "remove"), plugin.Bind("any", "keep")}
+		return []tui.Hint{tui.Bind("y", "remove"), tui.Bind("any", "keep")}
 	}
-	hints := []plugin.Hint{plugin.Bind("↑/↓", "select"), plugin.Bind("a", "add push mirror"), plugin.Bind("m", "mirror of")}
+	hints := []tui.Hint{tui.Bind("↑/↓", "select"), tui.Bind("a", "add push mirror"), tui.Bind("m", "mirror of")}
 	if _, _, cred, st, ok := t.selected(); ok {
-		hints = append(hints, plugin.Bind("s", "sync"), plugin.Bind("x", "remove"))
+		hints = append(hints, tui.Bind("s", "sync"), tui.Bind("x", "remove"))
 		if st.Unknown != "" {
-			hints = append(hints, plugin.Bind("t", "trust host"))
+			hints = append(hints, tui.Bind("t", "trust host"))
 		}
 		if c, ok := t.m.conf.Credentials[cred]; ok && c.SSHKey != "" {
-			hints = append(hints, plugin.Bind("p", "copy key"))
+			hints = append(hints, tui.Bind("p", "copy key"))
 		}
 	}
 	return hints
@@ -415,7 +416,7 @@ func input() textinput.Model {
 // offered is the credentials the URL's host may be given, "" (none) first.
 func (f *form) offered() []string {
 	creds := []string{""}
-	if end, err := plugin.ParseRemoteURL(strings.TrimSpace(f.url.Value())); err == nil {
+	if end, err := api.ParseRemoteURL(strings.TrimSpace(f.url.Value())); err == nil {
 		creds = append(creds, f.t.m.conf.offered(end.Host)...)
 	}
 	return creds
@@ -427,7 +428,7 @@ func (f *form) problem() string {
 	if raw == "" {
 		return "A URL: https://host/path, ssh://user@host/path or user@host:path."
 	}
-	end, err := plugin.ParseRemoteURL(raw)
+	end, err := api.ParseRemoteURL(raw)
 	if err != nil {
 		return strings.TrimPrefix(err.Error(), "git: ")
 	}
@@ -616,7 +617,7 @@ func (f *form) check() tea.Cmd {
 func (f *form) checked(msg checkedMsg) {
 	f.checking = false
 	f.result = &msg
-	if unknown := (*plugin.UnknownHostError)(nil); errors.As(msg.err, &unknown) {
+	if unknown := (*api.UnknownHostError)(nil); errors.As(msg.err, &unknown) {
 		// Waiting to be trusted: ctrl+t trusts it.
 		_ = f.t.m.store.setPending(Pending{Host: unknown.Host, Fingerprint: unknown.Fingerprint, Line: unknown.Line, Seen: f.t.m.now()})
 	}
@@ -627,14 +628,14 @@ func (f *form) unknownHost() string {
 	if f.result == nil {
 		return ""
 	}
-	var unknown *plugin.UnknownHostError
+	var unknown *api.UnknownHostError
 	if errors.As(f.result.err, &unknown) {
 		return unknown.Host
 	}
 	return ""
 }
 
-func (f *form) hints() []plugin.Hint {
+func (f *form) hints() []tui.Hint {
 	enter := "check"
 	if f.result != nil {
 		enter = "save"
@@ -642,18 +643,18 @@ func (f *form) hints() []plugin.Hint {
 			enter = "check again"
 		}
 	}
-	hints := []plugin.Hint{plugin.Bind("enter", enter)}
+	hints := []tui.Hint{tui.Bind("enter", enter)}
 	if f.unknownHost() != "" {
-		hints = append(hints, plugin.Bind("ctrl+t", "trust host"))
+		hints = append(hints, tui.Bind("ctrl+t", "trust host"))
 	}
-	hints = append(hints, plugin.Bind("tab", "next"))
+	hints = append(hints, tui.Bind("tab", "next"))
 	if f.field == 1 || f.field == 2 {
-		hints = append(hints, plugin.Bind("←/→", "choose"))
+		hints = append(hints, tui.Bind("←/→", "choose"))
 	}
-	return append(hints, plugin.Bind("esc", "cancel"))
+	return append(hints, tui.Bind("esc", "cancel"))
 }
 
-func (f *form) view(b *strings.Builder, th plugin.Theme) {
+func (f *form) view(b *strings.Builder, th tui.Theme) {
 	line := func(s string) { b.WriteString(s + "\n") }
 	label := func(field int, s string) string {
 		if f.field == field {
@@ -695,7 +696,7 @@ func (f *form) view(b *strings.Builder, th plugin.Theme) {
 	case r == nil:
 		line(th.Note.Render("enter checks the remote before saving."))
 	default:
-		var unknown *plugin.UnknownHostError
+		var unknown *api.UnknownHostError
 		switch {
 		case errors.As(r.err, &unknown):
 			line(th.Delete.Render(fmt.Sprintf("%s is an unknown host, with the key %s.", unknown.Host, unknown.Fingerprint)))

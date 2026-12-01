@@ -21,8 +21,10 @@ import (
 	"github.com/emersion/go-smtp"
 
 	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
 	"github.com/onee-only/sshtash/plugin/mail/internal/daemon"
 	"github.com/onee-only/sshtash/plugin/mail/internal/mail"
+	"github.com/onee-only/sshtash/plugin/tui"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	plugin_util "github.com/onee-only/sshtash/tests/utils/plugin"
 )
@@ -84,7 +86,7 @@ lmtp = "unix://` + filepath.Join(dir, "lmtp.sock") + `"
 	if err := h.Settings("proj")[0].Set(t.Context(), "all"); err != nil {
 		t.Fatal(err)
 	}
-	s.wait(t, func() bool { return len(h.Labels("proj", plugin.Viewer{})) > 0 }, "proj was labelled")
+	s.wait(t, func() bool { return len(h.Labels("proj", api.Viewer{})) > 0 }, "proj was labelled")
 	return s
 }
 
@@ -115,9 +117,9 @@ func (s *served) mail(t *testing.T, raw string) {
 	}
 }
 
-func view(tab plugin.Tab) string { return ansi.Strip(tab.View()) }
+func view(tab tui.Tab) string { return ansi.Strip(tab.View()) }
 
-func tabNamed(t *testing.T, h *plugin_util.Harness, title string, v plugin.Viewer) plugin.Tab {
+func tabNamed(t *testing.T, h *plugin_util.Harness, title string, v api.Viewer) tui.Tab {
 	t.Helper()
 	for _, tab := range h.Tabs("proj", v) {
 		if tab.Title() == title {
@@ -132,22 +134,22 @@ func tabNamed(t *testing.T, h *plugin_util.Harness, title string, v plugin.Viewe
 // closed by the admin.
 func TestIssues(t *testing.T) {
 	s := serve(t)
-	labels := s.h.Labels("proj", plugin.Viewer{})
+	labels := s.h.Labels("proj", api.Viewer{})
 	if labels[0].Note != "Issues and patches by mail: proj@forge.example" {
 		t.Errorf("labels %+v", labels)
 	}
 	s.mail(t, "From: Carol <carol@elsewhere.example>\nSubject: Crash on start\nMessage-ID: <c@x>\n\nIt crashes when\nit starts.\n")
 	s.wait(t, func() bool {
-		l := s.h.Labels("proj", plugin.Viewer{Admin: true})
+		l := s.h.Labels("proj", api.Viewer{Admin: true})
 		return len(l) > 0 && l[0].Tag == "1 issue, 1 new"
 	}, "the issue was counted")
 
-	tab := drive.Press(tabNamed(t, s.h, "Issues", plugin.Viewer{Admin: true}), "r")
+	tab := drive.Press(tabNamed(t, s.h, "Issues", api.Viewer{Admin: true}), "r")
 	if v := view(tab); !strings.Contains(v, "#1") || !strings.Contains(v, "Crash on start") || !strings.Contains(v, "unverified") {
 		t.Fatalf("the list:\n%s", v)
 	}
 	tab = drive.Press(tab, "enter")
-	if n, ok := tab.(plugin.Nester); !ok || !n.Nested() {
+	if n, ok := tab.(tui.Nester); !ok || !n.Nested() {
 		t.Error("an open thread is not Nested: esc would leave the screen")
 	}
 	v := view(tab)
@@ -157,7 +159,7 @@ func TestIssues(t *testing.T) {
 		}
 	}
 	// The admin read it.
-	s.wait(t, func() bool { return s.h.Labels("proj", plugin.Viewer{Admin: true})[0].Tag == "1 issue" }, "it was read")
+	s.wait(t, func() bool { return s.h.Labels("proj", api.Viewer{Admin: true})[0].Tag == "1 issue" }, "it was read")
 
 	tab = drive.Press(tab, "s")
 	if v := view(tab); !strings.Contains(v, "closed") || !strings.Contains(v, "Closed.") {
@@ -172,7 +174,7 @@ func TestIssues(t *testing.T) {
 	}
 
 	// Anyone else reads, and changes nothing.
-	tab = drive.Press(tabNamed(t, s.h, "Issues", plugin.Viewer{}), "r", "o", "enter", "s")
+	tab = drive.Press(tabNamed(t, s.h, "Issues", api.Viewer{}), "r", "o", "enter", "s")
 	if v := view(tab); strings.Contains(v, "Reopened.") {
 		t.Errorf("reopened by anyone:\n%s", v)
 	}
@@ -205,9 +207,9 @@ index 1111111..2222222 100644
 func TestPatches(t *testing.T) {
 	s := serve(t)
 	s.mail(t, patchMail)
-	s.wait(t, func() bool { return s.h.Labels("proj", plugin.Viewer{})[0].Tag == "1 patch" }, "the patch was counted")
+	s.wait(t, func() bool { return s.h.Labels("proj", api.Viewer{})[0].Tag == "1 patch" }, "the patch was counted")
 
-	tab := drive.Press(tabNamed(t, s.h, "Patches", plugin.Viewer{}), "r")
+	tab := drive.Press(tabNamed(t, s.h, "Patches", api.Viewer{}), "r")
 	if v := view(tab); !strings.Contains(v, "main: greet the world") || !strings.Contains(v, "1 patch") {
 		t.Fatalf("the list:\n%s", v)
 	}
@@ -272,11 +274,11 @@ func TestAddressed(t *testing.T) {
 	s := serve(t)
 	s.mail(t, "From: Carol <carol@elsewhere.example>\nSubject: Crash on start\nMessage-ID: <c@x>\n\nIt crashes.\n")
 	s.mail(t, patchMail)
-	s.wait(t, func() bool { return s.h.Labels("proj", plugin.Viewer{})[0].Tag == "1 issue, 1 patch" }, "both were counted")
+	s.wait(t, func() bool { return s.h.Labels("proj", api.Viewer{})[0].Tag == "1 issue, 1 patch" }, "both were counted")
 
-	goTo := func(title string, it plugin.Item) (plugin.Tab, bool) {
+	goTo := func(title string, it api.Item) (tui.Tab, bool) {
 		t.Helper()
-		tab, cmd, ok := tabNamed(t, s.h, title, plugin.Viewer{}).(plugin.Linker).Goto(it)
+		tab, cmd, ok := tabNamed(t, s.h, title, api.Viewer{}).(tui.Linker).Goto(it)
 		if !ok {
 			t.Fatalf("%s did not take %v", title, it)
 		}
@@ -284,7 +286,7 @@ func TestAddressed(t *testing.T) {
 		var found *bool
 		for queue := []tea.Cmd{cmd}; len(queue) > 0; queue = queue[1:] {
 			for _, msg := range drive.Replies(queue[0]) {
-				if g, ok := msg.(plugin.GotoMsg); ok {
+				if g, ok := msg.(tui.GotoMsg); ok {
 					found = &g.Found
 					continue
 				}
@@ -298,36 +300,36 @@ func TestAddressed(t *testing.T) {
 		}
 		return tab, *found
 	}
-	if _, found := goTo("Patches", plugin.Item{Num: 1}); found {
+	if _, found := goTo("Patches", api.Item{Num: 1}); found {
 		t.Error("the patches tab has the issue #1")
 	}
-	tab, found := goTo("Issues", plugin.Item{Num: 1})
-	if v := view(tab); !found || !strings.Contains(v, "#1 Crash on start") || tab.(plugin.Linker).Link() != (plugin.Item{Num: 1}) {
-		t.Errorf("issue #1: found %v, link %v:\n%s", found, tab.(plugin.Linker).Link(), v)
+	tab, found := goTo("Issues", api.Item{Num: 1})
+	if v := view(tab); !found || !strings.Contains(v, "#1 Crash on start") || tab.(tui.Linker).Link() != (api.Item{Num: 1}) {
+		t.Errorf("issue #1: found %v, link %v:\n%s", found, tab.(tui.Linker).Link(), v)
 	}
-	tab, _ = goTo("Issues", plugin.Item{Num: 1, Patch: true})
+	tab, _ = goTo("Issues", api.Item{Num: 1, Patch: true})
 	if v := view(tab); !strings.Contains(v, "proj:1 is an issue, not a patch.") {
 		t.Errorf("issue #1's patches:\n%s", v)
 	}
-	tab, found = goTo("Patches", plugin.Item{Num: 2, Patch: true})
-	if v := view(tab); !found || !strings.Contains(v, "The greeting says whom it greets.") || tab.(plugin.Linker).Link() != (plugin.Item{Num: 2, Patch: true}) {
+	tab, found = goTo("Patches", api.Item{Num: 2, Patch: true})
+	if v := view(tab); !found || !strings.Contains(v, "The greeting says whom it greets.") || tab.(tui.Linker).Link() != (api.Item{Num: 2, Patch: true}) {
 		t.Errorf("patch #2's patches: found %v:\n%s", found, v)
 	}
-	if _, found := goTo("Issues", plugin.Item{Num: 9}); found {
+	if _, found := goTo("Issues", api.Item{Num: 9}); found {
 		t.Error("the issues tab has #9")
 	}
 
-	thread, err := s.h.Export("proj", plugin.Viewer{}, plugin.Item{Num: 2})
+	thread, err := s.h.Export("proj", api.Viewer{}, api.Item{Num: 2})
 	if err != nil || !strings.HasPrefix(thread, "From mboxrd@z") || !strings.Contains(thread, "Subject: [PATCH master v1 1/1] main: greet the world") {
 		t.Errorf("#2: %v\n%s", err, thread)
 	}
-	if patches, err := s.h.Export("proj", plugin.Viewer{}, plugin.Item{Num: 2, Patch: true}); err != nil || patches != thread {
+	if patches, err := s.h.Export("proj", api.Viewer{}, api.Item{Num: 2, Patch: true}); err != nil || patches != thread {
 		t.Errorf("#2's patches, its one message: %v\n%s", err, patches)
 	}
-	if _, err := s.h.Export("proj", plugin.Viewer{}, plugin.Item{Num: 1, Patch: true}); err == nil || err.Error() != "proj:1: an issue, not a patch" {
+	if _, err := s.h.Export("proj", api.Viewer{}, api.Item{Num: 1, Patch: true}); err == nil || err.Error() != "proj:1: an issue, not a patch" {
 		t.Errorf("#1's patches: %v", err)
 	}
-	if _, err := s.h.Export("proj", plugin.Viewer{}, plugin.Item{Num: 9}); !errors.Is(err, plugin.ErrNotMine) {
+	if _, err := s.h.Export("proj", api.Viewer{}, api.Item{Num: 9}); !errors.Is(err, plugin.ErrNotMine) {
 		t.Errorf("#9: %v", err)
 	}
 }
@@ -339,8 +341,8 @@ func TestListScroll(t *testing.T) {
 	for i := 1; i <= 12; i++ {
 		s.mail(t, fmt.Sprintf("From: A <a@elsewhere.example>\nSubject: Issue %d\nMessage-ID: <i%d@x>\n\nx\n", i, i))
 	}
-	s.wait(t, func() bool { return s.h.Labels("proj", plugin.Viewer{})[0].Tag == "12 issues" }, "the issues were counted")
-	tab := drive.Press(tabNamed(t, s.h, "Issues", plugin.Viewer{}).SetSize(120, 8), "r", "G")
+	s.wait(t, func() bool { return s.h.Labels("proj", api.Viewer{})[0].Tag == "12 issues" }, "the issues were counted")
+	tab := drive.Press(tabNamed(t, s.h, "Issues", api.Viewer{}).SetSize(120, 8), "r", "G")
 	first := func() string {
 		for _, l := range strings.Split(view(tab), "\n") {
 			if f := strings.Fields(strings.TrimPrefix(l, ">")); len(f) > 0 && strings.HasPrefix(f[0], "#") {
@@ -364,7 +366,7 @@ func TestListScroll(t *testing.T) {
 // one: no reading every while.
 func TestTabWakes(t *testing.T) {
 	s := serve(t)
-	tab := tabNamed(t, s.h, "Issues", plugin.Viewer{})
+	tab := tabNamed(t, s.h, "Issues", api.Viewer{})
 	tab, cmd := tab.Update(tab.Init()())
 	batch, ok := cmd().(tea.BatchMsg)
 	if !ok || len(batch) != 2 {
@@ -404,11 +406,11 @@ func TestRenamed(t *testing.T) {
 	if err := s.h.Settings("proj")[0].Set(t.Context(), "all"); err != nil {
 		t.Fatal(err)
 	}
-	tab := drive.Press(tabNamed(t, s.h, "Issues", plugin.Viewer{}), "r")
+	tab := drive.Press(tabNamed(t, s.h, "Issues", api.Viewer{}), "r")
 	if v := view(tab); !strings.Contains(v, "mail proj@forge.example to open one") {
 		t.Fatalf("the address before the rename:\n%s", v)
 	}
-	tab, _ = tab.Update(plugin.RenamedMsg{Repo: plugin.Repo{Name: "renamed", Path: "proj.git"}})
+	tab, _ = tab.Update(tui.RenamedMsg{Repo: api.Repo{Name: "renamed", Path: "proj.git"}})
 	tab = drive.Press(tab, "r")
 	if v := view(tab); !strings.Contains(v, "mail renamed@forge.example to open one") {
 		t.Errorf("the address after the rename:\n%s", v)
@@ -419,9 +421,9 @@ func TestRenamed(t *testing.T) {
 // Manage tab, and said where it is mailed: its note, and its tabs.
 func TestAccepts(t *testing.T) {
 	s := serve(t)
-	admin := plugin.Viewer{Admin: true}
+	admin := api.Viewer{Admin: true}
 	note := func() string {
-		for _, l := range s.h.Labels("proj", plugin.Viewer{}) {
+		for _, l := range s.h.Labels("proj", api.Viewer{}) {
 			if l.Note != "" {
 				return l.Note
 			}

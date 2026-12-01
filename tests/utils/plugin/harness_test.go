@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
 	plugin_util "github.com/onee-only/sshtash/tests/utils/plugin"
 )
 
@@ -23,9 +24,9 @@ type heads struct {
 
 func (p *heads) Config() any { return &p.conf }
 
-func (p *heads) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
+func (p *heads) Start(_ context.Context, h api.Host) (plugin.Hooks, error) {
 	return plugin.Hooks{
-		Changed: func(ctx context.Context, id plugin.RepoID, _ plugin.Changes) {
+		Changed: func(ctx context.Context, id api.RepoID, _ api.Changes) {
 			r, err := h.Open(ctx, id)
 			if err != nil {
 				return
@@ -34,9 +35,9 @@ func (p *heads) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 			if err != nil {
 				return
 			}
-			_ = h.KV().Update(func(b plugin.Bucket) error { return b.Put([]byte(id), []byte(ref.Hash)) })
+			_ = h.KV().Update(func(b api.Bucket) error { return b.Put([]byte(id), []byte(ref.Hash)) })
 		},
-		PreReceive: func(_ context.Context, _ plugin.Repo, u plugin.RefUpdate) error {
+		PreReceive: func(_ context.Context, _ api.Repo, u api.RefUpdate) error {
 			if u.Name == p.conf.Refuse {
 				return errors.New("locked")
 			}
@@ -55,10 +56,10 @@ func TestHarness(t *testing.T) {
 	h.Settle()
 
 	kept := map[string]string{}
-	_ = host.KV().View(func(b plugin.Bucket) error {
+	_ = host.KV().View(func(b api.Bucket) error {
 		return b.ForEach(nil, func(k, v []byte) error { kept[string(k)] = string(v); return nil })
 	})
-	for _, r := range []plugin.Repo{before, after} {
+	for _, r := range []api.Repo{before, after} {
 		reader, err := host.Open(t.Context(), r.Path)
 		if err != nil {
 			t.Fatal(err)
@@ -71,10 +72,10 @@ func TestHarness(t *testing.T) {
 			t.Errorf("%s: kept %q, want %s", r.Name, kept[r.Path], ref.Hash)
 		}
 	}
-	if err := h.PreReceive("before", plugin.RefUpdate{Name: "refs/heads/locked"}); err == nil || err.Error() != "heads: locked" {
+	if err := h.PreReceive("before", api.RefUpdate{Name: "refs/heads/locked"}); err == nil || err.Error() != "heads: locked" {
 		t.Errorf("PreReceive = %v", err)
 	}
-	if err := h.PreReceive("before", plugin.RefUpdate{Name: "refs/heads/main"}); err != nil {
+	if err := h.PreReceive("before", api.RefUpdate{Name: "refs/heads/main"}); err != nil {
 		t.Errorf("PreReceive = %v", err)
 	}
 }

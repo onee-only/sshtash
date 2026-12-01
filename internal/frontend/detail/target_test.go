@@ -12,7 +12,8 @@ import (
 
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/plugin/tui"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
@@ -70,40 +71,40 @@ type linkTab struct {
 	open bool
 }
 
-func (l linkTab) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
+func (l linkTab) Update(msg tea.Msg) (tui.Tab, tea.Cmd) {
 	t, cmd := l.fakeTab.Update(msg)
 	l.fakeTab = t.(fakeTab)
 	return l, cmd
 }
 
-func (l linkTab) SetSize(w, h int) plugin.Tab {
+func (l linkTab) SetSize(w, h int) tui.Tab {
 	l.fakeTab = l.fakeTab.SetSize(w, h).(fakeTab)
 	return l
 }
 
-func (l linkTab) Goto(it plugin.Item) (plugin.Tab, tea.Cmd, bool) {
+func (l linkTab) Goto(it api.Item) (tui.Tab, tea.Cmd, bool) {
 	found := l.has && it.Num == 3
 	l.open = found
-	return l, func() tea.Msg { return plugin.GotoMsg{Found: found} }, true
+	return l, func() tea.Msg { return tui.GotoMsg{Found: found} }, true
 }
 
-func (l linkTab) Link() plugin.Item {
+func (l linkTab) Link() api.Item {
 	if !l.open {
-		return plugin.Item{}
+		return api.Item{}
 	}
-	return plugin.Item{Num: 3, Patch: true}
+	return api.Item{Num: 3, Patch: true}
 }
 
 // withLinkTabs offers two tabs, Alpha and Beta, whose item 3 Beta has.
 func withLinkTabs(m *Model) {
-	*m = m.WithTabs(func(context.Context, plugin.TabContext) []plugin.Tab {
-		return []plugin.Tab{linkTab{fakeTab: fakeTab{title: "Alpha"}}, linkTab{fakeTab: fakeTab{title: "Beta"}, has: true}}
-	}, plugin.Viewer{})
+	*m = m.WithTabs(func(context.Context, tui.TabContext) []tui.Tab {
+		return []tui.Tab{linkTab{fakeTab: fakeTab{title: "Alpha"}}, linkTab{fakeTab: fakeTab{title: "Beta"}, has: true}}
+	}, api.Viewer{})
 }
 
 func TestTargetItem(t *testing.T) {
 	repo := metadata.Repo{Name: "poem", Path: "repo"}
-	m := newModel(t, builder(git_util.LinearHistory), repo, withLinkTabs, aimed(Target{Item: plugin.Item{Num: 3}}))
+	m := newModel(t, builder(git_util.LinearHistory), repo, withLinkTabs, aimed(Target{Item: api.Item{Num: 3}}))
 	if m.tab != tabPlugin+1 || m.notice != "" {
 		t.Errorf("tab %v, notice %q; want Beta's", m.tab, m.notice)
 	}
@@ -115,12 +116,12 @@ func TestTargetItem(t *testing.T) {
 		t.Errorf("Y: %q", m.notice)
 	}
 
-	m = newModel(t, builder(git_util.LinearHistory), repo, withLinkTabs, aimed(Target{Item: plugin.Item{Num: 4}}))
+	m = newModel(t, builder(git_util.LinearHistory), repo, withLinkTabs, aimed(Target{Item: api.Item{Num: 4}}))
 	if m.tab == tabPlugin+1 || !strings.Contains(plainView(m), "poem:4: nothing has that number") {
 		t.Errorf("an item none has: tab %v:\n%s", m.tab, plainView(m))
 	}
 	// Without a tab to have it, too.
-	m = newModel(t, builder(git_util.LinearHistory), repo, aimed(Target{Item: plugin.Item{Num: 3}}))
+	m = newModel(t, builder(git_util.LinearHistory), repo, aimed(Target{Item: api.Item{Num: 3}}))
 	if m.notice != "poem:3: nothing has that number" {
 		t.Errorf("no tabs: notice %q", m.notice)
 	}

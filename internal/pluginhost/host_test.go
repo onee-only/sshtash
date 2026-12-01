@@ -24,16 +24,18 @@ import (
 	"github.com/onee-only/sshtash/internal/pluginhost"
 	"github.com/onee-only/sshtash/internal/repos"
 	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/plugin/tui"
 )
 
 // fake is a plugin whose Start is start, with the configuration conf.
 type fake struct {
 	conf  any
-	start func(ctx context.Context, h plugin.Host) (plugin.Hooks, error)
+	start func(ctx context.Context, h api.Host) (plugin.Hooks, error)
 }
 
 func (f *fake) Config() any { return f.conf }
-func (f *fake) Start(ctx context.Context, h plugin.Host) (plugin.Hooks, error) {
+func (f *fake) Start(ctx context.Context, h api.Host) (plugin.Hooks, error) {
 	if f.start == nil {
 		return plugin.Hooks{}, nil
 	}
@@ -107,16 +109,16 @@ func settle(t *testing.T, h *pluginhost.Host) {
 
 type conf struct {
 	Name  string           `toml:"name"`
-	Key   plugin.Path      `toml:"key"`
-	Keys  []plugin.Path    `toml:"keys"`
+	Key   api.Path         `toml:"key"`
+	Keys  []api.Path       `toml:"keys"`
 	Count int              `toml:"count"`
 	By    map[string]keyed `toml:"by"`
-	Every plugin.Duration  `toml:"every"`
-	Size  plugin.Size      `toml:"size"`
+	Every api.Duration     `toml:"every"`
+	Size  api.Size         `toml:"size"`
 }
 
 type keyed struct {
-	File plugin.Path `toml:"file"`
+	File api.Path `toml:"file"`
 }
 
 func (c *conf) Validate() error {
@@ -142,11 +144,11 @@ func TestConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (conf{Name: "default", Key: "/etc/sshtash/k", Keys: []plugin.Path{"/abs", "/etc/sshtash/rel"}, Count: 1}); c.Name != want.Name ||
+	if want := (conf{Name: "default", Key: "/etc/sshtash/k", Keys: []api.Path{"/abs", "/etc/sshtash/rel"}, Count: 1}); c.Name != want.Name ||
 		c.Key != want.Key || !slices.Equal(c.Keys, want.Keys) || c.Count != want.Count {
 		t.Errorf("decoded %+v, want %+v", *c, want)
 	}
-	if c.By["x"].File != "/etc/sshtash/f" || c.Every != plugin.Duration(90*time.Second) || c.Size != 2048 {
+	if c.By["x"].File != "/etc/sshtash/f" || c.Every != api.Duration(90*time.Second) || c.Size != 2048 {
 		t.Errorf("decoded %+v", *c)
 	}
 	if got := h.Enabled(); !slices.Equal(got, []string{"one"}) {
@@ -181,7 +183,7 @@ func TestLifecycle(t *testing.T) {
 	var events []string
 	note := func(s string) { mu.Lock(); events = append(events, s); mu.Unlock() }
 	mk := func(name string) *fake {
-		return &fake{start: func(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
+		return &fake{start: func(_ context.Context, h api.Host) (plugin.Hooks, error) {
 			note("start " + name)
 			h.Go("task", func(ctx context.Context) error {
 				<-ctx.Done()
@@ -208,7 +210,7 @@ func TestLifecycle(t *testing.T) {
 	}
 
 	events = nil
-	failing := &fake{start: func(context.Context, plugin.Host) (plugin.Hooks, error) { return plugin.Hooks{}, errors.New("bad") }}
+	failing := &fake{start: func(context.Context, api.Host) (plugin.Hooks, error) { return plugin.Hooks{}, errors.New("bad") }}
 	h, err = pluginhost.New([]plugin.Manifest{manifest("a", mk("a")), manifest("b", failing)}, w.options(tables))
 	if err != nil {
 		t.Fatal(err)
@@ -227,8 +229,8 @@ func TestStopTimesOut(t *testing.T) {
 	w := newWorld(t)
 	release := make(chan struct{})
 	defer close(release)
-	var host plugin.Host
-	p := &fake{start: func(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
+	var host api.Host
+	p := &fake{start: func(_ context.Context, h api.Host) (plugin.Hooks, error) {
 		host = h
 		h.Go("stuck", func(context.Context) error { <-release; return nil })
 		return plugin.Hooks{}, nil
@@ -258,8 +260,8 @@ func TestChanged(t *testing.T) {
 	var mu sync.Mutex
 	var told []string
 	block := make(chan struct{})
-	p := &fake{start: func(context.Context, plugin.Host) (plugin.Hooks, error) {
-		return plugin.Hooks{Changed: func(_ context.Context, id plugin.RepoID, what plugin.Changes) {
+	p := &fake{start: func(context.Context, api.Host) (plugin.Hooks, error) {
+		return plugin.Hooks{Changed: func(_ context.Context, id api.RepoID, what api.Changes) {
 			if id == "block" {
 				<-block
 				return
@@ -274,20 +276,20 @@ func TestChanged(t *testing.T) {
 	}}
 	h := start(t, w, map[string]any{"a": map[string]any{}}, manifest("a", p))
 	settle(t, h)
-	anything := fmt.Sprintf(":%d", plugin.ChangedAny)
+	anything := fmt.Sprintf(":%d", api.ChangedAny)
 	if want := []string{one.Path + anything, two.Path + anything}; !slices.Equal(told, want) {
 		t.Errorf("told at start %v, want %v", told, want)
 	}
 
 	told = nil
-	h.Changed("block", plugin.ChangedRefs) // holds the calls up while the rest is told
-	h.Changed("x", plugin.ChangedRefs)
-	h.Changed("panics", plugin.ChangedCatalog)
-	h.Changed("x", plugin.ChangedCatalog) // merged with the first: both
-	h.Changed("y", plugin.ChangedRefs)
+	h.Changed("block", api.ChangedRefs) // holds the calls up while the rest is told
+	h.Changed("x", api.ChangedRefs)
+	h.Changed("panics", api.ChangedCatalog)
+	h.Changed("x", api.ChangedCatalog) // merged with the first: both
+	h.Changed("y", api.ChangedRefs)
 	close(block)
 	settle(t, h)
-	refs, catalog := fmt.Sprintf(":%d", plugin.ChangedRefs), fmt.Sprintf(":%d", plugin.ChangedCatalog)
+	refs, catalog := fmt.Sprintf(":%d", api.ChangedRefs), fmt.Sprintf(":%d", api.ChangedCatalog)
 	if want := []string{"x" + anything, "panics" + catalog, "y" + refs}; !slices.Equal(told, want) {
 		t.Errorf("told %v, want %v", told, want)
 	}
@@ -299,8 +301,8 @@ func TestPreReceive(t *testing.T) {
 	w := newWorld(t)
 	var asked []string
 	check := func(name string, err error) *fake {
-		return &fake{start: func(context.Context, plugin.Host) (plugin.Hooks, error) {
-			return plugin.Hooks{PreReceive: func(_ context.Context, _ plugin.Repo, u plugin.RefUpdate) error {
+		return &fake{start: func(context.Context, api.Host) (plugin.Hooks, error) {
+			return plugin.Hooks{PreReceive: func(_ context.Context, _ api.Repo, u api.RefUpdate) error {
 				asked = append(asked, name+" "+u.Name)
 				if u.Name == "refs/heads/panic" && name == "b" {
 					panic("oops")
@@ -334,14 +336,14 @@ func TestPreReceive(t *testing.T) {
 func TestHost(t *testing.T) {
 	w := newWorld(t)
 	made := w.create(t, "made")
-	var host plugin.Host
-	p := &fake{start: func(_ context.Context, h plugin.Host) (plugin.Hooks, error) { host = h; return plugin.Hooks{}, nil }}
+	var host api.Host
+	p := &fake{start: func(_ context.Context, h api.Host) (plugin.Hooks, error) { host = h; return plugin.Hooks{}, nil }}
 	start(t, w, map[string]any{"a": map[string]any{}}, manifest("a", p))
 	ctx := t.Context()
 	if r, err := host.Repos().ByID(ctx, made.Path); err != nil || r.Name != "made" {
 		t.Errorf("ByID = %+v, %v", r, err)
 	}
-	if _, err := host.Repos().ByID(ctx, "nope.git"); !errors.Is(err, plugin.ErrNotFound) {
+	if _, err := host.Repos().ByID(ctx, "nope.git"); !errors.Is(err, api.ErrNotFound) {
 		t.Errorf("ByID(nope) = %v", err)
 	}
 	if r, err := host.Repos().ByName(ctx, "made"); err != nil || r.Path != made.Path {
@@ -351,10 +353,10 @@ func TestHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.HeadRef(ctx); !errors.Is(err, plugin.ErrNoHead) {
+	if _, err := r.HeadRef(ctx); !errors.Is(err, api.ErrNoHead) {
 		t.Errorf("an empty repository's HEAD: %v", err)
 	}
-	if _, err := host.Open(ctx, "../outside"); !errors.Is(err, plugin.ErrNotFound) {
+	if _, err := host.Open(ctx, "../outside"); !errors.Is(err, api.ErrNotFound) {
 		t.Errorf("Open outside the catalog = %v", err)
 	}
 	if host.Dir() != filepath.Join(w.data, "plugins", "a") {
@@ -369,16 +371,16 @@ func TestHost(t *testing.T) {
 // apart from the other plugins', and refuses changes in View.
 func TestKV(t *testing.T) {
 	w := newWorld(t)
-	kvs := map[string]plugin.KV{}
+	kvs := map[string]api.KV{}
 	mk := func(name string) plugin.Manifest {
-		return manifest(name, &fake{start: func(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
+		return manifest(name, &fake{start: func(_ context.Context, h api.Host) (plugin.Hooks, error) {
 			kvs[name] = h.KV()
 			return plugin.Hooks{}, nil
 		}})
 	}
 	tables := map[string]any{"a": map[string]any{}, "b": map[string]any{}}
 	h := start(t, w, tables, mk("a"), mk("b"))
-	err := kvs["a"].Update(func(b plugin.Bucket) error {
+	err := kvs["a"].Update(func(b api.Bucket) error {
 		for _, k := range []string{"x/1", "x/2", "y/1"} {
 			if err := b.Put([]byte(k), []byte("v"+k)); err != nil {
 				return err
@@ -396,7 +398,7 @@ func TestKV(t *testing.T) {
 	_ = h.Stop(context.Background())
 
 	h = start(t, w, tables, mk("a"), mk("b"))
-	err = kvs["a"].View(func(b plugin.Bucket) error {
+	err = kvs["a"].View(func(b api.Bucket) error {
 		var keys []string
 		if err := b.ForEach([]byte("x/"), func(k, _ []byte) error { keys = append(keys, string(k)); return nil }); err != nil {
 			return err
@@ -422,7 +424,7 @@ func TestKV(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = kvs["b"].View(func(b plugin.Bucket) error {
+	_ = kvs["b"].View(func(b api.Bucket) error {
 		if b.Get([]byte("x/1")) != nil {
 			t.Error("b sees a's keys")
 		}
@@ -436,9 +438,9 @@ func TestKV(t *testing.T) {
 func TestTemporary(t *testing.T) {
 	w := newWorld(t)
 	var dir string
-	p := &fake{start: func(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
+	p := &fake{start: func(_ context.Context, h api.Host) (plugin.Hooks, error) {
 		dir = h.Dir()
-		return plugin.Hooks{}, h.KV().Update(func(b plugin.Bucket) error { return b.Put([]byte("k"), []byte("v")) })
+		return plugin.Hooks{}, h.KV().Update(func(b api.Bucket) error { return b.Put([]byte("k"), []byte("v")) })
 	}}
 	h, err := pluginhost.New([]plugin.Manifest{manifest("a", p)}, pluginhost.Options{
 		Tables: map[string]any{"a": map[string]any{}}, Repos: w.svc, Pool: w.pool,
@@ -464,15 +466,15 @@ func TestTemporary(t *testing.T) {
 // nothing.
 func TestNone(t *testing.T) {
 	w := newWorld(t)
-	h := start(t, w, nil, manifest("a", &fake{start: func(context.Context, plugin.Host) (plugin.Hooks, error) {
+	h := start(t, w, nil, manifest("a", &fake{start: func(context.Context, api.Host) (plugin.Hooks, error) {
 		t.Error("started a plugin without a table")
 		return plugin.Hooks{}, nil
 	}}))
-	h.Changed("x", plugin.ChangedAny)
+	h.Changed("x", api.ChangedAny)
 	if err := h.PreReceive(t.Context(), metadata.Repo{}, git.RefUpdate{}); err != nil {
 		t.Error(err)
 	}
-	if tabs := h.Tabs(t.Context(), plugin.TabContext{}); len(tabs) != 0 {
+	if tabs := h.Tabs(t.Context(), tui.TabContext{}); len(tabs) != 0 {
 		t.Error(tabs)
 	}
 	if _, err := os.Stat(filepath.Join(w.data, "plugins")); !errors.Is(err, os.ErrNotExist) {
@@ -485,16 +487,16 @@ func TestNone(t *testing.T) {
 func TestFetchFailed(t *testing.T) {
 	w := newWorld(t)
 	made := w.create(t, "made")
-	var host plugin.Host
+	var host api.Host
 	var told []string
-	p := &fake{start: func(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
+	p := &fake{start: func(_ context.Context, h api.Host) (plugin.Hooks, error) {
 		host = h
-		return plugin.Hooks{Changed: func(_ context.Context, id plugin.RepoID, _ plugin.Changes) { told = append(told, id) }}, nil
+		return plugin.Hooks{Changed: func(_ context.Context, id api.RepoID, _ api.Changes) { told = append(told, id) }}, nil
 	}}
 	h := start(t, w, map[string]any{"a": map[string]any{}}, manifest("a", p))
 	settle(t, h)
 	told = nil
-	if _, err := host.Fetch(t.Context(), made.Path, plugin.Remote{URL: "https://127.0.0.1:1/x.git"}, plugin.SyncOptions{}); err == nil {
+	if _, err := host.Fetch(t.Context(), made.Path, api.Remote{URL: "https://127.0.0.1:1/x.git"}, api.SyncOptions{}); err == nil {
 		t.Fatal("fetched from nowhere")
 	}
 	settle(t, h)
@@ -508,28 +510,28 @@ func TestFetchFailed(t *testing.T) {
 // and a plugin that panics left out.
 func TestLabels(t *testing.T) {
 	w := newWorld(t)
-	labeller := func(l plugin.Label, panics bool) *fake {
-		return &fake{start: func(context.Context, plugin.Host) (plugin.Hooks, error) {
-			return plugin.Hooks{Labels: func(_ context.Context, repos []plugin.Repo, v plugin.Viewer) map[plugin.RepoID]plugin.Label {
+	labeller := func(l tui.Label, panics bool) *fake {
+		return &fake{start: func(context.Context, api.Host) (plugin.Hooks, error) {
+			return plugin.Hooks{Labels: func(_ context.Context, repos []api.Repo, v api.Viewer) map[api.RepoID]tui.Label {
 				if panics {
 					panic("oops")
 				}
 				if !v.Admin {
 					return nil
 				}
-				return map[plugin.RepoID]plugin.Label{repos[0].Path: l, "other.git": l, repos[1].Path: {}}
+				return map[api.RepoID]tui.Label{repos[0].Path: l, "other.git": l, repos[1].Path: {}}
 			}}, nil
 		}}
 	}
 	h := start(t, w, map[string]any{"a": map[string]any{}, "b": map[string]any{}, "c": map[string]any{}},
-		manifest("a", labeller(plugin.Label{Tag: "a", Note: "A"}, false)), manifest("b", labeller(plugin.Label{Tag: "b"}, false)),
-		manifest("c", labeller(plugin.Label{}, true)))
+		manifest("a", labeller(tui.Label{Tag: "a", Note: "A"}, false)), manifest("b", labeller(tui.Label{Tag: "b"}, false)),
+		manifest("c", labeller(tui.Label{}, true)))
 	repos := []metadata.Repo{{Name: "x", Path: "x.git"}, {Name: "y", Path: "y.git"}}
-	got := h.Labels(t.Context(), repos, plugin.Viewer{Admin: true})
-	if len(got) != 1 || !slices.Equal(got["x.git"], []plugin.Label{{Tag: "a", Note: "A"}, {Tag: "b"}}) {
+	got := h.Labels(t.Context(), repos, api.Viewer{Admin: true})
+	if len(got) != 1 || !slices.Equal(got["x.git"], []tui.Label{{Tag: "a", Note: "A"}, {Tag: "b"}}) {
 		t.Errorf("labels %v", got)
 	}
-	if got := h.Labels(t.Context(), repos, plugin.Viewer{}); len(got) != 0 {
+	if got := h.Labels(t.Context(), repos, api.Viewer{}); len(got) != 0 {
 		t.Errorf("for anyone: %v", got)
 	}
 }
@@ -539,10 +541,10 @@ func TestLabels(t *testing.T) {
 // panics left out, and a Get or Set that panics an error.
 func TestSettings(t *testing.T) {
 	w := newWorld(t)
-	choices := []plugin.Choice{{Value: "on", Name: "On"}}
+	choices := []tui.Choice{{Value: "on", Name: "On"}}
 	setter := func(name string, panics bool) *fake {
-		return &fake{start: func(context.Context, plugin.Host) (plugin.Hooks, error) {
-			return plugin.Hooks{Settings: func(_ context.Context, repo plugin.Repo) []plugin.Setting {
+		return &fake{start: func(context.Context, api.Host) (plugin.Hooks, error) {
+			return plugin.Hooks{Settings: func(_ context.Context, repo api.Repo) []tui.Setting {
 				if name == "" {
 					panic("oops")
 				}
@@ -552,7 +554,7 @@ func TestSettings(t *testing.T) {
 					get = func(context.Context) (string, error) { panic("in Get") }
 					set = func(context.Context, string) error { panic("in Set") }
 				}
-				return []plugin.Setting{
+				return []tui.Setting{
 					{Name: name, Choices: choices, Get: get, Set: set},
 					{Name: "no choices", Get: get, Set: set},
 					{Name: "no calls", Choices: choices},
@@ -581,11 +583,11 @@ func TestSettings(t *testing.T) {
 // pressed, and in a command of a batch on "c".
 type panicky struct{ view bool }
 
-func (p panicky) Init() tea.Cmd               { return nil }
-func (p panicky) Title() string               { return "Panicky" }
-func (p panicky) SetSize(int, int) plugin.Tab { return p }
-func (p panicky) Hints() []plugin.Hint        { return []plugin.Hint{plugin.Bind("u", "panic")} }
-func (p panicky) Typing() bool                { return false }
+func (p panicky) Init() tea.Cmd            { return nil }
+func (p panicky) Title() string            { return "Panicky" }
+func (p panicky) SetSize(int, int) tui.Tab { return p }
+func (p panicky) Hints() []tui.Hint        { return []tui.Hint{tui.Bind("u", "panic")} }
+func (p panicky) Typing() bool             { return false }
 func (p panicky) View() string {
 	if p.view {
 		panic("in View")
@@ -593,7 +595,7 @@ func (p panicky) View() string {
 	return "fine"
 }
 
-func (p panicky) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
+func (p panicky) Update(msg tea.Msg) (tui.Tab, tea.Cmd) {
 	k, _ := msg.(tea.KeyPressMsg)
 	switch k.String() {
 	case "u":
@@ -610,17 +612,17 @@ func (p panicky) Update(msg tea.Msg) (plugin.Tab, tea.Cmd) {
 // fails: it says so, and is called no more.
 func TestTabPanics(t *testing.T) {
 	w := newWorld(t)
-	tabs := &fake{start: func(context.Context, plugin.Host) (plugin.Hooks, error) {
-		return plugin.Hooks{Tabs: func(context.Context, plugin.TabContext) []plugin.Tab { return []plugin.Tab{panicky{}} }}, nil
+	tabs := &fake{start: func(context.Context, api.Host) (plugin.Hooks, error) {
+		return plugin.Hooks{Tabs: func(context.Context, tui.TabContext) []tui.Tab { return []tui.Tab{panicky{}} }}, nil
 	}}
 	h := start(t, w, map[string]any{"p": map[string]any{}}, manifest("p", tabs))
-	failed := func(tab plugin.Tab) bool {
+	failed := func(tab tui.Tab) bool {
 		return strings.Contains(tab.View(), "failed") && len(tab.Hints()) == 0
 	}
 	key := func(k rune) tea.Msg { return tea.KeyPressMsg{Code: k, Text: string(k)} }
 
 	for _, k := range []rune{'u', 'v'} {
-		tab := h.Tabs(t.Context(), plugin.TabContext{})[0]
+		tab := h.Tabs(t.Context(), tui.TabContext{})[0]
 		if tab.Title() != "Panicky" || tab.View() != "fine" {
 			t.Fatalf("%q: %s", tab.Title(), tab.View())
 		}
@@ -630,7 +632,7 @@ func TestTabPanics(t *testing.T) {
 		}
 	}
 
-	tab := h.Tabs(t.Context(), plugin.TabContext{})[0]
+	tab := h.Tabs(t.Context(), tui.TabContext{})[0]
 	tab, cmd := tab.Update(key('c'))
 	batch, ok := cmd().(tea.BatchMsg)
 	if !ok || len(batch) != 2 {
@@ -652,44 +654,44 @@ func TestTabPanics(t *testing.T) {
 // item 2.
 type linked struct {
 	panicky
-	shown plugin.Item
+	shown api.Item
 }
 
-func (l linked) Goto(it plugin.Item) (plugin.Tab, tea.Cmd, bool) {
+func (l linked) Goto(it api.Item) (tui.Tab, tea.Cmd, bool) {
 	switch it.Num {
 	case 1:
 		l.shown = it
-		return l, func() tea.Msg { return plugin.GotoMsg{Found: true} }, true
+		return l, func() tea.Msg { return tui.GotoMsg{Found: true} }, true
 	case 2:
 		panic("in Goto")
 	}
 	return l, nil, false
 }
 
-func (l linked) Link() plugin.Item { return l.shown }
+func (l linked) Link() api.Item { return l.shown }
 
 // TestLinkerGuarded checks a guarded tab is a Linker whether it is or not:
 // one that is not has no items; one that is is asked, a panic in it a tab
 // failed with nothing.
 func TestLinkerGuarded(t *testing.T) {
 	w := newWorld(t)
-	tabs := &fake{start: func(context.Context, plugin.Host) (plugin.Hooks, error) {
-		return plugin.Hooks{Tabs: func(context.Context, plugin.TabContext) []plugin.Tab { return []plugin.Tab{panicky{}, linked{}} }}, nil
+	tabs := &fake{start: func(context.Context, api.Host) (plugin.Hooks, error) {
+		return plugin.Hooks{Tabs: func(context.Context, tui.TabContext) []tui.Tab { return []tui.Tab{panicky{}, linked{}} }}, nil
 	}}
 	h := start(t, w, map[string]any{"p": map[string]any{}}, manifest("p", tabs))
-	got := h.Tabs(t.Context(), plugin.TabContext{})
-	plain, link := got[0].(plugin.Linker), got[1].(plugin.Linker)
-	if _, cmd, ok := plain.Goto(plugin.Item{Num: 1}); ok || cmd != nil || plain.Link() != (plugin.Item{}) {
+	got := h.Tabs(t.Context(), tui.TabContext{})
+	plain, link := got[0].(tui.Linker), got[1].(tui.Linker)
+	if _, cmd, ok := plain.Goto(api.Item{Num: 1}); ok || cmd != nil || plain.Link() != (api.Item{}) {
 		t.Error("a tab that is no Linker took an item")
 	}
-	tab, cmd, ok := link.Goto(plugin.Item{Num: 1})
-	if !ok || cmd() != (plugin.GotoMsg{Found: true}) || tab.(plugin.Linker).Link() != (plugin.Item{Num: 1}) {
-		t.Errorf("Goto(1): %v, link %v", ok, tab.(plugin.Linker).Link())
+	tab, cmd, ok := link.Goto(api.Item{Num: 1})
+	if !ok || cmd() != (tui.GotoMsg{Found: true}) || tab.(tui.Linker).Link() != (api.Item{Num: 1}) {
+		t.Errorf("Goto(1): %v, link %v", ok, tab.(tui.Linker).Link())
 	}
-	if _, _, ok := link.Goto(plugin.Item{Num: 4}); ok {
+	if _, _, ok := link.Goto(api.Item{Num: 4}); ok {
 		t.Error("Goto(4) taken")
 	}
-	if tab, _, ok := link.Goto(plugin.Item{Num: 2}); ok || !strings.Contains(tab.View(), "failed") {
+	if tab, _, ok := link.Goto(api.Item{Num: 2}); ok || !strings.Contains(tab.View(), "failed") {
 		t.Errorf("a Goto that panicked: %v, %q", ok, tab.View())
 	}
 }
@@ -699,8 +701,8 @@ func TestLinkerGuarded(t *testing.T) {
 func TestExport(t *testing.T) {
 	w := newWorld(t)
 	exporter := func(num int, panics bool) *fake {
-		return &fake{start: func(context.Context, plugin.Host) (plugin.Hooks, error) {
-			return plugin.Hooks{Export: func(_ context.Context, repo plugin.Repo, v plugin.Viewer, it plugin.Item, out io.Writer) error {
+		return &fake{start: func(context.Context, api.Host) (plugin.Hooks, error) {
+			return plugin.Hooks{Export: func(_ context.Context, repo api.Repo, v api.Viewer, it api.Item, out io.Writer) error {
 				switch {
 				case panics && it.Num == num:
 					panic("oops")
@@ -716,13 +718,13 @@ func TestExport(t *testing.T) {
 		manifest("a", exporter(1, false)), manifest("b", exporter(2, false)), manifest("c", exporter(3, true)))
 	repo := metadata.Repo{Name: "x", Path: "x.git"}
 	var b strings.Builder
-	if err := h.Export(t.Context(), repo, plugin.Viewer{Admin: true}, plugin.Item{Num: 2, Patch: true}, &b); err != nil || b.String() != "x:2.patch admin=true" {
+	if err := h.Export(t.Context(), repo, api.Viewer{Admin: true}, api.Item{Num: 2, Patch: true}, &b); err != nil || b.String() != "x:2.patch admin=true" {
 		t.Errorf("2: %q, %v", b.String(), err)
 	}
-	if err := h.Export(t.Context(), repo, plugin.Viewer{}, plugin.Item{Num: 4}, io.Discard); !errors.Is(err, plugin.ErrNotMine) {
+	if err := h.Export(t.Context(), repo, api.Viewer{}, api.Item{Num: 4}, io.Discard); !errors.Is(err, plugin.ErrNotMine) {
 		t.Errorf("4, none's: %v", err)
 	}
-	if err := h.Export(t.Context(), repo, plugin.Viewer{}, plugin.Item{Num: 3}, io.Discard); err == nil || errors.Is(err, plugin.ErrNotMine) {
+	if err := h.Export(t.Context(), repo, api.Viewer{}, api.Item{Num: 3}, io.Discard); err == nil || errors.Is(err, plugin.ErrNotMine) {
 		t.Errorf("3, panicking: %v", err)
 	}
 }

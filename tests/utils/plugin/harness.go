@@ -27,6 +27,8 @@ import (
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/pluginhost"
 	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/plugin/tui"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
@@ -62,7 +64,7 @@ type Harness struct {
 	fs    billy.Filesystem
 	root  string // fs's directory
 	host  *pluginhost.Host
-	mode  plugin.Mode
+	mode  api.Mode
 }
 
 // New is an empty catalog, its database and repositories in a directory of
@@ -85,7 +87,7 @@ func New(t testing.TB) *Harness {
 
 // AddRepo catalogs a repository named name, as build makes it (nil for an
 // empty one), and returns it. Once the plugin is started, it is told.
-func (h *Harness) AddRepo(name string, build Fixture) plugin.Repo {
+func (h *Harness) AddRepo(name string, build Fixture) api.Repo {
 	h.t.Helper()
 	rel := strings.ReplaceAll(name, "/", "_") + ".git"
 	if build == nil {
@@ -101,14 +103,14 @@ func (h *Harness) AddRepo(name string, build Fixture) plugin.Repo {
 		h.t.Fatal(err)
 	}
 	if h.host != nil {
-		h.host.Changed(rel, plugin.ChangedCatalog)
+		h.host.Changed(rel, api.ChangedCatalog)
 	}
 	return repo
 }
 
-// SetMode has the plugin run as sshtash does in mode, plugin.Serve unless
+// SetMode has the plugin run as sshtash does in mode, api.Serve unless
 // said; it is set before Start.
-func (h *Harness) SetMode(mode plugin.Mode) { h.mode = mode }
+func (h *Harness) SetMode(mode api.Mode) { h.mode = mode }
 
 // RemoveRepo takes the repository named name out of the catalog, as
 // deleting it does, and tells the plugin.
@@ -123,19 +125,19 @@ func (h *Harness) RemoveRepo(name string) {
 	}
 	h.pool.Forget(repo.Path)
 	if h.host != nil {
-		h.host.Changed(repo.Path, plugin.ChangedCatalog)
+		h.host.Changed(repo.Path, api.ChangedCatalog)
 	}
 }
 
 // Start starts the plugin m, with its configuration table (nil for an empty
 // one), stopping it as the test ends; and returns its Host, as it was
 // given it.
-func (h *Harness) Start(m plugin.Manifest, table map[string]any) plugin.Host {
+func (h *Harness) Start(m plugin.Manifest, table map[string]any) api.Host {
 	h.t.Helper()
 	if table == nil {
 		table = map[string]any{}
 	}
-	var given plugin.Host
+	var given api.Host
 	inner := m.New
 	m.New = func() plugin.Plugin { return &spy{Plugin: inner(), host: &given} }
 	host, err := pluginhost.New([]plugin.Manifest{m}, pluginhost.Options{
@@ -155,10 +157,10 @@ func (h *Harness) Start(m plugin.Manifest, table map[string]any) plugin.Host {
 // spy is a plugin, keeping the Host it is started with.
 type spy struct {
 	plugin.Plugin
-	host *plugin.Host
+	host *api.Host
 }
 
-func (s *spy) Start(ctx context.Context, h plugin.Host) (plugin.Hooks, error) {
+func (s *spy) Start(ctx context.Context, h api.Host) (plugin.Hooks, error) {
 	*s.host = h
 	return s.Plugin.Start(ctx, h)
 }
@@ -172,7 +174,7 @@ func (h *Harness) Changed(name string) {
 		h.t.Fatal(err)
 	}
 	h.pool.Forget(repo.Path) // what was written behind its back shows
-	h.host.Changed(repo.Path, plugin.ChangedRefs)
+	h.host.Changed(repo.Path, api.ChangedRefs)
 }
 
 // Settle waits for the plugin to be told of every change, for a few
@@ -188,7 +190,7 @@ func (h *Harness) Settle() {
 
 // PreReceive asks the plugin whether a push to the repository named name
 // may make u.
-func (h *Harness) PreReceive(name string, u plugin.RefUpdate) error {
+func (h *Harness) PreReceive(name string, u api.RefUpdate) error {
 	h.t.Helper()
 	repo, err := h.svc.Get(context.Background(), name)
 	if err != nil {
@@ -199,17 +201,17 @@ func (h *Harness) PreReceive(name string, u plugin.RefUpdate) error {
 
 // Tabs is the plugin's tabs on the screen of the repository named name, for
 // v.
-func (h *Harness) Tabs(name string, v plugin.Viewer) []plugin.Tab {
+func (h *Harness) Tabs(name string, v api.Viewer) []tui.Tab {
 	h.t.Helper()
 	repo, err := h.svc.Get(context.Background(), name)
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	return h.host.Tabs(context.Background(), plugin.TabContext{Repo: repo, Viewer: v})
+	return h.host.Tabs(context.Background(), tui.TabContext{Repo: repo, Viewer: v})
 }
 
 // Relabeled reports whether do has the plugin say its labels changed
-// (plugin.Host.Relabel), within a few seconds.
+// (api.Host.Relabel), within a few seconds.
 func (h *Harness) Relabeled(do func()) bool {
 	h.t.Helper()
 	wait := h.host.Relabeled(h.t.Context(), true)
@@ -225,7 +227,7 @@ func (h *Harness) Relabeled(do func()) bool {
 }
 
 // Labels is the plugin's labels of the repository named name, for v.
-func (h *Harness) Labels(name string, v plugin.Viewer) []plugin.Label {
+func (h *Harness) Labels(name string, v api.Viewer) []tui.Label {
 	h.t.Helper()
 	repo, err := h.svc.Get(context.Background(), name)
 	if err != nil {
@@ -236,7 +238,7 @@ func (h *Harness) Labels(name string, v plugin.Viewer) []plugin.Label {
 
 // Settings is the plugin's settings of the repository named name, as its
 // Manage tab has them.
-func (h *Harness) Settings(name string) []plugin.Setting {
+func (h *Harness) Settings(name string) []tui.Setting {
 	h.t.Helper()
 	repo, err := h.svc.Get(context.Background(), name)
 	if err != nil {
@@ -247,7 +249,7 @@ func (h *Harness) Settings(name string) []plugin.Setting {
 
 // Export is the item it of the repository named name, as the plugin writes
 // it raw for v (Hooks.Export).
-func (h *Harness) Export(name string, v plugin.Viewer, it plugin.Item) (string, error) {
+func (h *Harness) Export(name string, v api.Viewer, it api.Item) (string, error) {
 	h.t.Helper()
 	repo, err := h.svc.Get(context.Background(), name)
 	if err != nil {

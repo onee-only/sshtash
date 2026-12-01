@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-package plugin
+// Package api is sshtash to a plugin: the Host it is given at Start, the
+// catalog and the repositories it reads through it, and the types they
+// share with sshtash, with what its configuration holds (Path, Duration,
+// Size). It has nothing of the screen: a plugin's daemon, apart from
+// sshtash, may import it for those.
+package api
 
 import (
 	"context"
@@ -30,9 +35,9 @@ type Host interface {
 	Go(name string, fn func(ctx context.Context) error)
 	// Logger logs as the plugin.
 	Logger() *log.Logger
-	// Relabel says the plugin's labels changed (see Hooks.Labels): the
-	// index, and the repositories' screens, ask for them again. It does
-	// not wait.
+	// Relabel says the plugin's labels changed (see plugin.Hooks.Labels):
+	// the index, and the repositories' screens, ask for them again. It
+	// does not wait.
 	Relabel()
 
 	// LsRemote lists the refs rem has.
@@ -107,4 +112,29 @@ type Bucket interface {
 	// Bucket is the bucket within named name, made if there is none and
 	// this is Update; in View, a missing one is an empty bucket.
 	Bucket(name []byte) (Bucket, error)
+}
+
+// Mode is how sshtash runs.
+type Mode int
+
+const (
+	// Serve is "sshtash serve": the SSH server.
+	Serve Mode = iota
+	// Local is "sshtash local": the TUI in the local terminal. Nothing is
+	// pushed.
+	Local
+)
+
+func (m Mode) String() string {
+	if m == Local {
+		return "local"
+	}
+	return "serve"
+}
+
+// Viewer is who is looking at a screen.
+type Viewer struct {
+	// Admin is whether it is the admin: anyone else may see public
+	// repositories only, and nothing of the private ones.
+	Admin bool
 }

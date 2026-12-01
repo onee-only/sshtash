@@ -7,7 +7,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // watcher calls a plugin's Changed hook, one repository at a time, for the
@@ -16,24 +16,24 @@ import (
 // they were first told.
 type watcher struct {
 	p    *running
-	hook func(ctx context.Context, id plugin.RepoID, what plugin.Changes)
+	hook func(ctx context.Context, id api.RepoID, what api.Changes)
 
 	mu      sync.Mutex
-	pending map[plugin.RepoID]plugin.Changes
-	order   []plugin.RepoID
+	pending map[api.RepoID]api.Changes
+	order   []api.RepoID
 	busy    bool          // something is pending, or being called
 	idle    chan struct{} // closed while not busy
 	wake    chan struct{}
 }
 
-func newWatcher(p *running, hook func(context.Context, plugin.RepoID, plugin.Changes)) *watcher {
+func newWatcher(p *running, hook func(context.Context, api.RepoID, api.Changes)) *watcher {
 	idle := make(chan struct{})
 	close(idle)
-	return &watcher{p: p, hook: hook, pending: map[plugin.RepoID]plugin.Changes{}, idle: idle, wake: make(chan struct{}, 1)}
+	return &watcher{p: p, hook: hook, pending: map[api.RepoID]api.Changes{}, idle: idle, wake: make(chan struct{}, 1)}
 }
 
 // add has the hook called for id, of what changed. It does not wait.
-func (w *watcher) add(id plugin.RepoID, what plugin.Changes) {
+func (w *watcher) add(id api.RepoID, what api.Changes) {
 	w.mu.Lock()
 	if was, ok := w.pending[id]; ok {
 		w.pending[id] = was | what

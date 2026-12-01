@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/onee-only/sshtash/plugin"
+	pluginapi "github.com/onee-only/sshtash/plugin/api"
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
 	"github.com/onee-only/sshtash/plugin/mail/internal/patch"
 )
@@ -26,7 +26,7 @@ const maxFile = 8 << 20
 
 // target is the branch a series is shown against, and why.
 type target struct {
-	Branch plugin.Ref
+	Branch pluginapi.Ref
 	Why    string
 	// Behind is how many commits the branch has had since the series'
 	// base, -1 if that is not known.
@@ -37,7 +37,7 @@ type target struct {
 // names ([PATCH feature/x]); else the one its base-commit is on, the
 // default branch first; else the default branch. behind is how many
 // commits a branch has had since v's base, -1 if that is not known.
-func chooseTarget(ctx context.Context, r plugin.Reader, v api.Version, behind func(plugin.Ref) int) (target, []plugin.Ref, error) {
+func chooseTarget(ctx context.Context, r pluginapi.Reader, v api.Version, behind func(pluginapi.Ref) int) (target, []pluginapi.Ref, error) {
 	branches, err := r.Branches(ctx)
 	if err != nil {
 		return target{}, nil, err
@@ -46,7 +46,7 @@ func chooseTarget(ctx context.Context, r plugin.Reader, v api.Version, behind fu
 		return target{}, nil, errors.New("the repository has no branches")
 	}
 	for _, tag := range v.Tags {
-		if i := slices.IndexFunc(branches, func(b plugin.Ref) bool { return b.Name == tag }); i >= 0 {
+		if i := slices.IndexFunc(branches, func(b pluginapi.Ref) bool { return b.Name == tag }); i >= 0 {
 			t := target{Branch: branches[i], Why: "its subject names it", Behind: -1}
 			t.Behind = behind(t.Branch)
 			return t, branches, nil
@@ -54,7 +54,7 @@ func chooseTarget(ctx context.Context, r plugin.Reader, v api.Version, behind fu
 	}
 	order := slices.Clone(branches)
 	if head, err := r.HeadRef(ctx); err == nil {
-		if i := slices.IndexFunc(order, func(b plugin.Ref) bool { return b.Full == head.Full }); i > 0 {
+		if i := slices.IndexFunc(order, func(b pluginapi.Ref) bool { return b.Full == head.Full }); i > 0 {
 			order[0], order[i] = order[i], order[0]
 		}
 	}
@@ -81,14 +81,14 @@ type behinds struct {
 }
 
 type behindKey struct {
-	repo      plugin.RepoID
+	repo      pluginapi.RepoID
 	tip, base string
 }
 
 // of is how many commits b, of the repository repo read with r, has had
 // since base, -1 if base is not among the last baseWalk of its history,
 // or that could not be read.
-func (c *behinds) of(ctx context.Context, repo plugin.RepoID, r plugin.Reader, b plugin.Ref, base string) int {
+func (c *behinds) of(ctx context.Context, repo pluginapi.RepoID, r pluginapi.Reader, b pluginapi.Ref, base string) int {
 	if base == "" {
 		return -1
 	}
@@ -114,7 +114,7 @@ func (c *behinds) of(ctx context.Context, repo plugin.RepoID, r plugin.Reader, b
 
 // walkBehind is how many commits the history of tip has before base, -1
 // if base is not among its last baseWalk.
-func walkBehind(ctx context.Context, r plugin.Reader, tip, base string) (int, error) {
+func walkBehind(ctx context.Context, r pluginapi.Reader, tip, base string) (int, error) {
 	it, err := r.Log(ctx, tip)
 	if err != nil {
 		return 0, err
@@ -140,13 +140,13 @@ func walkBehind(ctx context.Context, r plugin.Reader, tip, base string) (int, er
 
 // treeSource is the tree of a commit, for a series to apply to.
 type treeSource struct {
-	r    plugin.Reader
+	r    pluginapi.Reader
 	rev  string
-	dirs map[string][]plugin.TreeEntry
+	dirs map[string][]pluginapi.TreeEntry
 }
 
-func newTreeSource(r plugin.Reader, rev string) *treeSource {
-	return &treeSource{r: r, rev: rev, dirs: map[string][]plugin.TreeEntry{}}
+func newTreeSource(r pluginapi.Reader, rev string) *treeSource {
+	return &treeSource{r: r, rev: rev, dirs: map[string][]pluginapi.TreeEntry{}}
 }
 
 var _ patch.Source = (*treeSource)(nil)
@@ -161,25 +161,25 @@ func (s *treeSource) File(ctx context.Context, p string) ([]byte, bool, error) {
 		var err error
 		entries, err = s.r.Tree(ctx, s.rev, dir)
 		switch {
-		case errors.Is(err, plugin.ErrPathNotFound):
+		case errors.Is(err, pluginapi.ErrPathNotFound):
 			entries = nil
 		case err != nil:
 			return nil, false, err
 		}
 		s.dirs[dir] = entries
 	}
-	i := slices.IndexFunc(entries, func(e plugin.TreeEntry) bool { return e.Name == path.Base(p) })
+	i := slices.IndexFunc(entries, func(e pluginapi.TreeEntry) bool { return e.Name == path.Base(p) })
 	if i < 0 {
 		return nil, false, nil
 	}
 	switch e := entries[i]; e.Kind {
-	case plugin.EntryDir:
+	case pluginapi.EntryDir:
 		return nil, false, fmt.Errorf("%s is a directory", p)
-	case plugin.EntrySubmodule:
+	case pluginapi.EntrySubmodule:
 		return nil, false, fmt.Errorf("%s is a submodule", p)
 	default:
 		data, err := s.r.Blob(ctx, e.Hash, maxFile)
-		if errors.Is(err, plugin.ErrTooLarge) {
+		if errors.Is(err, pluginapi.ErrTooLarge) {
 			return nil, false, fmt.Errorf("%s is too large to apply to", p)
 		}
 		return data, err == nil, err

@@ -25,8 +25,10 @@ import (
 	"time"
 
 	"github.com/onee-only/sshtash/plugin"
+	pluginapi "github.com/onee-only/sshtash/plugin/api"
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
 	"github.com/onee-only/sshtash/plugin/remote"
+	"github.com/onee-only/sshtash/plugin/tui"
 )
 
 // Name is the plugin's.
@@ -37,9 +39,9 @@ type Config struct {
 	// Endpoint is where sshtash-mail answers: its socket.
 	Endpoint string `toml:"endpoint"`
 	// Timeout is how long the daemon is given to answer.
-	Timeout plugin.Duration `toml:"timeout"`
+	Timeout pluginapi.Duration `toml:"timeout"`
 	// MaxSeries is how large a series' patches may be, to show.
-	MaxSeries plugin.Size `toml:"max_series"`
+	MaxSeries pluginapi.Size `toml:"max_series"`
 }
 
 // Validate checks the configuration.
@@ -61,7 +63,7 @@ func (c *Config) Validate() error {
 // Mail is the plugin.
 type Mail struct {
 	conf   Config
-	host   plugin.Host
+	host   pluginapi.Host
 	client *remote.Client // what is small
 	big    *remote.Client // a series' patches
 
@@ -69,16 +71,16 @@ type Mail struct {
 
 	mu     sync.Mutex
 	domain string
-	counts map[plugin.RepoID]api.Counts
+	counts map[pluginapi.RepoID]api.Counts
 	// accepts is what each public repository takes by mail.
-	accepts map[plugin.RepoID]api.Accepts
+	accepts map[pluginapi.RepoID]api.Accepts
 	// changes tells each repository's tabs of its events, to read again.
-	changes map[plugin.RepoID]*plugin.Signal
+	changes map[pluginapi.RepoID]*tui.Signal
 	// events counts the events followed, and told is each repository's
 	// count as its last event was: newer counts than a list of them asked
 	// for before it answers.
 	events uint64
-	told   map[plugin.RepoID]uint64
+	told   map[pluginapi.RepoID]uint64
 
 	behinds behinds // how far branches are past series' bases
 	up      bool    // the daemon answered last
@@ -86,7 +88,7 @@ type Mail struct {
 
 // New is the plugin, configured as defaults.
 func New() plugin.Plugin {
-	return &Mail{conf: Config{Timeout: plugin.Duration(10 * time.Second), MaxSeries: 32 << 20}}
+	return &Mail{conf: Config{Timeout: pluginapi.Duration(10 * time.Second), MaxSeries: 32 << 20}}
 }
 
 func (m *Mail) Config() any { return &m.conf }
@@ -104,7 +106,7 @@ type kept struct {
 	Accepts api.Accepts `json:"accepts,omitempty"`
 }
 
-func (m *Mail) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
+func (m *Mail) Start(_ context.Context, h pluginapi.Host) (plugin.Hooks, error) {
 	var err error
 	timeout := remote.WithTimeout(time.Duration(m.conf.Timeout))
 	if m.client, err = remote.Dial(m.conf.Endpoint, timeout); err != nil {
@@ -114,9 +116,9 @@ func (m *Mail) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 		return plugin.Hooks{}, err
 	}
 	m.host, m.sync = h, make(chan struct{}, 1)
-	m.counts, m.changes, m.told = map[plugin.RepoID]api.Counts{}, map[plugin.RepoID]*plugin.Signal{}, map[plugin.RepoID]uint64{}
-	m.accepts = map[plugin.RepoID]api.Accepts{}
-	err = h.KV().View(func(b plugin.Bucket) error {
+	m.counts, m.changes, m.told = map[pluginapi.RepoID]api.Counts{}, map[pluginapi.RepoID]*tui.Signal{}, map[pluginapi.RepoID]uint64{}
+	m.accepts = map[pluginapi.RepoID]api.Accepts{}
+	err = h.KV().View(func(b pluginapi.Bucket) error {
 		m.domain = string(b.Get(keyDomain))
 		cb, err := b.Bucket(bucketCounts)
 		if err != nil {
@@ -141,7 +143,7 @@ func (m *Mail) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 // export writes the thread it of repo, as v may see it, to w as an mbox
 // (see api.PathMbox): its patches alone, as git am takes them, if it asks
 // for them. A thread there is not is not the plugin's.
-func (m *Mail) export(ctx context.Context, repo plugin.Repo, v plugin.Viewer, it plugin.Item, w io.Writer) error {
+func (m *Mail) export(ctx context.Context, repo pluginapi.Repo, v pluginapi.Viewer, it pluginapi.Item, w io.Writer) error {
 	if repo.Private {
 		return plugin.ErrNotMine // mailed nothing
 	}
@@ -171,8 +173,8 @@ func (m *Mail) export(ctx context.Context, repo plugin.Repo, v plugin.Viewer, it
 // changed is told a repository changed: if the catalog's, the daemon is
 // told the repositories again (made, renamed, deleted or made private);
 // what is pushed is not the daemon's.
-func (m *Mail) changed(_ context.Context, _ plugin.RepoID, what plugin.Changes) {
-	if !what.Has(plugin.ChangedCatalog) {
+func (m *Mail) changed(_ context.Context, _ pluginapi.RepoID, what pluginapi.Changes) {
+	if !what.Has(pluginapi.ChangedCatalog) {
 		return
 	}
 	select {
@@ -266,7 +268,7 @@ func (m *Mail) putRepos(ctx context.Context) error {
 	if !same {
 		m.host.Relabel()
 	}
-	return m.host.KV().Update(func(b plugin.Bucket) error {
+	return m.host.KV().Update(func(b pluginapi.Bucket) error {
 		if err := b.Put(keyDomain, []byte(out.Domain)); err != nil {
 			return err
 		}
@@ -299,8 +301,8 @@ func (m *Mail) putRepos(ctx context.Context) error {
 }
 
 // kept is what the KV is to keep of each repository; m.mu is held.
-func (m *Mail) kept() map[plugin.RepoID]kept {
-	out := make(map[plugin.RepoID]kept, len(m.counts))
+func (m *Mail) kept() map[pluginapi.RepoID]kept {
+	out := make(map[pluginapi.RepoID]kept, len(m.counts))
 	for id, c := range m.counts {
 		out[id] = kept{Counts: c, Accepts: m.accepts[id]}
 	}
@@ -310,8 +312,8 @@ func (m *Mail) kept() map[plugin.RepoID]kept {
 // newer is the counts listed, asked for as the asked'th event was
 // followed, but for those of a repository whose event since, as told
 // says, has: as now has them.
-func newer(listed, now map[plugin.RepoID]api.Counts, told map[plugin.RepoID]uint64, asked uint64) map[plugin.RepoID]api.Counts {
-	out := make(map[plugin.RepoID]api.Counts, len(listed))
+func newer(listed, now map[pluginapi.RepoID]api.Counts, told map[pluginapi.RepoID]uint64, asked uint64) map[pluginapi.RepoID]api.Counts {
+	out := make(map[pluginapi.RepoID]api.Counts, len(listed))
 	for id, c := range listed {
 		if told[id] > asked {
 			c = now[id]
@@ -336,7 +338,7 @@ func (m *Mail) follow(ctx context.Context) error {
 		m.mu.Unlock()
 		m.signal(ev.Repo).Notify()
 		m.host.Relabel()
-		err := m.host.KV().Update(func(b plugin.Bucket) error {
+		err := m.host.KV().Update(func(b pluginapi.Bucket) error {
 			cb, err := b.Bucket(bucketCounts)
 			if err != nil {
 				return err
@@ -359,12 +361,12 @@ func decodeEvent(raw []byte) (api.Event, bool) {
 }
 
 // signal is what tells the repository id's tabs it changed.
-func (m *Mail) signal(id plugin.RepoID) *plugin.Signal {
+func (m *Mail) signal(id pluginapi.RepoID) *tui.Signal {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s, ok := m.changes[id]
 	if !ok {
-		s = &plugin.Signal{}
+		s = &tui.Signal{}
 		m.changes[id] = s
 	}
 	return s
@@ -384,10 +386,10 @@ func (m *Mail) address(name string) string {
 // labels tags each public repository with its open issues and patches,
 // and the admin's with what they have not read; and notes where it is
 // mailed, if it takes anything new.
-func (m *Mail) labels(_ context.Context, repos []plugin.Repo, v plugin.Viewer) map[plugin.RepoID]plugin.Label {
+func (m *Mail) labels(_ context.Context, repos []pluginapi.Repo, v pluginapi.Viewer) map[pluginapi.RepoID]tui.Label {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := map[plugin.RepoID]plugin.Label{}
+	out := map[pluginapi.RepoID]tui.Label{}
 	for _, r := range repos {
 		if r.Private {
 			continue
@@ -403,11 +405,11 @@ func (m *Mail) labels(_ context.Context, repos []plugin.Repo, v plugin.Viewer) m
 		if v.Admin && c.Unread > 0 {
 			parts = append(parts, fmt.Sprintf("%d new", c.Unread))
 		}
-		l := plugin.Label{Tag: strings.Join(parts, ", ")}
+		l := tui.Label{Tag: strings.Join(parts, ", ")}
 		if what := takes(m.accepts[r.Path]); m.domain != "" && what != "" {
 			l.Note = what + " by mail: " + r.Name + "@" + m.domain
 		}
-		if l != (plugin.Label{}) {
+		if l != (tui.Label{}) {
 			out[r.Path] = l
 		}
 	}
@@ -437,7 +439,7 @@ func takes(a api.Accepts) string {
 }
 
 // accepted is what the repository id takes by mail, as last told.
-func (m *Mail) accepted(id plugin.RepoID) api.Accepts {
+func (m *Mail) accepted(id pluginapi.RepoID) api.Accepts {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.accepts[id].OrNone()
@@ -445,7 +447,7 @@ func (m *Mail) accepted(id plugin.RepoID) api.Accepts {
 
 // choices are what a repository may take by mail, as the Manage tab
 // switches between them.
-var choices = []plugin.Choice{
+var choices = []tui.Choice{
 	{Value: string(api.AcceptsNone), Name: "Closed", Note: "Nothing new is taken by mail: replies to its issues and patches still are."},
 	{Value: string(api.AcceptsIssues), Name: "Issues only", Note: "Issues are taken by mail, patches refused; replies always are."},
 	{Value: string(api.AcceptsAll), Name: "Issues and patches", Note: "Issues and patches are taken by mail."},
@@ -453,9 +455,9 @@ var choices = []plugin.Choice{
 
 // settings is what repo takes by mail, read from the daemon and set
 // there: while it is public, mail that it does not take is refused.
-func (m *Mail) settings(_ context.Context, repo plugin.Repo) []plugin.Setting {
+func (m *Mail) settings(_ context.Context, repo pluginapi.Repo) []tui.Setting {
 	id := repo.Path
-	return []plugin.Setting{{
+	return []tui.Setting{{
 		Name:    "Mail",
 		Choices: choices,
 		Get: func(ctx context.Context) (string, error) {
@@ -480,7 +482,7 @@ func (m *Mail) settings(_ context.Context, repo plugin.Repo) []plugin.Setting {
 
 // setAccepts keeps what the repository id takes, as the daemon says, and
 // relabels if it changed.
-func (m *Mail) setAccepts(id plugin.RepoID, a api.Accepts) {
+func (m *Mail) setAccepts(id pluginapi.RepoID, a api.Accepts) {
 	m.mu.Lock()
 	was, known := m.accepts[id]
 	m.accepts[id] = a
@@ -490,7 +492,7 @@ func (m *Mail) setAccepts(id plugin.RepoID, a api.Accepts) {
 		return
 	}
 	m.host.Relabel()
-	err := m.host.KV().Update(func(b plugin.Bucket) error {
+	err := m.host.KV().Update(func(b pluginapi.Bucket) error {
 		cb, err := b.Bucket(bucketCounts)
 		if err != nil {
 			return err

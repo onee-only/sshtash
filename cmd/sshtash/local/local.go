@@ -21,6 +21,7 @@ import (
 	"github.com/onee-only/sshtash/internal/pluginhost"
 	"github.com/onee-only/sshtash/internal/repos"
 	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // NewCmd returns the "local" subcommand.
@@ -54,7 +55,7 @@ func NewCmd() *cobra.Command {
 			}
 
 			plugins, err := pluginhost.New(plugin.Registered(), pluginhost.Options{
-				Mode: plugin.Local, Tables: cfg.Plugins, ConfigDir: conf.Dir(cmd),
+				Mode: api.Local, Tables: cfg.Plugins, ConfigDir: conf.Dir(cmd),
 				Repos: svc, Pool: pool, DB: st.DB, Data: cfg.Storage.Data,
 				// The TUI has the terminal: the plugins' logs would draw
 				// over it.

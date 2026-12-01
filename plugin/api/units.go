@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-package plugin
+package api
 
 import (
 	"fmt"
@@ -59,3 +59,8 @@ func (s *Size) UnmarshalText(b []byte) error {
 
 // MarshalText writes a Size, in bytes.
 func (s Size) MarshalText() ([]byte, error) { return []byte(strconv.FormatInt(int64(s), 10)), nil }
+
+// Path is a path in a plugin's configuration. Relative, it is taken as
+// relative to the configuration file's directory, as the paths in the rest
+// of the configuration are.
+type Path string

@@ -11,12 +11,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/tui"
 )
 
 // setting is a plugin's setting, as the tab has it.
 type setting struct {
-	plugin.Setting
+	tui.Setting
 	read   bool   // Get answered with one of its choices
 	value  int    // the choice it is, read or saved
 	chosen int    // the choice switched to, while choosing
@@ -49,7 +49,7 @@ type settingSaved struct {
 
 // WithSettings shows the plugins' settings, after the repository's: read
 // as Init runs, and switched between and saved on s.
-func (m Model) WithSettings(settings []plugin.Setting) Model {
+func (m Model) WithSettings(settings []tui.Setting) Model {
 	m.settings = m.settings[:0:0]
 	for _, st := range settings {
 		m.settings = append(m.settings, setting{Setting: st})
@@ -77,7 +77,7 @@ func (m Model) settingRead(msg settingReadMsg) Model {
 	}
 	m.settings = slices.Clone(m.settings)
 	st := &m.settings[msg.i]
-	switch i := slices.IndexFunc(st.Choices, func(c plugin.Choice) bool { return c.Value == msg.value }); {
+	switch i := slices.IndexFunc(st.Choices, func(c tui.Choice) bool { return c.Value == msg.value }); {
 	case msg.err != nil:
 		st.err = "Could not read it: " + message(msg.err)
 	case i < 0:
@@ -147,7 +147,7 @@ func (m Model) chooseKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 // saveSettings saves the settings switched, one after another; none
 // switched, it leaves.
 func (m Model) saveSettings() (Model, tea.Cmd) {
-	changed := map[int]plugin.Setting{}
+	changed := map[int]tui.Setting{}
 	chosen := map[int]int{}
 	for i, st := range m.settings {
 		if st.read && st.chosen != st.value {

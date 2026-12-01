@@ -34,7 +34,8 @@ import (
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/plugin/tui"
 )
 
 // Options configures a Server.
@@ -94,16 +95,16 @@ type Plugins interface {
 	// Changed tells them what of the repository id may have changed.
 	Changed(id string, what repos.Changes)
 	// Tabs are their tabs on a repository's screen.
-	Tabs(ctx context.Context, tc plugin.TabContext) []plugin.Tab
+	Tabs(ctx context.Context, tc tui.TabContext) []tui.Tab
 	// Labels are their labels of repositories, by Path.
-	Labels(ctx context.Context, repos []metadata.Repo, v plugin.Viewer) map[string][]plugin.Label
+	Labels(ctx context.Context, repos []metadata.Repo, v api.Viewer) map[string][]tui.Label
 	// Settings are their settings of a repository, on its Manage tab.
-	Settings(ctx context.Context, repo metadata.Repo) []plugin.Setting
+	Settings(ctx context.Context, repo metadata.Repo) []tui.Setting
 	// Relabeled waits for them to say their labels changed.
 	Relabeled(ctx context.Context, msg tea.Msg) tea.Cmd
 	// Export writes an item of theirs as it is, or returns
 	// plugin.ErrNotMine.
-	Export(ctx context.Context, repo metadata.Repo, v plugin.Viewer, it plugin.Item, w io.Writer) error
+	Export(ctx context.Context, repo metadata.Repo, v api.Viewer, it api.Item, w io.Writer) error
 }
 
 // Server is an SSH server for the TUI and git fetches.

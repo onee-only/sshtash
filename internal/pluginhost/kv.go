@@ -9,7 +9,7 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // bucketPlugins is the bucket the plugins' own are in, one for each, by
@@ -22,7 +22,7 @@ type kv struct {
 	name []byte
 }
 
-func (s kv) View(fn func(plugin.Bucket) error) error {
+func (s kv) View(fn func(api.Bucket) error) error {
 	return s.db.View(func(tx *bolt.Tx) error {
 		var b *bolt.Bucket
 		if all := tx.Bucket(bucketPlugins); all != nil {
@@ -32,7 +32,7 @@ func (s kv) View(fn func(plugin.Bucket) error) error {
 	})
 }
 
-func (s kv) Update(fn func(plugin.Bucket) error) error {
+func (s kv) Update(fn func(api.Bucket) error) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		all, err := tx.CreateBucketIfNotExists(bucketPlugins)
 		if err != nil {
@@ -49,7 +49,7 @@ func (s kv) Update(fn func(plugin.Bucket) error) error {
 // errReadOnly is what changing a bucket in View is.
 var errReadOnly = errors.New("plugin: the bucket is read in View: change it in Update")
 
-// bucket is a plugin.Bucket over a bbolt one: nil, in View, for one not
+// bucket is a api.Bucket over a bbolt one: nil, in View, for one not
 // made yet, which is empty.
 type bucket struct {
 	b        *bolt.Bucket
@@ -93,7 +93,7 @@ func (b bucket) ForEach(prefix []byte, fn func(key, value []byte) error) error {
 	return nil
 }
 
-func (b bucket) Bucket(name []byte) (plugin.Bucket, error) {
+func (b bucket) Bucket(name []byte) (api.Bucket, error) {
 	switch {
 	case b.writable:
 		child, err := b.b.CreateBucketIfNotExists(name)

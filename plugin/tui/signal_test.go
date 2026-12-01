@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-package plugin_test
+package tui_test
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/tui"
 )
 
 // replied is what cmd replies, run in a goroutine of its own, within d.
@@ -29,7 +29,7 @@ func replied(cmd tea.Cmd, d time.Duration) (tea.Msg, bool) {
 // even before its command runs, and not of one before it; and replies
 // nothing once its context is done.
 func TestSignal(t *testing.T) {
-	var s plugin.Signal
+	var s tui.Signal
 	s.Notify() // none waits: no one is told
 	early := s.Wait(t.Context(), "changed")
 	if _, ok := replied(early, 20*time.Millisecond); ok {

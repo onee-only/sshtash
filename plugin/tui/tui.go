@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-package plugin
+// Package tui is a plugin's part of the screen: its tabs on a repository's
+// screen, what it labels repositories with and sets of them on the Manage
+// tab, and the screen's own diff, for its tabs to show.
+package tui
 
 import (
 	"context"
@@ -10,23 +13,17 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // TabContext is what a repository's screen tells the tabs it makes.
 type TabContext struct {
 	// Repo is the repository the screen shows.
-	Repo Repo
+	Repo api.Repo
 	// Viewer is who is looking.
-	Viewer Viewer
+	Viewer api.Viewer
 	// Theme is the screen's styles, for a tab to look of a piece with it.
 	Theme Theme
-}
-
-// Viewer is who is looking at a screen.
-type Viewer struct {
-	// Admin is whether it is the admin: anyone else may see public
-	// repositories only, and nothing of the private ones.
-	Admin bool
 }
 
 // Theme is the styles of a repository's screen.
@@ -98,20 +95,20 @@ type Nester interface {
 	Nested() bool
 }
 
-// Linker is a Tab with items an address names (see Item), which it can
-// open: "ssh -t host repo:3" opens the repository's screen, and on it the
-// tab whose item 3 is.
+// Linker is a Tab with items an address names (see api.Item), which it
+// can open: "ssh -t host repo:3" opens the repository's screen, and on it
+// the tab whose item 3 is.
 type Linker interface {
 	Tab
 	// Goto has the tab open it, if it is the tab's: ok, the tab finds out,
 	// and a command of it replies GotoMsg once it knows, which the screen
 	// is told, not the tab; else the tab is unchanged, and has nothing to
 	// reply. Every Linker of the screen is asked, as it opens.
-	Goto(it Item) (t Tab, cmd tea.Cmd, ok bool)
+	Goto(it api.Item) (t Tab, cmd tea.Cmd, ok bool)
 	// Link is the item the tab shows, as an address names it raw (with
 	// Patch, if what it shows has patches to apply); the zero Item for
 	// none.
-	Link() Item
+	Link() api.Item
 }
 
 // GotoMsg is what a Linker replies to Goto: Found, the item is the tab's,
@@ -124,7 +121,7 @@ type RevMsg struct{ Commit string }
 
 // RenamedMsg tells the tabs the repository was saved, renamed perhaps: Repo
 // is it as it is now. Its Path does not change; its Name and the rest may.
-type RenamedMsg struct{ Repo Repo }
+type RenamedMsg struct{ Repo api.Repo }
 
 // Label is what a plugin says of a repository, where it is shown: Tag, a
 // word, by its name in the index, as "(mirror)"; Note by its name on its

@@ -18,6 +18,8 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/plugin/tui"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 	"github.com/onee-only/sshtash/tests/utils/gitserver"
@@ -29,15 +31,15 @@ import (
 type remote struct {
 	*gitserver.Server
 	URL  string
-	CA   string      // a file of the certificate that trusts it
-	auth plugin.Auth // nil for none
+	CA   string   // a file of the certificate that trusts it
+	auth api.Auth // nil for none
 }
 
 func serve(t *testing.T, fixture func(billy.Filesystem, string) *git_util.Builder, user, password string) *remote {
 	t.Helper()
 	r := &remote{Server: gitserver.New(t, fixture)}
 	if user != "" {
-		r.auth = plugin.HTTPBasic(user, password)
+		r.auth = api.HTTPBasic(user, password)
 	}
 	var ca []byte
 	r.URL, ca = r.HTTPS(t, user, password)
@@ -49,9 +51,9 @@ func serve(t *testing.T, fixture func(billy.Filesystem, string) *git_util.Builde
 }
 
 // refs is the branches and tags at the remote, as host lists them.
-func (r *remote) refs(t *testing.T, host plugin.Host) map[string]string {
+func (r *remote) refs(t *testing.T, host api.Host) map[string]string {
 	t.Helper()
-	listed, err := host.LsRemote(t.Context(), plugin.Remote{URL: r.URL, CABundle: must(os.ReadFile(r.CA)), Auth: r.auth})
+	listed, err := host.LsRemote(t.Context(), api.Remote{URL: r.URL, CABundle: must(os.ReadFile(r.CA)), Auth: r.auth})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +71,7 @@ func isBranchOrTag(name string) bool {
 }
 
 // local is the branches and tags of the repository id.
-func local(t *testing.T, host plugin.Host, id plugin.RepoID) map[string]string {
+func local(t *testing.T, host api.Host, id api.RepoID) map[string]string {
 	t.Helper()
 	r, err := host.Open(t.Context(), id)
 	if err != nil {
@@ -107,7 +109,7 @@ func same(a, b map[string]string) bool {
 }
 
 // started runs the plugin over h, with table, and returns it and its Host.
-func started(t *testing.T, h *plugin_util.Harness, table map[string]any) (*Mirror, plugin.Host) {
+func started(t *testing.T, h *plugin_util.Harness, table map[string]any) (*Mirror, api.Host) {
 	t.Helper()
 	m := New().(*Mirror)
 	m.tick = time.Hour // due is called by the tests
@@ -159,7 +161,7 @@ func TestPull(t *testing.T) {
 	if st.failing() || st.LastOK.IsZero() || st.NextTry.Before(st.LastOK.Add(59*time.Minute)) {
 		t.Errorf("state %+v", st)
 	}
-	if err := h.PreReceive("mirror", plugin.RefUpdate{Name: "refs/heads/x"}); err == nil || !strings.Contains(err.Error(), "is a mirror of "+up.URL) {
+	if err := h.PreReceive("mirror", api.RefUpdate{Name: "refs/heads/x"}); err == nil || !strings.Contains(err.Error(), "is a mirror of "+up.URL) {
 		t.Errorf("a push to the mirror: %v", err)
 	}
 
@@ -267,12 +269,12 @@ func TestConfig(t *testing.T) {
 	open := filepath.Join(t.TempDir(), "open")
 	_ = os.WriteFile(open, []byte("x"), 0o644)
 	for says, c := range map[string]Credential{
-		"hosts is empty":       {Username: "u", PasswordFile: plugin.Path(pw)},
+		"hosts is empty":       {Username: "u", PasswordFile: api.Path(pw)},
 		"either password_file": {Hosts: []string{"h"}},
 		"username is for":      {Hosts: []string{"h"}, Username: "u", SSHKey: "k"},
-		"needs a username":     {Hosts: []string{"h"}, PasswordFile: plugin.Path(pw)},
+		"needs a username":     {Hosts: []string{"h"}, PasswordFile: api.Path(pw)},
 		"not a host name":      {Hosts: []string{"h/x"}, SSHKey: "k"},
-		"read by others":       {Hosts: []string{"h"}, Username: "u", PasswordFile: plugin.Path(open)},
+		"read by others":       {Hosts: []string{"h"}, Username: "u", PasswordFile: api.Path(open)},
 	} {
 		conf := defaults()
 		conf.Credentials = map[string]Credential{"c": c}
@@ -281,7 +283,7 @@ func TestConfig(t *testing.T) {
 		}
 	}
 	conf := defaults()
-	conf.Interval = plugin.Duration(time.Minute)
+	conf.Interval = api.Duration(time.Minute)
 	if err := conf.Validate(); err == nil {
 		t.Error("an interval of a minute")
 	}
@@ -296,10 +298,10 @@ func TestTabAddPush(t *testing.T) {
 	up := serve(t, git_util.Tagged, "u", "p")
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", plugin_util.Linear)
-	h.SetMode(plugin.Local) // the tab alone: nothing syncs
+	h.SetMode(api.Local) // the tab alone: nothing syncs
 	m, _ := started(t, h, pushTable(t, up))
 
-	tabs := h.Tabs("proj", plugin.Viewer{Admin: true})
+	tabs := h.Tabs("proj", api.Viewer{Admin: true})
 	if len(tabs) != 1 || tabs[0].Title() != "Mirror" {
 		t.Fatalf("tabs %v", tabs)
 	}
@@ -345,13 +347,13 @@ func TestTabPullConfirm(t *testing.T) {
 	up := serve(t, git_util.Branched, "", "")
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", plugin_util.Linear)
-	h.SetMode(plugin.Local)
+	h.SetMode(api.Local)
 	m, _ := started(t, h, map[string]any{"ca_files": []any{up.CA}})
 
-	if tabs := h.Tabs("proj", plugin.Viewer{}); len(tabs) != 0 {
+	if tabs := h.Tabs("proj", api.Viewer{}); len(tabs) != 0 {
 		t.Errorf("a repository that is no mirror shows anyone a tab: %v", tabs)
 	}
-	tab := drive.Press(h.Tabs("proj", plugin.Viewer{Admin: true})[0].SetSize(100, 30), "m")
+	tab := drive.Press(h.Tabs("proj", api.Viewer{Admin: true})[0].SetSize(100, 30), "m")
 	tab = drive.Send(tab, tea.PasteMsg{Content: up.URL})
 	tab = drive.Press(tab, "enter")
 	if !strings.Contains(tab.View(), "Type its name, proj, to confirm") {
@@ -361,7 +363,7 @@ func TestTabPullConfirm(t *testing.T) {
 	if must(m.store.mirrors(repo.Path)).Pull != nil {
 		t.Fatal("saved without the name")
 	}
-	if labels := h.Labels("proj", plugin.Viewer{}); len(labels) != 0 {
+	if labels := h.Labels("proj", api.Viewer{}); len(labels) != 0 {
 		t.Errorf("labels of no mirror: %v", labels)
 	}
 	tab = drive.Press(tab, "backspace")
@@ -372,11 +374,11 @@ func TestTabPullConfirm(t *testing.T) {
 	if ms := must(m.store.mirrors(repo.Path)); ms.Pull == nil || ms.Pull.URL != up.URL || tab.Typing() {
 		t.Fatalf("not saved: %+v\n%s", ms.Pull, tab.View())
 	}
-	if tabs := h.Tabs("proj", plugin.Viewer{}); len(tabs) != 0 {
+	if tabs := h.Tabs("proj", api.Viewer{}); len(tabs) != 0 {
 		t.Errorf("anyone has a tab: %v", tabs)
 	}
-	want := plugin.Label{Tag: "mirror", Note: "Mirror of " + up.URL}
-	if labels := h.Labels("proj", plugin.Viewer{}); len(labels) != 1 || labels[0] != want {
+	want := tui.Label{Tag: "mirror", Note: "Mirror of " + up.URL}
+	if labels := h.Labels("proj", api.Viewer{}); len(labels) != 1 || labels[0] != want {
 		t.Errorf("labels %v, want %v", labels, want)
 	}
 }
@@ -388,10 +390,10 @@ func TestLabelsHideCredentialed(t *testing.T) {
 	repo := h.AddRepo("proj", nil)
 	m, _ := started(t, h, nil)
 	_ = m.store.setPull(repo.Path, Pull{URL: "https://example.com/private.git", Credential: "tok"})
-	if l := h.Labels("proj", plugin.Viewer{}); len(l) != 1 || l[0] != (plugin.Label{Tag: "mirror", Note: "Mirror"}) {
+	if l := h.Labels("proj", api.Viewer{}); len(l) != 1 || l[0] != (tui.Label{Tag: "mirror", Note: "Mirror"}) {
 		t.Errorf("anyone's: %v", l)
 	}
-	if l := h.Labels("proj", plugin.Viewer{Admin: true}); len(l) != 1 || l[0].Note != "Mirror of https://example.com/private.git" {
+	if l := h.Labels("proj", api.Viewer{Admin: true}); len(l) != 1 || l[0].Note != "Mirror of https://example.com/private.git" {
 		t.Errorf("the admin's: %v", l)
 	}
 }
@@ -400,13 +402,13 @@ func TestLabelsHideCredentialed(t *testing.T) {
 // selected, saying what is above and below.
 func TestTabScrolls(t *testing.T) {
 	h := plugin_util.New(t)
-	h.SetMode(plugin.Local)
+	h.SetMode(api.Local)
 	repo := h.AddRepo("proj", nil)
 	m, _ := started(t, h, nil)
 	for i := range 10 {
 		_, _ = m.store.addPush(repo.Path, Push{URL: fmt.Sprintf("https://example.com/%d.git", i)}, time.Now().Add(time.Duration(i)))
 	}
-	tab := h.Tabs("proj", plugin.Viewer{Admin: true})[0].SetSize(80, 8)
+	tab := h.Tabs("proj", api.Viewer{Admin: true})[0].SetSize(80, 8)
 	view := func() string { return ansi.Strip(tab.View()) }
 	if v := view(); strings.Count(v, "\n") >= 8 || !strings.Contains(v, "Mirror of") || !strings.Contains(v, "more") {
 		t.Errorf("the top:\n%s", v)
@@ -460,9 +462,9 @@ func TestSSH(t *testing.T) {
 	if st := must(m.store.state(j)); st.failing() {
 		t.Fatalf("trusted, still: %+v", st)
 	}
-	rem := plugin.Remote{URL: "ssh://git@" + addr + gitserver.Path}
+	rem := api.Remote{URL: "ssh://git@" + addr + gitserver.Path}
 	raw, _ := os.ReadFile(key)
-	rem.Auth, _ = plugin.SSHKey(raw, string(m.conf.KnownHosts))
+	rem.Auth, _ = api.SSHKey(raw, string(m.conf.KnownHosts))
 	listed, err := host.LsRemote(t.Context(), rem)
 	if err != nil {
 		t.Fatal(err)
@@ -486,9 +488,9 @@ func TestTabRefusesUnanswered(t *testing.T) {
 		up := serve(t, git_util.Branched, "", "")
 		h := plugin_util.New(t)
 		repo := h.AddRepo("proj", nil)
-		h.SetMode(plugin.Local)
+		h.SetMode(api.Local)
 		m, _ := started(t, h, nil) // no ca_files: the remote is not trusted
-		tab := drive.Press(h.Tabs("proj", plugin.Viewer{Admin: true})[0].SetSize(100, 30), key)
+		tab := drive.Press(h.Tabs("proj", api.Viewer{Admin: true})[0].SetSize(100, 30), key)
 		tab = drive.Send(tab, tea.PasteMsg{Content: up.URL})
 		tab = drive.Press(tab, "enter", "enter", "enter")
 		if ms := must(m.store.mirrors(repo.Path)); ms.Pull != nil || len(ms.Pushes) != 0 {
@@ -497,7 +499,7 @@ func TestTabRefusesUnanswered(t *testing.T) {
 		if v := ansi.Strip(tab.View()); !strings.Contains(v, "did not answer") || !strings.Contains(v, "is not saved") {
 			t.Errorf("%s: not said:\n%s", key, v)
 		}
-		if !slices.ContainsFunc(tab.Hints(), func(h plugin.Hint) bool { return h.Desc == "check again" }) {
+		if !slices.ContainsFunc(tab.Hints(), func(h tui.Hint) bool { return h.Desc == "check again" }) {
 			t.Errorf("%s: hints %v", key, tab.Hints())
 		}
 	}
@@ -508,7 +510,7 @@ func TestTabRefusesUnanswered(t *testing.T) {
 func TestTabPullTrustsHost(t *testing.T) {
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", nil)
-	h.SetMode(plugin.Local)
+	h.SetMode(api.Local)
 	key := filepath.Join(t.TempDir(), "mirror")
 	m, _ := started(t, h, map[string]any{"credentials": map[string]any{
 		"deploy": map[string]any{"hosts": []any{"127.0.0.1"}, "ssh_key": key},
@@ -523,7 +525,7 @@ func TestTabPullTrustsHost(t *testing.T) {
 	}
 	addr := gitserver.New(t, git_util.Branched).SSH(t, pub)
 
-	tab := drive.Press(h.Tabs("proj", plugin.Viewer{Admin: true})[0].SetSize(100, 30), "m")
+	tab := drive.Press(h.Tabs("proj", api.Viewer{Admin: true})[0].SetSize(100, 30), "m")
 	tab = drive.Send(tab, tea.PasteMsg{Content: "ssh://git@" + addr + gitserver.Path})
 	tab = drive.Press(tab, "enter", "enter")
 	if must(m.store.mirrors(repo.Path)).Pull != nil {
@@ -547,9 +549,9 @@ func TestTabPullTrustsHost(t *testing.T) {
 func TestTabWakes(t *testing.T) {
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", plugin_util.Linear)
-	h.SetMode(plugin.Local)
+	h.SetMode(api.Local)
 	m, _ := started(t, h, map[string]any{})
-	tab := h.Tabs("proj", plugin.Viewer{Admin: true})[0].SetSize(100, 30)
+	tab := h.Tabs("proj", api.Viewer{Admin: true})[0].SetSize(100, 30)
 	tab, wait := tab.Update(tab.Init()())
 	woke := make(chan tea.Msg, 1)
 	go func() { woke <- wait() }()

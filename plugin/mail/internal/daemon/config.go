@@ -16,7 +16,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/onee-only/sshtash/plugin"
+	pluginapi "github.com/onee-only/sshtash/plugin/api"
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
 )
 
@@ -26,14 +26,14 @@ type Config struct {
 	// plugin's endpoint says.
 	Socket string `toml:"socket"`
 	// Data is where the mail is kept: every message, as it came.
-	Data plugin.Path `toml:"data"`
+	Data pluginapi.Path `toml:"data"`
 	// Domain is the domain repositories are mailed at: <repo>@<domain>.
 	Domain string `toml:"domain"`
 	// Admins are the admin's addresses: a message from one, verified, is
 	// the admin's.
 	Admins []string `toml:"admins"`
 	// MaxSize is how large a message may be.
-	MaxSize plugin.Size `toml:"max_size"`
+	MaxSize pluginapi.Size `toml:"max_size"`
 
 	SMTP   SMTP     `toml:"smtp"`
 	Send   *Send    `toml:"send"`
@@ -50,12 +50,12 @@ type SMTP struct {
 	// "unix:///path" is a socket.
 	LMTP string `toml:"lmtp"`
 	// TLSCert and TLSKey, PEM files, offer STARTTLS over SMTP.
-	TLSCert plugin.Path `toml:"tls_cert"`
-	TLSKey  plugin.Path `toml:"tls_key"`
+	TLSCert pluginapi.Path `toml:"tls_cert"`
+	TLSKey  pluginapi.Path `toml:"tls_key"`
 	// MaxConnections is how many connections one address may have at once.
 	MaxConnections int `toml:"max_connections"`
 	// Timeout is how long a connection may wait on its client.
-	Timeout plugin.Duration `toml:"timeout"`
+	Timeout pluginapi.Duration `toml:"timeout"`
 }
 
 // Send is how mail goes out: through a mail server that sends it on (a
@@ -65,17 +65,17 @@ type Send struct {
 	Addr string `toml:"addr"`
 	// TLS is "starttls" (port 587, the default), "tls" (465), or "none",
 	// for a server on this host alone.
-	TLS          string      `toml:"tls"`
-	Username     string      `toml:"username"`
-	PasswordFile plugin.Path `toml:"password_file"`
+	TLS          string         `toml:"tls"`
+	Username     string         `toml:"username"`
+	PasswordFile pluginapi.Path `toml:"password_file"`
 	// DKIM, if set, signs what is sent: for a server that does not.
 	DKIM *DKIM `toml:"dkim"`
 }
 
 // DKIM is a key to sign with, published at <selector>._domainkey.<domain>.
 type DKIM struct {
-	Selector string      `toml:"selector"`
-	KeyFile  plugin.Path `toml:"key_file"` // PEM, PKCS#8 (ed25519 or RSA) or PKCS#1
+	Selector string         `toml:"selector"`
+	KeyFile  pluginapi.Path `toml:"key_file"` // PEM, PKCS#8 (ed25519 or RSA) or PKCS#1
 }
 
 // Notify is someone told of what comes in: by mail, every message; by a
@@ -98,7 +98,7 @@ type Notify struct {
 func defaults() Config {
 	return Config{
 		MaxSize: 10 << 20,
-		SMTP:    SMTP{MaxConnections: 10, Timeout: plugin.Duration(5 * time.Minute)},
+		SMTP:    SMTP{MaxConnections: 10, Timeout: pluginapi.Duration(5 * time.Minute)},
 	}
 }
 
@@ -128,9 +128,9 @@ func Load(path string) (*Config, error) {
 
 // resolve makes the paths relative to dir absolute.
 func (c *Config) resolve(dir string) {
-	abs := func(p *plugin.Path) {
+	abs := func(p *pluginapi.Path) {
 		if *p != "" && !filepath.IsAbs(string(*p)) {
-			*p = plugin.Path(filepath.Join(dir, string(*p)))
+			*p = pluginapi.Path(filepath.Join(dir, string(*p)))
 		}
 	}
 	abs(&c.Data)

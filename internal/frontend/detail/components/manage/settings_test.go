@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/tui"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 )
 
@@ -24,10 +24,10 @@ type stored struct {
 	broken error // Get's
 }
 
-func (s *stored) setting(name string) plugin.Setting {
-	return plugin.Setting{
+func (s *stored) setting(name string) tui.Setting {
+	return tui.Setting{
 		Name: name,
-		Choices: []plugin.Choice{
+		Choices: []tui.Choice{
 			{Value: "none", Name: "Closed", Note: "Takes nothing."},
 			{Value: "issues", Name: "Issues only", Note: "Takes issues."},
 			{Value: "all", Name: "Everything", Note: "Takes all."},
@@ -51,7 +51,7 @@ func (s *stored) setting(name string) plugin.Setting {
 }
 
 // withSettings is the tab with settings, read.
-func withSettings(t *testing.T, settings ...plugin.Setting) host {
+func withSettings(t *testing.T, settings ...tui.Setting) host {
 	h := newHost(t, &editor{})
 	h.m = h.m.WithSettings(settings)
 	if !strings.Contains(view(h), "Loading…") {

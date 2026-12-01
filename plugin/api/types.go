@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-package plugin
+package api
 
 import (
 	"github.com/onee-only/sshtash/internal/git"
@@ -14,7 +14,7 @@ import (
 type (
 	// Repo is a repository as catalogued. Its Path is its RepoID.
 	Repo = metadata.Repo
-	// Changes is what of a repository changed (see Hooks.Changed):
+	// Changes is what of a repository changed (see plugin.Hooks.Changed):
 	// ChangedRefs, ChangedCatalog, or both.
 	Changes = repos.Changes
 	// RepoID identifies a repository for as long as it exists: its
@@ -36,7 +36,7 @@ type (
 	EntryKind = git.EntryKind
 	// LogIter walks a commit's history (see Reader.Log).
 	LogIter = git.LogIter
-	// RefUpdate is a ref a push changes (see Hooks.PreReceive).
+	// RefUpdate is a ref a push changes (see plugin.Hooks.PreReceive).
 	RefUpdate = git.RefUpdate
 
 	// Remote is a repository elsewhere, over https, http or ssh (see
@@ -72,7 +72,7 @@ func SSHKey(pem []byte, knownHosts string) (Auth, error) { return git.SSHKey(pem
 // and says where it points.
 func ParseRemoteURL(raw string) (Endpoint, error) { return git.ParseRemoteURL(raw) }
 
-// What of a repository changed (see Hooks.Changed).
+// What of a repository changed (see plugin.Hooks.Changed).
 const (
 	// ChangedRefs: its branches or tags, as a push or a fetch changes
 	// them.

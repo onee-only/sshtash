@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 func TestParse(t *testing.T) {
@@ -26,8 +26,8 @@ func TestParse(t *testing.T) {
 		{[]string{"sshtash", "--path", "/a/../b/", "--raw"}, Target{Repo: "sshtash", Path: "b", Raw: true}},
 		{[]string{"--raw", "sshtash", "--path=../../etc"}, Target{Repo: "sshtash", Path: "etc", Raw: true}},
 		{[]string{"sshtash", "--path=/"}, Target{Repo: "sshtash"}},
-		{[]string{"sshtash:3"}, Target{Repo: "sshtash", Item: plugin.Item{Num: 3}}},
-		{[]string{"sshtash@main:12.patch", "--raw"}, Target{Repo: "sshtash", Rev: "main", Item: plugin.Item{Num: 12, Patch: true}, Raw: true}},
+		{[]string{"sshtash:3"}, Target{Repo: "sshtash", Item: api.Item{Num: 3}}},
+		{[]string{"sshtash@main:12.patch", "--raw"}, Target{Repo: "sshtash", Rev: "main", Item: api.Item{Num: 12, Patch: true}, Raw: true}},
 		{[]string{"--", "sshtash"}, Target{Repo: "sshtash"}},
 	}
 	for _, c := range cases {
@@ -54,7 +54,7 @@ func TestArgsReadBack(t *testing.T) {
 	for _, want := range []Target{
 		{Repo: "a"},
 		{Repo: "a", Rev: "0123abcd", Path: "dir/with space/f'q.go", Raw: true},
-		{Repo: "a", Item: plugin.Item{Num: 3, Patch: true}},
+		{Repo: "a", Item: api.Item{Num: 3, Patch: true}},
 	} {
 		if got, err := Parse(want.Args()); err != nil || got != want {
 			t.Errorf("Parse(%q) = %+v, %v; want %+v", want.Args(), got, err, want)
@@ -75,7 +75,7 @@ func TestCommand(t *testing.T) {
 		want string // "" not to compare it
 	}{
 		{"forge.example:23234", Target{Repo: "sshtash", Rev: "abc", Path: "go.mod"}, "ssh -t -p 23234 forge.example sshtash@abc --path=go.mod"},
-		{"forge.example:22", Target{Repo: "sshtash", Item: plugin.Item{Num: 3, Patch: true}, Raw: true}, "ssh forge.example sshtash:3.patch --raw"},
+		{"forge.example:22", Target{Repo: "sshtash", Item: api.Item{Num: 3, Patch: true}, Raw: true}, "ssh forge.example sshtash:3.patch --raw"},
 		{"[::1]:2222", Target{Repo: "a"}, "ssh -t -p 2222 ::1 a"},
 		{"localhost:1", Target{Repo: "a", Path: "it's a $file; `x`"}, ""},
 	}

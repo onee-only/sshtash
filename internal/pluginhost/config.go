@@ -14,6 +14,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // decode decodes table, a plugin's configuration table as read, over into,
@@ -54,9 +55,9 @@ func decode(name string, table any, into any, dir string) error {
 	return nil
 }
 
-var pathType = reflect.TypeFor[plugin.Path]()
+var pathType = reflect.TypeFor[api.Path]()
 
-// resolvePaths makes every relative plugin.Path in v, a struct, its fields'
+// resolvePaths makes every relative api.Path in v, a struct, its fields'
 // structs, slices and maps, relative to dir.
 func resolvePaths(v reflect.Value, dir string) {
 	if dir == "" {

@@ -11,20 +11,21 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/utils/teacmd"
 	"github.com/onee-only/sshtash/internal/metadata"
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/plugin/tui"
 )
 
 // TabMaker makes the plugins' tabs for a repository's screen (see
 // pluginhost.Host.Tabs).
-type TabMaker func(ctx context.Context, tc plugin.TabContext) []plugin.Tab
+type TabMaker func(ctx context.Context, tc tui.TabContext) []tui.Tab
 
 // LabelMaker is the plugins' labels of repositories, by Path (see
 // pluginhost.Host.Labels).
-type LabelMaker func(ctx context.Context, repos []metadata.Repo, v plugin.Viewer) map[string][]plugin.Label
+type LabelMaker func(ctx context.Context, repos []metadata.Repo, v api.Viewer) map[string][]tui.Label
 
 // SettingMaker is the plugins' settings of a repository, on its Manage tab
 // (see pluginhost.Host.Settings).
-type SettingMaker func(ctx context.Context, repo metadata.Repo) []plugin.Setting
+type SettingMaker func(ctx context.Context, repo metadata.Repo) []tui.Setting
 
 // WithSettings shows the plugins' settings of the repository, as settings
 // makes them, on the Manage tab: if it is offered (WithEditor, first).
@@ -52,7 +53,7 @@ type relabeledMsg struct{}
 // WithLabels shows the plugins' notes of the repository, as labels makes
 // them for v, by its name, asked for again each time relabeled says they
 // changed (nil for never).
-func (m Model) WithLabels(labels LabelMaker, relabeled Relabeled, v plugin.Viewer) Model {
+func (m Model) WithLabels(labels LabelMaker, relabeled Relabeled, v api.Viewer) Model {
 	m.labels, m.relabeled, m.viewer = labels, relabeled, v
 	return m
 }
@@ -89,7 +90,7 @@ const tabPlugin tab = 100
 // pluginTab is a plugin's tab on the screen, and the id its replies carry.
 type pluginTab struct {
 	id  uint64
-	tab plugin.Tab
+	tab tui.Tab
 }
 
 // tabMsg is a reply to a command of the plugin tab id, for it alone.
@@ -104,8 +105,8 @@ var tabIDs atomic.Uint64
 
 // WithTabs offers the plugins' tabs, as newTabs makes them for the repository
 // and v, after the screen's own.
-func (m Model) WithTabs(newTabs TabMaker, v plugin.Viewer) Model {
-	tabs := newTabs(m.ctx, plugin.TabContext{Repo: m.repo, Viewer: v, Theme: m.theme()})
+func (m Model) WithTabs(newTabs TabMaker, v api.Viewer) Model {
+	tabs := newTabs(m.ctx, tui.TabContext{Repo: m.repo, Viewer: v, Theme: m.theme()})
 	m.plugins = m.plugins[:0:0]
 	for _, t := range tabs {
 		m.plugins = append(m.plugins, pluginTab{id: tabIDs.Add(1), tab: t.SetSize(m.maxWidth(), max(m.contentH, 1))})
@@ -114,9 +115,9 @@ func (m Model) WithTabs(newTabs TabMaker, v plugin.Viewer) Model {
 }
 
 // theme is the screen's styles, for the plugins' tabs.
-func (m Model) theme() plugin.Theme {
+func (m Model) theme() tui.Theme {
 	s := m.styles
-	return plugin.Theme{
+	return tui.Theme{
 		Dark: m.dark, Note: s.dim, Subject: s.subject, Hash: s.hash, Cursor: s.cursor,
 		Rule: s.tabRule, Add: s.diffAdd, Delete: s.diffDelete,
 		Path: s.diff.Path, File: s.diff.File, Renamed: s.diff.Renamed, Hunk: s.diff.Hunk, LineNumber: s.diff.LineNumber,
@@ -140,7 +141,7 @@ func (m Model) pluginNested() (int, bool) {
 	if !ok {
 		return 0, false
 	}
-	n, ok := m.plugins[i].tab.(plugin.Nester)
+	n, ok := m.plugins[i].tab.(tui.Nester)
 	return i, ok && n.Nested()
 }
 
@@ -171,7 +172,7 @@ func (m Model) toPlugins(msg tea.Msg) (Model, tea.Cmd) {
 func (m Model) replyToPlugin(msg tabMsg) (Model, tea.Cmd) {
 	for i, p := range m.plugins {
 		if p.id == msg.id {
-			if g, ok := msg.msg.(plugin.GotoMsg); ok {
+			if g, ok := msg.msg.(tui.GotoMsg); ok {
 				return m.gone(i, g), nil // the screen's
 			}
 			return m.updatePlugin(i, msg.msg)

@@ -28,6 +28,8 @@ import (
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
 	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/plugin/tui"
 )
 
 // requireGit is the environment variable that makes a missing git or ssh
@@ -610,17 +612,17 @@ func (r *refusing) Changed(id string, what repos.Changes) {
 	r.changed = append(r.changed, id)
 }
 
-func (r *refusing) Tabs(context.Context, plugin.TabContext) []plugin.Tab { return nil }
+func (r *refusing) Tabs(context.Context, tui.TabContext) []tui.Tab { return nil }
 
-func (r *refusing) Settings(context.Context, metadata.Repo) []plugin.Setting { return nil }
+func (r *refusing) Settings(context.Context, metadata.Repo) []tui.Setting { return nil }
 
 func (r *refusing) Relabeled(context.Context, tea.Msg) tea.Cmd { return nil }
 
-func (r *refusing) Export(context.Context, metadata.Repo, plugin.Viewer, plugin.Item, io.Writer) error {
+func (r *refusing) Export(context.Context, metadata.Repo, api.Viewer, api.Item, io.Writer) error {
 	return plugin.ErrNotMine
 }
 
-func (r *refusing) Labels(context.Context, []metadata.Repo, plugin.Viewer) map[string][]plugin.Label {
+func (r *refusing) Labels(context.Context, []metadata.Repo, api.Viewer) map[string][]tui.Label {
 	return nil
 }
 

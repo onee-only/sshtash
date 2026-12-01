@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-package plugin_test
+package tui_test
 
 import (
 	"strings"
@@ -9,19 +9,19 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/tui"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 )
 
 // TestDiffView checks a DiffView lists files that are no commit's, shows
 // one's diff, is compared with nothing else, and steps back out.
 func TestDiffView(t *testing.T) {
-	files := []plugin.DiffFile{
-		{Path: "a.txt", Status: plugin.ChangeModified, Old: []byte("one\ntwo\n"), New: []byte("one\nTWO\n")},
-		{Path: "new.txt", Status: plugin.ChangeAdded, New: []byte("hello\n")},
-		{Path: "b.txt", From: "old.txt", Status: plugin.ChangeRenamed, Old: []byte("x\n"), New: []byte("x\n")},
+	files := []tui.DiffFile{
+		{Path: "a.txt", Status: tui.ChangeModified, Old: []byte("one\ntwo\n"), New: []byte("one\nTWO\n")},
+		{Path: "new.txt", Status: tui.ChangeAdded, New: []byte("hello\n")},
+		{Path: "b.txt", From: "old.txt", Status: tui.ChangeRenamed, Old: []byte("x\n"), New: []byte("x\n")},
 	}
-	v, cmd := plugin.NewDiffView(t.Context(), plugin.Theme{}, "#3 v2 on main", files)
+	v, cmd := tui.NewDiffView(t.Context(), tui.Theme{}, "#3 v2 on main", files)
 	v = drive.Run(v.SetSize(80, 20), cmd)
 	for range 4 { // the files are diffed one at a time
 		v = drive.Send(v, nil)
@@ -46,7 +46,7 @@ func TestDiffView(t *testing.T) {
 	if v = drive.Press(v, "esc"); v.Open() {
 		t.Error("esc from the list did not close it")
 	}
-	if a, d := plugin.DiffCount([]byte("a\nb\n"), []byte("a\nc\nd\n"), 0); a != 2 || d != 1 {
+	if a, d := tui.DiffCount([]byte("a\nb\n"), []byte("a\nc\nd\n"), 0); a != 2 || d != 1 {
 		t.Errorf("DiffCount %d %d", a, d)
 	}
 }

@@ -12,25 +12,25 @@ import (
 	"strings"
 	"time"
 
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // Config is [plugins.mirror].
 type Config struct {
 	// Interval is how often a pull mirror is fetched, and the longest a
 	// failed sync waits to be tried again.
-	Interval plugin.Duration `toml:"interval"`
+	Interval api.Duration `toml:"interval"`
 	// Timeout is how long one sync may take.
-	Timeout plugin.Duration `toml:"timeout"`
+	Timeout api.Duration `toml:"timeout"`
 	// Workers is how many syncs run at once.
 	Workers int `toml:"workers"`
 	// MaxFetchSize is how much one fetch may read; 0 for no limit.
-	MaxFetchSize plugin.Size `toml:"max_fetch_size"`
+	MaxFetchSize api.Size `toml:"max_fetch_size"`
 	// KnownHosts is the ssh hosts trusted; "" for known_hosts in the
 	// plugin's directory.
-	KnownHosts plugin.Path `toml:"known_hosts"`
+	KnownHosts api.Path `toml:"known_hosts"`
 	// CAFiles are PEM certificates trusted for https besides the system's.
-	CAFiles []plugin.Path `toml:"ca_files"`
+	CAFiles []api.Path `toml:"ca_files"`
 	// Credentials are what mirrors prove themselves with, by name.
 	Credentials map[string]Credential `toml:"credentials"`
 }
@@ -38,18 +38,18 @@ type Config struct {
 // Credential is a user and a password file, for https, or an ssh key,
 // offered to its hosts alone.
 type Credential struct {
-	Hosts        []string    `toml:"hosts"`
-	Username     string      `toml:"username"`
-	PasswordFile plugin.Path `toml:"password_file"`
+	Hosts        []string `toml:"hosts"`
+	Username     string   `toml:"username"`
+	PasswordFile api.Path `toml:"password_file"`
 	// SSHKey is made if it is not there.
-	SSHKey plugin.Path `toml:"ssh_key"`
+	SSHKey api.Path `toml:"ssh_key"`
 }
 
 // defaults is the configuration a table leaves as it is.
 func defaults() Config {
 	return Config{
-		Interval:     plugin.Duration(time.Hour),
-		Timeout:      plugin.Duration(10 * time.Minute),
+		Interval:     api.Duration(time.Hour),
+		Timeout:      api.Duration(10 * time.Minute),
 		Workers:      2,
 		MaxFetchSize: 2 << 30,
 	}

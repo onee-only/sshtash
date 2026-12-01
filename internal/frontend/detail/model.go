@@ -43,7 +43,8 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/plugin/tui"
 )
 
 // backLimit caps how many previous revisions the back stack remembers; the
@@ -181,7 +182,7 @@ type Model struct {
 	// The plugins' notes of the repository, by its name (see WithLabels).
 	labels    LabelMaker
 	relabeled Relabeled // nil if they do not change
-	viewer    plugin.Viewer
+	viewer    api.Viewer
 	notes     []string
 
 	width     int
@@ -347,7 +348,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		m.tipCommit = msg.commit
 		m.rev = msg.commit.Hash
-		m, told := m.toPlugins(plugin.RevMsg{Commit: m.rev})
+		m, told := m.toPlugins(tui.RevMsg{Commit: m.rev})
 		return m, tea.Batch(m.loadPinned(), told, m.findPathCmd())
 
 	case readme.AbsentMsg:
@@ -426,7 +427,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		repo := msg.Repo
 		// The plugin tabs hold the repository as it was: tell them of the
 		// save, a rename perhaps, so an address they show stays right.
-		m, told := m.toPlugins(plugin.RenamedMsg{Repo: repo})
+		m, told := m.toPlugins(tui.RenamedMsg{Repo: repo})
 		return m, tea.Batch(told, func() tea.Msg { return UpdatedMsg{Repo: repo} })
 
 	case manage.DeletedMsg:

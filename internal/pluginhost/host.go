@@ -3,7 +3,7 @@
 
 // Package pluginhost runs sshtash's plugins (see package plugin): it
 // decodes their configuration, starts and stops them, gives each its
-// plugin.Host, and calls their hooks for the rest of sshtash, which knows
+// api.Host, and calls their hooks for the rest of sshtash, which knows
 // the plugins only through it.
 //
 // A Host with no plugin enabled does nothing, so sshtash calls it the same
@@ -28,12 +28,14 @@ import (
 	"github.com/onee-only/sshtash/internal/repos"
 	"github.com/onee-only/sshtash/internal/tasks"
 	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/plugin/tui"
 )
 
 // Options is what a Host runs the plugins with.
 type Options struct {
 	// Mode is how sshtash runs.
-	Mode plugin.Mode
+	Mode api.Mode
 	// Tables is the plugins' configuration tables, as read (config.Config's
 	// Plugins). A plugin runs if it has one.
 	Tables map[string]any
@@ -70,10 +72,10 @@ type Host struct {
 	tempDB  *bolt.DB // the temporary database, if one was opened
 	started bool
 
-	relabels plugin.Signal // a plugin's labels changed
+	relabels tui.Signal // a plugin's labels changed
 }
 
-// running is a plugin the configuration enables, and its plugin.Host.
+// running is a plugin the configuration enables, and its api.Host.
 type running struct {
 	host   *Host
 	name   string
@@ -222,7 +224,7 @@ func (h *Host) reconcile() {
 		return
 	}
 	for _, r := range repos {
-		h.Changed(r.Path, plugin.ChangedAny)
+		h.Changed(r.Path, api.ChangedAny)
 	}
 }
 
@@ -251,7 +253,7 @@ func (h *Host) Stop(ctx context.Context) error {
 
 // Changed tells the plugins what of the repository id may have changed
 // (see plugin.Hooks.Changed). It does not wait for them.
-func (h *Host) Changed(id plugin.RepoID, what plugin.Changes) {
+func (h *Host) Changed(id api.RepoID, what api.Changes) {
 	for _, p := range h.enabled {
 		if p.watch != nil {
 			p.watch.add(id, what)
@@ -292,13 +294,13 @@ func (h *Host) PreReceive(ctx context.Context, repo metadata.Repo, u git.RefUpda
 
 // Tabs is the plugins' tabs on a repository's screen, by plugin name: each
 // guarded, a panic in it recovered from as a hook's is (see guardedTab).
-func (h *Host) Tabs(ctx context.Context, tc plugin.TabContext) []plugin.Tab {
-	var tabs []plugin.Tab
+func (h *Host) Tabs(ctx context.Context, tc tui.TabContext) []tui.Tab {
+	var tabs []tui.Tab
 	for _, p := range h.enabled {
 		if p.hooks.Tabs == nil {
 			continue
 		}
-		var theirs []plugin.Tab
+		var theirs []tui.Tab
 		p.recovered("Tabs", func() { theirs = p.hooks.Tabs(ctx, tc) })
 		for _, t := range theirs {
 			if t != nil {
@@ -312,13 +314,13 @@ func (h *Host) Tabs(ctx context.Context, tc plugin.TabContext) []plugin.Tab {
 // Settings is the plugins' settings of repo, by plugin name: each one's
 // Get and Set guarded, a panic in them recovered from as a hook's is, and
 // an error.
-func (h *Host) Settings(ctx context.Context, repo metadata.Repo) []plugin.Setting {
-	var out []plugin.Setting
+func (h *Host) Settings(ctx context.Context, repo metadata.Repo) []tui.Setting {
+	var out []tui.Setting
 	for _, p := range h.enabled {
 		if p.hooks.Settings == nil {
 			continue
 		}
-		var theirs []plugin.Setting
+		var theirs []tui.Setting
 		p.recovered("Settings", func() { theirs = p.hooks.Settings(ctx, repo) })
 		for _, st := range theirs {
 			if st.Get == nil || st.Set == nil || len(st.Choices) == 0 {
@@ -333,7 +335,7 @@ func (h *Host) Settings(ctx context.Context, repo metadata.Repo) []plugin.Settin
 // Export writes the item it of repo, as v may see it, to w: as the plugin
 // whose it is writes it, each asked in turn. It returns plugin.ErrNotMine
 // if it is none's.
-func (h *Host) Export(ctx context.Context, repo metadata.Repo, v plugin.Viewer, it plugin.Item, w io.Writer) error {
+func (h *Host) Export(ctx context.Context, repo metadata.Repo, v api.Viewer, it api.Item, w io.Writer) error {
 	for _, p := range h.enabled {
 		if p.hooks.Export == nil {
 			continue
@@ -353,7 +355,7 @@ func (h *Host) Export(ctx context.Context, repo metadata.Repo, v plugin.Viewer, 
 var errFailed = errors.New("it failed: sshtash's log says why")
 
 // guardSetting is st, its Get and Set recovered from.
-func (p *running) guardSetting(st plugin.Setting) plugin.Setting {
+func (p *running) guardSetting(st tui.Setting) tui.Setting {
 	get, set := st.Get, st.Set
 	st.Get = func(ctx context.Context) (v string, err error) {
 		if p.recovered("Setting.Get", func() { v, err = get(ctx) }) {
@@ -372,18 +374,18 @@ func (p *running) guardSetting(st plugin.Setting) plugin.Setting {
 
 // Labels is the plugins' labels of repos, for v, by id: each plugin's in
 // turn, by name.
-func (h *Host) Labels(ctx context.Context, repos []metadata.Repo, v plugin.Viewer) map[string][]plugin.Label {
-	var out map[string][]plugin.Label
+func (h *Host) Labels(ctx context.Context, repos []metadata.Repo, v api.Viewer) map[string][]tui.Label {
+	var out map[string][]tui.Label
 	for _, p := range h.enabled {
 		if p.hooks.Labels == nil || len(repos) == 0 {
 			continue
 		}
-		var theirs map[plugin.RepoID]plugin.Label
+		var theirs map[api.RepoID]tui.Label
 		p.recovered("Labels", func() { theirs = p.hooks.Labels(ctx, repos, v) })
 		for _, r := range repos {
 			if l, ok := theirs[r.Path]; ok && (l.Tag != "" || l.Note != "") {
 				if out == nil {
-					out = map[string][]plugin.Label{}
+					out = map[string][]tui.Label{}
 				}
 				out[r.Path] = append(out[r.Path], l)
 			}
@@ -393,8 +395,8 @@ func (h *Host) Labels(ctx context.Context, repos []metadata.Repo, v plugin.Viewe
 }
 
 // Relabeled is a command replying msg once a plugin says its labels
-// changed (plugin.Host.Relabel), after it is called; nothing once ctx is
-// done. See plugin.Signal.
+// changed (api.Host.Relabel), after it is called; nothing once ctx is
+// done. See tui.Signal.
 func (h *Host) Relabeled(ctx context.Context, msg tea.Msg) tea.Cmd { return h.relabels.Wait(ctx, msg) }
 
 // recovered calls fn, recovering from a panic in it, which it logs as of
@@ -416,18 +418,18 @@ func (p *running) running() int {
 	return p.tasks
 }
 
-// The plugin's plugin.Host.
+// The plugin's api.Host.
 
-var _ plugin.Host = (*running)(nil)
+var _ api.Host = (*running)(nil)
 
-func (p *running) Mode() plugin.Mode   { return p.host.opts.Mode }
-func (p *running) Repos() plugin.Repos { return catalog{p.host.opts.Repos} }
-func (p *running) KV() plugin.KV       { return kv{db: p.db, name: []byte(p.name)} }
+func (p *running) Mode() api.Mode      { return p.host.opts.Mode }
+func (p *running) Repos() api.Repos    { return catalog{p.host.opts.Repos} }
+func (p *running) KV() api.KV          { return kv{db: p.db, name: []byte(p.name)} }
 func (p *running) Dir() string         { return p.dir }
 func (p *running) Logger() *log.Logger { return p.log }
 func (p *running) Relabel()            { p.host.relabels.Notify() }
 
-func (p *running) Open(ctx context.Context, id plugin.RepoID) (plugin.Reader, error) {
+func (p *running) Open(ctx context.Context, id api.RepoID) (api.Reader, error) {
 	if _, err := p.Repos().ByID(ctx, id); err != nil {
 		return nil, err
 	}
@@ -463,11 +465,11 @@ func (p *running) Go(name string, fn func(ctx context.Context) error) {
 	}()
 }
 
-func (p *running) LsRemote(ctx context.Context, rem plugin.Remote) ([]plugin.RemoteRef, error) {
+func (p *running) LsRemote(ctx context.Context, rem api.Remote) ([]api.RemoteRef, error) {
 	return git.LsRemote(ctx, rem)
 }
 
-func (p *running) Push(ctx context.Context, id plugin.RepoID, rem plugin.Remote, opts plugin.SyncOptions) ([]plugin.RefResult, error) {
+func (p *running) Push(ctx context.Context, id api.RepoID, rem api.Remote, opts api.SyncOptions) ([]api.RefResult, error) {
 	if _, err := p.Repos().ByID(ctx, id); err != nil {
 		return nil, err
 	}
@@ -478,12 +480,12 @@ func (p *running) Push(ctx context.Context, id plugin.RepoID, rem plugin.Remote,
 	return r.Push(ctx, rem, opts)
 }
 
-func (p *running) Fetch(ctx context.Context, id plugin.RepoID, rem plugin.Remote, opts plugin.SyncOptions) ([]plugin.RefResult, error) {
+func (p *running) Fetch(ctx context.Context, id api.RepoID, rem api.Remote, opts api.SyncOptions) ([]api.RefResult, error) {
 	repo, err := p.Repos().ByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	var results []plugin.RefResult
+	var results []api.RefResult
 	err = p.host.manage.Write(ctx, repo, func(r *git.Repository) (bool, error) {
 		var err error
 		results, err = r.Fetch(ctx, rem, opts)
@@ -495,14 +497,14 @@ func (p *running) Fetch(ctx context.Context, id plugin.RepoID, rem plugin.Remote
 // catalog is the catalog, as a plugin reads it.
 type catalog struct{ svc *metadata.Service }
 
-func (r catalog) List(ctx context.Context) ([]plugin.Repo, error) {
+func (r catalog) List(ctx context.Context) ([]api.Repo, error) {
 	return r.svc.List(ctx, metadata.ListOptions{OrderBy: metadata.OrderByName, Direction: metadata.DirAsc})
 }
 
-func (r catalog) ByID(ctx context.Context, id plugin.RepoID) (plugin.Repo, error) {
+func (r catalog) ByID(ctx context.Context, id api.RepoID) (api.Repo, error) {
 	return r.svc.GetByPath(ctx, id)
 }
 
-func (r catalog) ByName(ctx context.Context, name string) (plugin.Repo, error) {
+func (r catalog) ByName(ctx context.Context, name string) (api.Repo, error) {
 	return r.svc.Get(ctx, name)
 }

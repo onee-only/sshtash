@@ -27,6 +27,8 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/plugin/tui"
 )
 
 // Name is the plugin's.
@@ -35,7 +37,7 @@ const Name = "mirror"
 // Mirror is the plugin.
 type Mirror struct {
 	conf  Config
-	host  plugin.Host
+	host  api.Host
 	store store
 	queue *queue
 	// syncing is whether mirrors are synced here: when serving.
@@ -54,10 +56,10 @@ func New() plugin.Plugin {
 
 func (m *Mirror) Config() any { return &m.conf }
 
-func (m *Mirror) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
+func (m *Mirror) Start(_ context.Context, h api.Host) (plugin.Hooks, error) {
 	m.host, m.store, m.queue = h, newStore(h.KV(), h.Relabel), newQueue()
 	if m.conf.KnownHosts == "" {
-		m.conf.KnownHosts = plugin.Path(filepath.Join(h.Dir(), "known_hosts"))
+		m.conf.KnownHosts = api.Path(filepath.Join(h.Dir(), "known_hosts"))
 	}
 	for _, name := range m.conf.names() {
 		if key := m.conf.Credentials[name].SSHKey; key != "" {
@@ -68,7 +70,7 @@ func (m *Mirror) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 	}
 	// Mirrors sync while serving: the local TUI, which ends with its
 	// session, sets them only.
-	m.syncing = h.Mode() == plugin.Serve
+	m.syncing = h.Mode() == api.Serve
 	if m.syncing {
 		for range m.conf.Workers {
 			h.Go("sync", m.work)
@@ -119,16 +121,16 @@ func (m *Mirror) publicKey(name string) (string, error) {
 // changed is told a repository may have changed: a deleted one is
 // forgotten, and the mirrors of one whose refs changed synced as they
 // need.
-func (m *Mirror) changed(ctx context.Context, id plugin.RepoID, what plugin.Changes) {
-	if what.Has(plugin.ChangedCatalog) {
-		if _, err := m.host.Repos().ByID(ctx, id); errors.Is(err, plugin.ErrNotFound) {
+func (m *Mirror) changed(ctx context.Context, id api.RepoID, what api.Changes) {
+	if what.Has(api.ChangedCatalog) {
+		if _, err := m.host.Repos().ByID(ctx, id); errors.Is(err, api.ErrNotFound) {
 			if err := m.store.forget(id); err != nil {
 				m.host.Logger().Error("Could not forget a deleted repository's mirrors", "id", id, "error", err)
 			}
 			return
 		}
 	}
-	if !m.syncing || !what.Has(plugin.ChangedRefs) {
+	if !m.syncing || !what.Has(api.ChangedRefs) {
 		return
 	}
 	ms, err := m.store.mirrors(id)
@@ -154,7 +156,7 @@ func (m *Mirror) changed(ctx context.Context, id plugin.RepoID, what plugin.Chan
 }
 
 // fingerprint is the repository id's branches and tags, in one string.
-func (m *Mirror) fingerprint(ctx context.Context, id plugin.RepoID) (string, error) {
+func (m *Mirror) fingerprint(ctx context.Context, id api.RepoID) (string, error) {
 	r, err := m.host.Open(ctx, id)
 	if err != nil {
 		return "", err
@@ -180,8 +182,8 @@ func (m *Mirror) fingerprint(ctx context.Context, id plugin.RepoID) (string, err
 // labels tags the pull mirrors "mirror", and notes what each is a mirror
 // of: the URL, unless it is reached with credentials and v is not the
 // admin, to whom it may say what is not theirs to know.
-func (m *Mirror) labels(_ context.Context, repos []plugin.Repo, v plugin.Viewer) map[plugin.RepoID]plugin.Label {
-	ids := make([]plugin.RepoID, len(repos))
+func (m *Mirror) labels(_ context.Context, repos []api.Repo, v api.Viewer) map[api.RepoID]tui.Label {
+	ids := make([]api.RepoID, len(repos))
 	for i, r := range repos {
 		ids[i] = r.Path
 	}
@@ -190,20 +192,20 @@ func (m *Mirror) labels(_ context.Context, repos []plugin.Repo, v plugin.Viewer)
 		m.host.Logger().Error("Could not read the mirrors", "error", err)
 		return nil
 	}
-	out := make(map[plugin.RepoID]plugin.Label, len(pulls))
+	out := make(map[api.RepoID]tui.Label, len(pulls))
 	for id, p := range pulls {
 		note := "Mirror of " + p.URL
 		if p.Credential != "" && !v.Admin {
 			note = "Mirror"
 		}
-		out[id] = plugin.Label{Tag: "mirror", Note: note}
+		out[id] = tui.Label{Tag: "mirror", Note: note}
 	}
 	return out
 }
 
 // preReceive refuses pushes to a pull mirror: its branches are the
 // remote's.
-func (m *Mirror) preReceive(_ context.Context, repo plugin.Repo, _ plugin.RefUpdate) error {
+func (m *Mirror) preReceive(_ context.Context, repo api.Repo, _ api.RefUpdate) error {
 	ms, err := m.store.mirrors(repo.Path)
 	if err != nil {
 		return errors.New("could not tell whether the repository is a mirror")
@@ -307,26 +309,26 @@ func (m *Mirror) sync(parent context.Context, j job) {
 	}
 }
 
-func (m *Mirror) pull(ctx context.Context, j job, rem plugin.Remote, st *State) error {
-	res, err := m.host.Fetch(ctx, j.id, rem, plugin.SyncOptions{
+func (m *Mirror) pull(ctx context.Context, j job, rem api.Remote, st *State) error {
+	res, err := m.host.Fetch(ctx, j.id, rem, api.SyncOptions{
 		Force: true, Prune: true, FollowHead: true, MaxSize: int64(m.conf.MaxFetchSize),
 	})
 	st.Refs = res
 	return err
 }
 
-func (m *Mirror) push(ctx context.Context, j job, rem plugin.Remote, keep bool, st *State) error {
+func (m *Mirror) push(ctx context.Context, j job, rem api.Remote, keep bool, st *State) error {
 	fp, err := m.fingerprint(ctx, j.id)
 	if err != nil {
 		return err
 	}
-	res, err := m.host.Push(ctx, j.id, rem, plugin.SyncOptions{Force: !keep, Prune: !keep})
-	if errors.Is(err, plugin.ErrLocalEmpty) {
+	res, err := m.host.Push(ctx, j.id, rem, api.SyncOptions{Force: !keep, Prune: !keep})
+	if errors.Is(err, api.ErrLocalEmpty) {
 		st.Note, st.Pushed = "The repository has no branches or tags: nothing was pushed.", fp
 		return nil
 	}
 	st.Refs = res
-	if err == nil && !slices.ContainsFunc(res, func(r plugin.RefResult) bool { return r.Err != "" }) {
+	if err == nil && !slices.ContainsFunc(res, func(r api.RefResult) bool { return r.Err != "" }) {
 		st.Pushed = fp
 	}
 	return err
@@ -334,10 +336,10 @@ func (m *Mirror) push(ctx context.Context, j job, rem plugin.Remote, keep bool, 
 
 // settle records in st how the sync went, err its error, and when the
 // mirror is next tried.
-func (m *Mirror) settle(j job, repo plugin.Repo, st *State, err error) {
+func (m *Mirror) settle(j job, repo api.Repo, st *State, err error) {
 	log := m.host.Logger().With("repo", repo.Name, "mirror", st.what(j))
-	var unknown *plugin.UnknownHostError
-	var changed *plugin.HostKeyChangedError
+	var unknown *api.UnknownHostError
+	var changed *api.HostKeyChangedError
 	switch {
 	case err == nil:
 		st.Err = ""
@@ -376,44 +378,44 @@ func (m *Mirror) backoff(n int) time.Duration {
 }
 
 // remote is url, with the credential named cred ("" for none).
-func (m *Mirror) remote(url, cred string) (plugin.Remote, error) {
-	end, err := plugin.ParseRemoteURL(url)
+func (m *Mirror) remote(url, cred string) (api.Remote, error) {
+	end, err := api.ParseRemoteURL(url)
 	if err != nil {
-		return plugin.Remote{}, err
+		return api.Remote{}, err
 	}
-	rem := plugin.Remote{URL: url}
+	rem := api.Remote{URL: url}
 	for _, f := range m.conf.CAFiles {
 		raw, err := os.ReadFile(string(f))
 		if err != nil {
-			return plugin.Remote{}, fmt.Errorf("ca_files: %w", err)
+			return api.Remote{}, fmt.Errorf("ca_files: %w", err)
 		}
 		rem.CABundle = append(rem.CABundle, raw...)
 	}
 	if cred == "" {
 		if end.Scheme == "ssh" {
-			return plugin.Remote{}, errors.New("ssh needs a credential with an ssh_key")
+			return api.Remote{}, errors.New("ssh needs a credential with an ssh_key")
 		}
 		return rem, nil
 	}
 	c, ok := m.conf.Credentials[cred]
 	switch {
 	case !ok:
-		return plugin.Remote{}, fmt.Errorf("the credential %s is not configured", cred)
+		return api.Remote{}, fmt.Errorf("the credential %s is not configured", cred)
 	case !slices.Contains(c.Hosts, end.Host):
-		return plugin.Remote{}, fmt.Errorf("the credential %s is not offered to %s", cred, end.Host)
+		return api.Remote{}, fmt.Errorf("the credential %s is not offered to %s", cred, end.Host)
 	case c.PasswordFile != "":
 		raw, err := os.ReadFile(string(c.PasswordFile))
 		if err != nil {
-			return plugin.Remote{}, fmt.Errorf("credentials.%s: %w", cred, err)
+			return api.Remote{}, fmt.Errorf("credentials.%s: %w", cred, err)
 		}
-		rem.Auth = plugin.HTTPBasic(c.Username, strings.TrimRight(string(raw), "\r\n"))
+		rem.Auth = api.HTTPBasic(c.Username, strings.TrimRight(string(raw), "\r\n"))
 	default:
 		raw, err := os.ReadFile(string(c.SSHKey))
 		if err != nil {
-			return plugin.Remote{}, fmt.Errorf("credentials.%s: %w", cred, err)
+			return api.Remote{}, fmt.Errorf("credentials.%s: %w", cred, err)
 		}
-		if rem.Auth, err = plugin.SSHKey(raw, string(m.conf.KnownHosts)); err != nil {
-			return plugin.Remote{}, fmt.Errorf("credentials.%s: %w", cred, err)
+		if rem.Auth, err = api.SSHKey(raw, string(m.conf.KnownHosts)); err != nil {
+			return api.Remote{}, fmt.Errorf("credentials.%s: %w", cred, err)
 		}
 	}
 	return rem, nil
@@ -421,7 +423,7 @@ func (m *Mirror) remote(url, cred string) (plugin.Remote, error) {
 
 // trust trusts the pending host, and syncs the repository id's mirrors
 // that met it.
-func (m *Mirror) trust(id plugin.RepoID, host string) error {
+func (m *Mirror) trust(id api.RepoID, host string) error {
 	pending, err := m.store.pending()
 	if err != nil {
 		return err

@@ -18,7 +18,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // Target is what a command asks for.
@@ -32,7 +32,7 @@ type Target struct {
 	Rev string
 	// Item is a plugin's item, an issue or a patch say; the zero Item for
 	// none.
-	Item plugin.Item
+	Item api.Item
 	// Path is a path in the revision's tree, cleaned, without a leading
 	// "/"; "" for its root.
 	Path string
@@ -119,18 +119,18 @@ func (t *Target) parseAddr(s string) error {
 }
 
 // ParseItem reads <n>[.patch].
-func ParseItem(s string) (plugin.Item, error) {
+func ParseItem(s string) (api.Item, error) {
 	num, suffix, _ := strings.Cut(s, ".")
 	n, err := strconv.Atoi(num)
 	if err != nil || n <= 0 || num[0] == '+' || num[0] == '0' {
-		return plugin.Item{}, usage(fmt.Sprintf(":%s is not :<n>[.patch]", s))
+		return api.Item{}, usage(fmt.Sprintf(":%s is not :<n>[.patch]", s))
 	}
-	it := plugin.Item{Num: n}
+	it := api.Item{Num: n}
 	switch {
 	case suffix == "patch":
 		it.Patch = true
 	case strings.Contains(s, "."):
-		return plugin.Item{}, usage(fmt.Sprintf(":%s is not :<n>[.patch]", s))
+		return api.Item{}, usage(fmt.Sprintf(":%s is not :<n>[.patch]", s))
 	}
 	return it, nil
 }

@@ -19,7 +19,8 @@ import (
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/plugin/tui"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	"github.com/onee-only/sshtash/tests/utils/stub"
 )
@@ -313,12 +314,12 @@ func TestLabelsShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := metadata.NewService(store)
-	var viewers []plugin.Viewer
-	labels := func(_ context.Context, repos []metadata.Repo, v plugin.Viewer) map[string][]plugin.Label {
+	var viewers []api.Viewer
+	labels := func(_ context.Context, repos []metadata.Repo, v api.Viewer) map[string][]tui.Label {
 		viewers = append(viewers, v)
-		out := map[string][]plugin.Label{}
+		out := map[string][]tui.Label{}
 		for _, r := range repos {
-			out[r.Path] = []plugin.Label{{Tag: "mirror", Note: "Mirror of https://example.com/" + r.Name}}
+			out[r.Path] = []tui.Label{{Tag: "mirror", Note: "Mirror of https://example.com/" + r.Name}}
 		}
 		return out
 	}
@@ -429,7 +430,7 @@ func TestIndexRelabeledFromDetail(t *testing.T) {
 	var waiting []tea.Msg // what each wait would reply, in turn
 	m := New(Options{
 		Context: t.Context(), Repos: metadata.NewService(store), Private: true,
-		Labels: func(context.Context, []metadata.Repo, plugin.Viewer) map[string][]plugin.Label { return nil },
+		Labels: func(context.Context, []metadata.Repo, api.Viewer) map[string][]tui.Label { return nil },
 		Relabeled: func(_ context.Context, msg tea.Msg) tea.Cmd {
 			waiting = append(waiting, msg)
 			return nil
