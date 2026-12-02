@@ -45,10 +45,11 @@ const (
 	// as git does by default.
 	diffContext = 3
 	// renameLimit caps how many files may have been added or deleted for
-	// renames to be found by content. Past it only exact renames (the same
-	// blob under a new path) are found: content detection reads every such
-	// blob in full and cannot be cancelled.
-	renameLimit = 400
+	// renames to be found by content, as git's diff.renameLimit does, to
+	// the same default. Past it only exact renames (the same blob under a
+	// new path) are found: content detection reads every such blob in full
+	// and cannot be cancelled.
+	renameLimit = 1000
 	// binarySniffLen is how much of a blob is searched for a NUL byte to
 	// decide it is binary, as git does.
 	binarySniffLen = 8000
