@@ -1,0 +1,9 @@
+# Development configuration for `make serve`. Whoever connects from loopback
+# is the admin, so you can push and see private repositories without setting
+# up a key. Fixture repositories are served from memory and every change is
+# lost on exit. Do NOT serve this: behind a proxy on this machine, every
+# client would come from loopback and be the admin. For a real server, start
+# from sshtash.example.toml.
+
+[access]
+admin_addrs = ["127.0.0.1", "::1"]

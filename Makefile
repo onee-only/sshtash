@@ -36,8 +36,11 @@ RUN_FLAGS = $(if $(CONFIG),--config $(CONFIG)) $(if $(DATA),--data $(DATA))
 local: build ## Build and run the local TUI (CONFIG=file, DATA=dir)
 	./$(BIN_DIR)/$(BINARY) local $(RUN_FLAGS)
 
-serve: build ## Build and run the SSH server (CONFIG=file, DATA=dir)
-	./$(BIN_DIR)/$(BINARY) serve $(RUN_FLAGS)
+# Without CONFIG, serve with tests/sshtash.dev.toml: loopback is the admin.
+DEV_CONFIG := tests/sshtash.dev.toml
+
+serve: build ## Build and run the SSH server (CONFIG=file, default tests/sshtash.dev.toml; DATA=dir)
+	./$(BIN_DIR)/$(BINARY) serve --config $(or $(CONFIG),$(DEV_CONFIG)) $(if $(DATA),--data $(DATA))
 
 run: plugins-known ## Run without producing a binary (pass ARGS=..., PLUGINS=...)
 	go run $(TAGS) $(PKG) $(ARGS)
