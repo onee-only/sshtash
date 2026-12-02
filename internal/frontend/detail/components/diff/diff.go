@@ -411,20 +411,11 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	if !m.listed || len(m.changes) == 0 {
 		return m, nil
 	}
-	page := m.height
+	if c, ok := widget.Move(msg.String(), m.cursor, len(m.changes), m.height); ok {
+		m.cursor = c
+		return m, nil
+	}
 	switch msg.String() {
-	case "up", "k":
-		m.cursor = max(m.cursor-1, 0)
-	case "down", "j":
-		m.cursor = min(m.cursor+1, len(m.changes)-1)
-	case "pgup":
-		m.cursor = max(m.cursor-page, 0)
-	case "pgdown":
-		m.cursor = min(m.cursor+page, len(m.changes)-1)
-	case "g", "home":
-		m.cursor = 0
-	case "G", "end":
-		m.cursor = len(m.changes) - 1
 	case "enter", "space", "right", "l":
 		m.open = true
 		m.layout(true)

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-// Package widget holds small rendering helpers shared by the screens.
+// Package widget holds small rendering and moving helpers shared by the
+// screens.
 package widget
 
 import (
@@ -34,6 +35,35 @@ func (s PageStyles) Indicator(page int, prev, next bool) string {
 		return s.Disabled.Render(a)
 	}
 	return arrow("<", prev) + " " + s.Number.Render(fmt.Sprintf("p.%d", page+1)) + " " + arrow(">", next)
+}
+
+// Move is where a cursor on a list of n rows, page of which fit, is after
+// key: up/k and down/j move it a row, pgup and pgdown a page, ctrl+u and
+// ctrl+d half of one, and g/home and G/end to the first row and the last.
+// ok is false for any other key, the cursor where it was.
+func Move(key string, cursor, n, page int) (_ int, ok bool) {
+	page = max(page, 1)
+	switch key {
+	case "up", "k":
+		cursor--
+	case "down", "j":
+		cursor++
+	case "pgup":
+		cursor -= page
+	case "pgdown":
+		cursor += page
+	case "ctrl+u":
+		cursor -= max(page/2, 1)
+	case "ctrl+d":
+		cursor += max(page/2, 1)
+	case "g", "home":
+		cursor = 0
+	case "G", "end":
+		cursor = n - 1
+	default:
+		return cursor, false
+	}
+	return max(min(cursor, n-1), 0), true
 }
 
 // Follow returns the scroll offset for a window of height lines over total

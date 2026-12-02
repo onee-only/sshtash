@@ -113,24 +113,11 @@ func (m *Model) toggleBlame() tea.Cmd {
 // blameKey handles the keys that act on the blame cursor; ok is false for
 // the others.
 func (m Model) blameKey(msg tea.KeyPressMsg) (_ Model, _ tea.Cmd, ok bool) {
-	line, page := m.line, max(m.vp.Height(), 1)
+	if line, ok := widget.Move(msg.String(), m.line, len(m.lines), m.vp.Height()); ok {
+		m.moveCursor(line)
+		return m, nil, true
+	}
 	switch msg.String() {
-	case "up", "k":
-		line--
-	case "down", "j":
-		line++
-	case "pgup":
-		line -= page
-	case "pgdown":
-		line += page
-	case "ctrl+u":
-		line -= max(page/2, 1)
-	case "ctrl+d":
-		line += max(page/2, 1)
-	case "g", "home":
-		line = 0
-	case "G", "end":
-		line = len(m.lines) - 1
 	case "enter", "space":
 		return m, m.openBlamed(), true
 	case "d":
@@ -145,11 +132,8 @@ func (m Model) blameKey(msg tea.KeyPressMsg) (_ Model, _ tea.Cmd, ok bool) {
 			return m, notice("Turn blame off (a) first."), true
 		}
 		return m, nil, true
-	default:
-		return m, nil, false
 	}
-	m.moveCursor(line)
-	return m, nil, true
+	return m, nil, false
 }
 
 // moveCursor puts the blame cursor on line, within the file, and scrolls it

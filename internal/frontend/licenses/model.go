@@ -99,22 +99,21 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 }
 
 func (m Model) listKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
-	last := len(m.notices) - 1
+	key := msg.String()
+	switch key { // a page, as in a notice
+	case "left":
+		key = "pgup"
+	case "right":
+		key = "pgdown"
+	}
+	if c, ok := widget.Move(key, m.cursor, len(m.notices), m.bodyHeight()); ok {
+		m.cursor = c
+		m.offset = m.follow()
+		return m, nil
+	}
 	switch msg.String() {
 	case "esc", "q":
 		return m, func() tea.Msg { return BackMsg{} }
-	case "up", "k":
-		m.cursor = max(m.cursor-1, 0)
-	case "down", "j":
-		m.cursor = max(min(m.cursor+1, last), 0)
-	case "pgup", "left":
-		m.cursor = max(m.cursor-m.bodyHeight(), 0)
-	case "pgdown", "right":
-		m.cursor = max(min(m.cursor+m.bodyHeight(), last), 0)
-	case "home", "g":
-		m.cursor = 0
-	case "end", "G":
-		m.cursor = max(last, 0)
 	case "enter", "space":
 		if len(m.notices) > 0 {
 			m.open, m.scroll = true, 0
