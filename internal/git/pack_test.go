@@ -325,3 +325,45 @@ func TestReceivePackChecked(t *testing.T) {
 		t.Errorf("the other tag stayed: %v", err)
 	}
 }
+
+// TestReceivePackHeadDeletion pushes the deletion of two branches at once:
+// the one HEAD points at is refused, so a repository keeps a default branch,
+// while the other goes.
+func TestReceivePackHeadDeletion(t *testing.T) {
+	r, b := build(t, git_util.Branched)
+	head := "refs/heads/" + b.DefaultBranch()
+	branches, err := r.Branches(context.Background())
+	if err != nil {
+		t.Fatalf("Branches: %v", err)
+	}
+	var other string
+	for _, ref := range branches {
+		if ref.Full != head {
+			other = ref.Full
+		}
+	}
+	if other == "" {
+		t.Fatalf("the fixture has no branch besides %s: %v", head, branches)
+	}
+	c := startPack(t, r.ReceivePack, "")
+	refs := advertised(c.lines(t))
+	zero := plumbing.ZeroHash.String()
+	c.send(t,
+		refs[head]+" "+zero+" "+head+"\x00report-status",
+		refs[other]+" "+zero+" "+other,
+		"")
+	report := strings.Join(c.lines(t), ", ")
+	want := "unpack ok, ng " + head + " deletion of the default branch prohibited, ok " + other
+	if report != want {
+		t.Errorf("report = %q, want %q", report, want)
+	}
+	if err := <-c.done; err != nil {
+		t.Fatalf("ReceivePack = %v", err)
+	}
+	if _, err := r.repo.Reference(plumbing.ReferenceName(head), false); err != nil {
+		t.Errorf("the default branch went: %v", err)
+	}
+	if _, err := r.repo.Reference(plumbing.ReferenceName(other), false); !errors.Is(err, plumbing.ErrReferenceNotFound) {
+		t.Errorf("the other branch stayed: %v", err)
+	}
+}

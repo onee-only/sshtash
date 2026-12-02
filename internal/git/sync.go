@@ -282,6 +282,7 @@ func (r *Repository) Fetch(ctx context.Context, rem Remote, opts SyncOptions) ([
 	// Through a storage of its own, as a push is received (see
 	// ReceivePack): written to, go-git closes the packs it has open.
 	push := r.pushStorage()
+	push.protectHead = false // a mirror follows its remote's HEAD, not its own
 	err = fetchInto(ctx, push, rem, c, opts)
 	err = errors.Join(err, push.Close(), r.kin.reindex())
 	if err == nil && opts.FollowHead {

@@ -89,11 +89,14 @@ func (r *Repository) ReceivePackChecked(ctx context.Context, in io.Reader, out i
 	return errors.Join(err, r.kin.reindex())
 }
 
-// pushStorage is a storage of its own to receive a push through.
+// pushStorage is a storage of its own to receive a push through. It guards
+// the default branch by default; a mirror fetch, which follows its remote,
+// clears protectHead.
 func (r *Repository) pushStorage() *pushStorage {
 	return &pushStorage{
-		lockedRefs: lockedRefs{Storage: newStorage(r.dotgit, pushCacheSize), mu: r.storage.mu},
-		kin:        r.kin,
+		lockedRefs:  lockedRefs{Storage: newStorage(r.dotgit, pushCacheSize), mu: r.storage.mu},
+		kin:         r.kin,
+		protectHead: true,
 	}
 }
 
@@ -111,6 +114,10 @@ type pushStorage struct {
 	reindexed error
 
 	check RefCheck // asked about each ref before it is changed, if not nil
+	// protectHead refuses deleting the branch HEAD points at, as a push
+	// may not leave a repository without a default branch; a mirror fetch,
+	// following its remote, clears it.
+	protectHead bool
 }
 
 // reindex has the repository's handles find the pack written, once: a
@@ -173,6 +180,9 @@ func (s *pushStorage) CheckAndSetReference(ref, old *plumbing.Reference) error {
 }
 
 func (s *pushStorage) RemoveReference(name plumbing.ReferenceName) error {
+	if err := s.head(name); err != nil {
+		return err
+	}
 	if s.check != nil {
 		current, err := s.Reference(name)
 		if err != nil {
@@ -183,4 +193,28 @@ func (s *pushStorage) RemoveReference(name plumbing.ReferenceName) error {
 		}
 	}
 	return s.lockedRefs.RemoveReference(name)
+}
+
+// ErrHeadDeletion is what deleting the branch HEAD points at fails with: a
+// repository without that branch has no default branch to browse or clone,
+// as git itself refuses on a non-bare push.
+var ErrHeadDeletion = errors.New("deletion of the default branch prohibited")
+
+// head refuses deleting name if it is the branch HEAD points at. A detached
+// or branchless HEAD protects nothing, as a ref it does not name.
+func (s *pushStorage) head(name plumbing.ReferenceName) error {
+	if !s.protectHead {
+		return nil
+	}
+	head, err := s.Reference(plumbing.HEAD)
+	if errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if head.Type() == plumbing.SymbolicReference && head.Target() == name {
+		return refusal{ErrHeadDeletion}
+	}
+	return nil
 }
