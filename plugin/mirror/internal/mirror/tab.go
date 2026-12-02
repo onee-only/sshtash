@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -242,7 +243,11 @@ func (t *tab) view() string {
 	}
 	line(th.Subject.Render("Mirror of"))
 	if p := t.ms.Pull; p != nil {
-		span(func() { t.row(&b, 0, p.URL, p.Credential, "", t.ms.PullState) })
+		every := "every " + time.Duration(t.m.conf.Interval).String()
+		if p.Interval > 0 {
+			every = "every " + time.Duration(p.Interval).String()
+		}
+		span(func() { t.row(&b, 0, p.URL, p.Credential, every, t.ms.PullState) })
 	} else {
 		span(func() {
 			t.marker(&b, 0)
@@ -368,20 +373,38 @@ func until(now, t time.Time) string {
 	return fmt.Sprintf("in %dh", int(d.Hours()))
 }
 
-// form is a mirror being added: a push mirror, or the pull mirror.
+// form is a mirror being added: a push mirror, or the pull mirror. Its
+// fields, by index: 0 the URL and 1 the credential for both; then, for a
+// push mirror, 2 the mode; for a pull mirror, 2 the interval's number and 3
+// its unit, and 4 the repository's name to confirm, if one is wanted.
 type form struct {
 	t    *tab
 	pull bool
 
-	field int // 0 the URL, 1 the credential, 2 the mode (push), 3 the name to confirm (pull)
+	field int
 	url   textinput.Model
 	cred  string // "" for none
 	keep  bool
+	every textinput.Model // the pull interval's number, "" for the plugin's
+	unit  int             // index into intervalUnits
 
 	seq      int // of the check the inputs are at
 	checking bool
 	result   *checkedMsg // the check of the inputs as they are, once it is back
 	name     textinput.Model
+}
+
+// intervalUnit is a unit a pull interval is set in.
+type intervalUnit struct {
+	name string
+	size time.Duration
+}
+
+var intervalUnits = []intervalUnit{
+	{"minutes", time.Minute},
+	{"hours", time.Hour},
+	{"days", 24 * time.Hour},
+	{"weeks", 7 * 24 * time.Hour},
 }
 
 // checkedMsg is a check of a remote: how many branches and tags it has,
@@ -393,14 +416,42 @@ type checkedMsg struct {
 }
 
 func (t *tab) open(pull bool) tea.Cmd {
-	f := &form{t: t, pull: pull, url: input(), name: input()}
+	f := &form{t: t, pull: pull, url: input(), name: input(), every: input(), unit: 1}
+	f.every.CharLimit = 6
+	f.every.Validate = digits
 	if pull && t.ms.Pull != nil {
 		f.url.SetValue(t.ms.Pull.URL)
 		f.cred = t.ms.Pull.Credential
+		f.setInterval(time.Duration(t.ms.Pull.Interval))
 	}
 	f.url.SetWidth(max(t.width-4, 10))
+	f.every.SetWidth(8)
 	t.form, t.note = f, ""
 	return f.url.Focus()
+}
+
+// setInterval sets the number and unit from d, in the largest unit it is a
+// whole number of; the number stays empty for d of zero (the plugin's).
+func (f *form) setInterval(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	f.unit = 0
+	for i, u := range intervalUnits {
+		if d%u.size == 0 {
+			f.unit = i
+		}
+	}
+	f.every.SetValue(strconv.FormatInt(int64(d/intervalUnits[f.unit].size), 10))
+}
+
+// interval is the pull interval the form is set to, 0 for the plugin's.
+func (f *form) interval() time.Duration {
+	n, err := strconv.ParseInt(strings.TrimSpace(f.every.Value()), 10, 64)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return time.Duration(n) * intervalUnits[f.unit].size
 }
 
 func input() textinput.Model {
@@ -411,6 +462,16 @@ func input() textinput.Model {
 	is.Cursor.Blink = false // as sshtash's own inputs
 	in.SetStyles(is)
 	return in
+}
+
+// digits rejects anything but digits, so the interval's number is one.
+func digits(s string) error {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return errors.New("digits only")
+		}
+	}
+	return nil
 }
 
 // offered is the credentials the URL's host may be given, "" (none) first.
@@ -439,6 +500,8 @@ func (f *form) problem() string {
 		return "ssh needs a credential with an ssh_key offered to " + end.Host + "."
 	case end.Scheme == "http" && f.cred != "":
 		return "Credentials are not sent over plain http."
+	case f.pull && f.interval() > 0 && f.interval() < minInterval:
+		return fmt.Sprintf("The interval is under %v: a remote is not asked more often.", minInterval)
 	}
 	return ""
 }
@@ -447,7 +510,7 @@ func (f *form) problem() string {
 func (f *form) edited() {
 	f.seq++
 	f.checking, f.result = false, nil
-	if f.field == 3 {
+	if f.field == 4 {
 		f.field = 0
 	}
 }
@@ -455,9 +518,9 @@ func (f *form) edited() {
 func (f *form) fields() int {
 	switch {
 	case f.result != nil && f.needsName():
-		return 4
+		return 5
 	case f.pull:
-		return 2
+		return 4
 	}
 	return 3
 }
@@ -490,16 +553,20 @@ func (t *tab) formKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	case "left", "right":
-		switch f.field {
-		case 1:
+		step := map[string]int{"left": -1, "right": 1}[msg.String()]
+		switch {
+		case f.field == 1:
 			creds := f.offered()
 			i := slices.Index(creds, f.cred)
-			step := map[string]int{"left": -1, "right": 1}[msg.String()]
 			f.cred = creds[(i+step+len(creds))%len(creds)]
 			f.edited()
 			return nil
-		case 2:
+		case f.field == 2 && !f.pull:
 			f.keep = !f.keep
+			f.edited()
+			return nil
+		case f.field == 3 && f.pull:
+			f.unit = (f.unit + step + len(intervalUnits)) % len(intervalUnits)
 			f.edited()
 			return nil
 		}
@@ -523,7 +590,15 @@ func (f *form) input(msg tea.Msg) tea.Cmd {
 				f.cred = creds[1] // the one offered
 			}
 		}
-	case 3:
+	case 2:
+		if f.pull {
+			before := f.every.Value()
+			f.every, cmd = f.every.Update(msg)
+			if f.every.Value() != before {
+				f.edited()
+			}
+		}
+	case 4:
 		f.name, cmd = f.name.Update(msg)
 	}
 	return cmd
@@ -533,10 +608,13 @@ func (f *form) focus(field int) tea.Cmd {
 	f.field = field
 	f.url.Blur()
 	f.name.Blur()
-	switch field {
-	case 0:
+	f.every.Blur()
+	switch {
+	case field == 0:
 		return f.url.Focus()
-	case 3:
+	case field == 2 && f.pull:
+		return f.every.Focus()
+	case field == 4:
 		return f.name.Focus()
 	}
 	return nil
@@ -556,12 +634,12 @@ func (f *form) enter() tea.Cmd {
 	}
 	if f.needsName() && f.name.Value() != t.repo.Name {
 		t.note = ""
-		return f.focus(3)
+		return f.focus(4)
 	}
 	url := strings.TrimSpace(f.url.Value())
 	var err error
 	if f.pull {
-		err = t.m.store.setPull(t.repo.Path, Pull{URL: url, Credential: f.cred})
+		err = t.m.store.setPull(t.repo.Path, Pull{URL: url, Credential: f.cred, Interval: api.Duration(f.interval())})
 		t.m.syncNow(job{id: t.repo.Path})
 		t.cursor = 0
 	} else {
@@ -648,7 +726,7 @@ func (f *form) hints() []tui.Hint {
 		hints = append(hints, tui.Bind("ctrl+t", "trust host"))
 	}
 	hints = append(hints, tui.Bind("tab", "next"))
-	if f.field == 1 || f.field == 2 {
+	if f.field == 1 || (f.field == 2 && !f.pull) || (f.field == 3 && f.pull) {
 		hints = append(hints, tui.Bind("←/→", "choose"))
 	}
 	return append(hints, tui.Bind("esc", "cancel"))
@@ -681,7 +759,11 @@ func (f *form) view(b *strings.Builder, th tui.Theme) {
 	}
 	line(label(1, "Credential"))
 	line("  ‹ " + cred + " ›" + th.Note.Render(fmt.Sprintf("  (%d offered to this host)", len(f.offered())-1)))
-	if !f.pull {
+	if f.pull {
+		line(label(2, "Interval"))
+		line("  " + f.every.View() + " ‹ " + intervalUnits[f.unit].name + " ›" +
+			th.Note.Render("  (empty for the plugin's)"))
+	} else {
 		mode := "mirror: forced, and what the remote has besides deleted, as git push --mirror"
 		if f.keep {
 			mode = "keep divergent: what has moved elsewhere at the remote is left, and what it has besides"
@@ -715,7 +797,7 @@ func (f *form) view(b *strings.Builder, th tui.Theme) {
 		}
 		if f.needsName() {
 			line(th.Delete.Render(fmt.Sprintf("This repository's %s become the remote's. Type its name, %s, to confirm:", refCount(r.local), f.t.repo.Name)))
-			line(label(3, "Name"))
+			line(label(4, "Name"))
 			line("  " + f.name.View())
 		}
 		line(th.Note.Render("enter saves."))

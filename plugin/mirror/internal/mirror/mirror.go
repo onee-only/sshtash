@@ -279,9 +279,13 @@ func (m *Mirror) sync(parent context.Context, j job) {
 	}
 	var url, cred string
 	var st State
+	interval := time.Duration(m.conf.Interval)
 	switch p := ms.pushByID(j.push); {
 	case j.push == "" && ms.Pull != nil:
 		url, cred, st = ms.Pull.URL, ms.Pull.Credential, ms.PullState
+		if ms.Pull.Interval > 0 {
+			interval = time.Duration(ms.Pull.Interval)
+		}
 	case p != nil:
 		url, cred, st = p.URL, p.Credential, ms.States[p.ID]
 	default:
@@ -303,7 +307,7 @@ func (m *Mirror) sync(parent context.Context, j job) {
 	if parent.Err() != nil {
 		return // stopping: tried again as sshtash starts
 	}
-	m.settle(j, repo, &st, err)
+	m.settle(j, repo, &st, interval, err)
 	if err := m.store.setState(j, st); err != nil {
 		m.host.Logger().Error("Could not record a sync", "id", j.id, "error", err)
 	}
@@ -335,8 +339,9 @@ func (m *Mirror) push(ctx context.Context, j job, rem api.Remote, keep bool, st 
 }
 
 // settle records in st how the sync went, err its error, and when the
-// mirror is next tried.
-func (m *Mirror) settle(j job, repo api.Repo, st *State, err error) {
+// mirror is next tried: a pull mirror every interval, its own or the
+// plugin's.
+func (m *Mirror) settle(j job, repo api.Repo, st *State, interval time.Duration, err error) {
 	log := m.host.Logger().With("repo", repo.Name, "mirror", st.what(j))
 	var unknown *api.UnknownHostError
 	var changed *api.HostKeyChangedError
@@ -356,14 +361,14 @@ func (m *Mirror) settle(j job, repo api.Repo, st *State, err error) {
 	}
 	if st.failing() {
 		st.Failures++
-		st.NextTry = st.LastTry.Add(m.backoff(st.Failures))
+		st.NextTry = st.LastTry.Add(backoff(st.Failures, interval))
 		log.Warn("Mirror failed", "error", st.Err, "next", st.NextTry.Format(time.RFC3339))
 		return
 	}
 	st.Failures, st.LastOK = 0, st.LastTry
 	st.NextTry = time.Time{}
 	if j.push == "" {
-		st.NextTry = st.LastTry.Add(time.Duration(m.conf.Interval))
+		st.NextTry = st.LastTry.Add(interval)
 	}
 	if len(st.Refs) > 0 {
 		log.Info("Mirrored", "refs", len(st.Refs))
@@ -371,10 +376,10 @@ func (m *Mirror) settle(j job, repo api.Repo, st *State, err error) {
 }
 
 // backoff is how long a mirror that failed n times running waits: a
-// minute, doubled each time, up to the interval.
-func (m *Mirror) backoff(n int) time.Duration {
+// minute, doubled each time, up to interval.
+func backoff(n int, interval time.Duration) time.Duration {
 	d := time.Minute << min(n-1, 16)
-	return min(d, time.Duration(m.conf.Interval))
+	return min(d, interval)
 }
 
 // remote is url, with the credential named cred ("" for none).

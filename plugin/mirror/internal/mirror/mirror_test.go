@@ -180,6 +180,27 @@ func TestPull(t *testing.T) {
 	}
 }
 
+// TestPullInterval checks a pull mirror with its own interval is tried
+// again at that interval, not the plugin's.
+func TestPullInterval(t *testing.T) {
+	up := serve(t, git_util.Branched, "", "")
+	h := plugin_util.New(t)
+	repo := h.AddRepo("mirror", nil)
+	m, _ := started(t, h, map[string]any{"ca_files": []any{up.CA}})
+
+	// The plugin's interval is an hour; this mirror's is a day.
+	day := api.Duration(24 * time.Hour)
+	if err := m.store.setPull(repo.Path, Pull{URL: up.URL, Interval: day}); err != nil {
+		t.Fatal(err)
+	}
+	m.syncNow(job{id: repo.Path})
+	settle(t, h, m)
+	st := must(m.store.state(job{id: repo.Path}))
+	if st.failing() || st.NextTry.Before(st.LastOK.Add(23*time.Hour)) {
+		t.Errorf("state %+v: next try is not a day off", st)
+	}
+}
+
 // pushTable is a configuration with the credential tok for the remote.
 func pushTable(t *testing.T, up *remote) map[string]any {
 	t.Helper()
@@ -541,6 +562,39 @@ func TestTabPullTrustsHost(t *testing.T) {
 	tab = drive.Press(tab, "enter")
 	if p := must(m.store.mirrors(repo.Path)).Pull; p == nil || p.Credential != "deploy" {
 		t.Fatalf("not saved: %+v\n%s", p, tab.View())
+	}
+}
+
+// TestTabPullInterval checks the admin sets a pull mirror's own interval on
+// the tab, as a number and a unit.
+func TestTabPullInterval(t *testing.T) {
+	up := serve(t, git_util.Branched, "", "")
+	h := plugin_util.New(t)
+	repo := h.AddRepo("proj", nil) // no refs: no name to confirm
+	h.SetMode(api.Local)
+	m, _ := started(t, h, map[string]any{"ca_files": []any{up.CA}})
+
+	tab := drive.Press(h.Tabs("proj", api.Viewer{Admin: true})[0].SetSize(100, 30), "m")
+	tab = drive.Send(tab, tea.PasteMsg{Content: up.URL})
+	// To the interval: field 2 the number, field 3 the unit. Hours is the
+	// default, so one right makes it days.
+	tab = drive.Press(tab, "tab", "tab", "3", "tab", "right")
+	if v := ansi.Strip(tab.View()); !strings.Contains(v, "3") || !strings.Contains(v, "‹ days ›") {
+		t.Fatalf("the interval is not shown as 3 days:\n%s", v)
+	}
+	tab = drive.Press(tab, "enter", "enter")
+	if p := must(m.store.mirrors(repo.Path)).Pull; p == nil || time.Duration(p.Interval) != 72*time.Hour {
+		t.Fatalf("saved interval %+v, want 3 days", p)
+	}
+
+	// An interval under the minimum is refused. Minutes is first, one left
+	// from hours.
+	h.AddRepo("proj2", nil)
+	tab = drive.Press(h.Tabs("proj2", api.Viewer{Admin: true})[0].SetSize(100, 30), "m")
+	tab = drive.Send(tab, tea.PasteMsg{Content: up.URL})
+	tab = drive.Press(tab, "tab", "tab", "1", "tab", "left") // one minute, under the five
+	if v := ansi.Strip(tab.View()); !strings.Contains(v, "under") {
+		t.Errorf("an interval of a minute is not refused:\n%s", v)
 	}
 }
 

@@ -31,6 +31,8 @@ func key(parts ...string) []byte { return []byte(strings.Join(parts, sep)) }
 type Pull struct {
 	URL        string `json:"url"`
 	Credential string `json:"credential,omitempty"` // "" for none
+	// Interval is how often this mirror is fetched; 0 takes the plugin's.
+	Interval api.Duration `json:"interval,omitempty"`
 }
 
 // Push is a remote a repository is mirrored to: it is pushed to as the
