@@ -247,7 +247,7 @@ func (t *tab) update(msg tea.Msg) tea.Cmd {
 		t.repo = msg.Repo
 	case changedMsg:
 		// Waiting first, then reading: no change is missed.
-		cmds := []tea.Cmd{t.m.signal(t.repo.Path).Wait(t.ctx, changedMsg{}), t.load()}
+		cmds := []tea.Cmd{t.m.signal(t.repo.Path, t.kind).Wait(t.ctx, changedMsg{}), t.load()}
 		if t.open != nil {
 			cmds = append(cmds, t.loadThread(false))
 		}

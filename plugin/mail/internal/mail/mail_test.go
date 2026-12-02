@@ -384,7 +384,7 @@ func TestListScroll(t *testing.T) {
 }
 
 // TestTabWakes checks a tab waits for the daemon's events, and is woken by
-// one: no reading every while.
+// one of its kind: no reading every while, nor for another kind's.
 func TestTabWakes(t *testing.T) {
 	s := serve(t)
 	tab := tabNamed(t, s.h, "Issues", api.Viewer{})
@@ -403,6 +403,13 @@ func TestTabWakes(t *testing.T) {
 	select {
 	case msg := <-woke:
 		t.Fatalf("woken before any mail: %#v", msg)
+	case <-time.After(50 * time.Millisecond):
+	}
+	s.mail(t, patchMail)
+	s.wait(t, func() bool { return s.h.Labels("proj", api.Viewer{})[0].Tag == "1 patch" }, "the patch was counted")
+	select {
+	case msg := <-woke:
+		t.Fatalf("woken by a patch: %#v", msg)
 	case <-time.After(50 * time.Millisecond):
 	}
 	s.mail(t, "From: A <a@elsewhere.example>\nSubject: Woken\nMessage-ID: <w@x>\n\nx\n")

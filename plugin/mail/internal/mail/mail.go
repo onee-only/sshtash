@@ -74,8 +74,9 @@ type Mail struct {
 	counts map[pluginapi.RepoID]api.Counts
 	// accepts is what each public repository takes by mail.
 	accepts map[pluginapi.RepoID]api.Accepts
-	// changes tells each repository's tabs of its events, to read again.
-	changes map[pluginapi.RepoID]*tui.Signal
+	// changes tells each repository's tabs of a kind of its events of
+	// that kind, to read again.
+	changes map[changeKey]*tui.Signal
 	// events counts the events followed and what is set to be taken, and
 	// told and set are each repository's count as its last event was and
 	// as what it takes was last set: newer than a list asked for before
@@ -118,7 +119,7 @@ func (m *Mail) Start(_ context.Context, h pluginapi.Host) (plugin.Hooks, error) 
 		return plugin.Hooks{}, err
 	}
 	m.host, m.sync = h, make(chan struct{}, 1)
-	m.counts, m.changes, m.told = map[pluginapi.RepoID]api.Counts{}, map[pluginapi.RepoID]*tui.Signal{}, map[pluginapi.RepoID]uint64{}
+	m.counts, m.changes, m.told = map[pluginapi.RepoID]api.Counts{}, map[changeKey]*tui.Signal{}, map[pluginapi.RepoID]uint64{}
 	m.accepts, m.set = map[pluginapi.RepoID]api.Accepts{}, map[pluginapi.RepoID]uint64{}
 	err = h.KV().View(func(b pluginapi.Bucket) error {
 		m.domain = string(b.Get(keyDomain))
@@ -340,7 +341,7 @@ func (m *Mail) follow(ctx context.Context) error {
 		m.counts[ev.Repo], m.told[ev.Repo] = ev.Counts, m.events
 		k := kept{Counts: ev.Counts, Accepts: m.accepts[ev.Repo]}
 		m.mu.Unlock()
-		m.signal(ev.Repo).Notify()
+		m.signal(ev.Repo, ev.Kind).Notify()
 		m.host.Relabel()
 		err := m.host.KV().Update(func(b pluginapi.Bucket) error {
 			cb, err := b.Bucket(bucketCounts)
@@ -364,14 +365,22 @@ func decodeEvent(raw []byte) (api.Event, bool) {
 	return ev, err == nil && ev.Repo != ""
 }
 
-// signal is what tells the repository id's tabs it changed.
-func (m *Mail) signal(id pluginapi.RepoID) *tui.Signal {
+// changeKey is a repository's threads of a kind.
+type changeKey struct {
+	repo pluginapi.RepoID
+	kind api.Kind
+}
+
+// signal is what tells the repository id's tabs of kind that its threads
+// of that kind changed: a thread's kind is its for good.
+func (m *Mail) signal(id pluginapi.RepoID, kind api.Kind) *tui.Signal {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s, ok := m.changes[id]
+	k := changeKey{id, kind}
+	s, ok := m.changes[k]
 	if !ok {
 		s = &tui.Signal{}
-		m.changes[id] = s
+		m.changes[k] = s
 	}
 	return s
 }
