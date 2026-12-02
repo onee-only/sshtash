@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync/atomic"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
@@ -29,6 +28,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/markdown"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
+	"github.com/onee-only/sshtash/internal/frontend/utils/job"
 	"github.com/onee-only/sshtash/internal/git"
 )
 
@@ -39,10 +39,6 @@ type AbsentMsg struct{ Rev string }
 type Styles struct {
 	Note lipgloss.Style // notes in place of the README
 }
-
-// jobs numbers the loads, process-wide, so a reply meant for another copy
-// of the tab never matches.
-var jobs atomic.Uint64
 
 // key identifies a rendering: the revision, at which width and for which
 // background. The zero key is nothing.
@@ -76,8 +72,8 @@ type Model struct {
 	width, height int
 	dark          bool
 
-	rev string // the revision asked for ("" = none)
-	job uint64 // the load in flight (0 = none)
+	rev string  // the revision asked for ("" = none)
+	job job.Job // the load in flight
 
 	// The README read, and the revision it is for ("" = none).
 	loaded string
@@ -90,7 +86,7 @@ type Model struct {
 	lines   []string
 	shown   key
 	doing   key
-	doingAt uint64 // its job
+	doingAt job.Job // its job
 }
 
 // New builds the tab, whose loads run in ctx.
@@ -117,17 +113,18 @@ func (m Model) SetDark(dark bool) Model {
 // already.
 func (m Model) Load(r browse.Reader, rev string) (Model, tea.Cmd) {
 	switch {
-	case rev == "", rev == m.rev && m.job != 0:
+	case rev == "", rev == m.rev && m.job.Running():
 		return m, nil
 	case rev == m.loaded:
-		m.rev, m.job = rev, 0
+		m.job.Stop()
+		m.rev = rev
 		return m, nil
 	}
-	m.rev, m.job = rev, jobs.Add(1)
-	ctx, job := m.ctx, m.job
+	m.rev, m.job = rev, job.New()
+	ctx, id := m.ctx, m.job.ID()
 	return m, func() tea.Msg {
 		readme, err := browse.ReadReadme(ctx, r, rev)
-		return loadedMsg{job: job, rev: rev, readme: readme, err: err}
+		return loadedMsg{job: id, rev: rev, readme: readme, err: err}
 	}
 }
 
@@ -135,7 +132,8 @@ func (m Model) Load(r browse.Reader, rev string) (Model, tea.Cmd) {
 // load in flight is dropped. The rendering shown stays until the next one
 // replaces it.
 func (m Model) Reset() Model {
-	m.rev, m.job = "", 0
+	m.job.Stop()
+	m.rev = ""
 	return m
 }
 
@@ -150,20 +148,21 @@ func (m Model) Absent() bool {
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case loadedMsg:
-		if msg.job != m.job || m.job == 0 {
+		if !m.job.Is(msg.job) {
 			return m, nil
 		}
-		m.job = 0
+		m.job.Stop()
 		m.loaded, m.readme, m.err = msg.rev, msg.readme, msg.err
 		if m.Absent() {
 			rev := m.rev
 			return m, func() tea.Msg { return AbsentMsg{Rev: rev} }
 		}
 	case renderedMsg:
-		if msg.job != m.doingAt || m.doingAt == 0 {
+		if !m.doingAt.Is(msg.job) {
 			return m, nil // another tab's
 		}
-		m.doing, m.doingAt = key{}, 0
+		m.doing = key{}
+		m.doingAt.Stop()
 		m.apply(msg)
 	case tea.KeyPressMsg:
 		m.scroll(msg.String())
@@ -207,11 +206,11 @@ func (m Model) Work() (Model, tea.Cmd) {
 	if want == (key{}) || want == m.shown || m.doing != (key{}) {
 		return m, nil
 	}
-	m.doing, m.doingAt = want, jobs.Add(1)
-	raw, job := m.readme.Raw, m.doingAt
+	m.doing, m.doingAt = want, job.New()
+	raw, id := m.readme.Raw, m.doingAt.ID()
 	return m, func() tea.Msg {
 		out, err := markdown.Render(raw, want.width, want.dark)
-		return renderedMsg{job: job, key: want, out: out, err: err}
+		return renderedMsg{job: id, key: want, out: out, err: err}
 	}
 }
 

@@ -19,13 +19,13 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
+	"github.com/onee-only/sshtash/internal/frontend/utils/job"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
@@ -55,10 +55,6 @@ type Styles struct {
 	File   lipgloss.Style // a file's row
 }
 
-// jobs numbers the listings, process-wide, so a reply meant for another
-// copy of the tab, or another tab, never matches.
-var jobs atomic.Uint64
-
 // loadedMsg is a listing as read.
 type loadedMsg struct {
 	job     uint64
@@ -82,8 +78,8 @@ type Model struct {
 	// selected is the entry to put the cursor on once the listing for dir
 	// is shown.
 	selected string
-	job      uint64 // the listing in flight (0 = none)
-	loading  string // key(rev, dir) it is for
+	job      job.Job // the listing in flight
+	loading  string  // key(rev, dir) it is for
 
 	// The listing shown, and what it is for (key(rev, dir), "" = none).
 	key     string
@@ -120,7 +116,7 @@ func (m Model) Load(r browse.Reader, rev string) (Model, tea.Cmd) {
 		m.applySelected()
 		return m, nil
 	}
-	if m.job != 0 && m.loading == key(rev, m.dir) {
+	if m.job.Running() && m.loading == key(rev, m.dir) {
 		return m, nil
 	}
 	return m, m.load()
@@ -131,7 +127,8 @@ func (m Model) Load(r browse.Reader, rev string) (Model, tea.Cmd) {
 // it waits for the next revision's listing, and the listing in flight is
 // dropped. The directory is kept.
 func (m Model) Reset() Model {
-	m.rev, m.job, m.loading = "", 0, ""
+	m.job.Stop()
+	m.rev, m.loading = "", ""
 	return m
 }
 
@@ -193,10 +190,10 @@ func (m Model) shown() bool {
 // load lists the directory asked for. A directory the revision does not
 // have is replaced by its nearest ancestor that it does.
 func (m *Model) load() tea.Cmd {
-	m.job, m.loading = jobs.Add(1), key(m.rev, m.dir)
-	ctx, r, rev, dir, job := m.ctx, m.git, m.rev, m.dir, m.job
+	m.job, m.loading = job.New(), key(m.rev, m.dir)
+	ctx, r, rev, dir, id := m.ctx, m.git, m.rev, m.dir, m.job.ID()
 	return func() tea.Msg {
-		msg := loadedMsg{job: job, rev: rev}
+		msg := loadedMsg{job: id, rev: rev}
 		msg.dir, msg.entries, msg.err = browse.NearestDir(ctx, r, rev, dir)
 		if msg.dir != dir {
 			msg.missing = dir
@@ -209,10 +206,11 @@ func (m *Model) load() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case loadedMsg:
-		if msg.job != m.job || m.job == 0 {
+		if !m.job.Is(msg.job) {
 			return m, nil
 		}
-		m.job, m.loading = 0, ""
+		m.job.Stop()
+		m.loading = ""
 		m.apply(msg)
 	case tea.KeyPressMsg:
 		return m.press(msg)
@@ -238,7 +236,8 @@ func (m *Model) apply(msg loadedMsg) {
 // forgets it. The listing shown is the one wanted, so a listing in flight is
 // dropped.
 func (m *Model) applySelected() {
-	m.job, m.loading = 0, ""
+	m.job.Stop()
+	m.loading = ""
 	if i := slices.IndexFunc(m.entries, func(e git.TreeEntry) bool { return e.Path == m.selected }); i >= 0 {
 		m.cursor = i
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/markdown"
+	"github.com/onee-only/sshtash/internal/frontend/utils/job"
 )
 
 // Work starts the background jobs the file as shown is missing (its
@@ -21,11 +22,11 @@ func (m Model) Work() (Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	// One render at a time, as the README's (see readme.Model.Work).
 	if want := m.renderWant(); want != (key{}) && want != m.mdKey && m.mdDoing == (key{}) {
-		m.mdDoing, m.mdJob = want, jobs.Add(1)
-		raw, job := m.raw, m.mdJob
+		m.mdDoing, m.mdJob = want, job.New()
+		raw, id := m.raw, m.mdJob.ID()
 		cmds = append(cmds, func() tea.Msg {
 			out, err := markdown.Render(raw, want.width, want.dark)
-			return renderedMsg{job: job, key: want, out: out, err: err}
+			return renderedMsg{job: id, key: want, out: out, err: err}
 		})
 	}
 	switch want := m.paintWant(); {
@@ -55,22 +56,21 @@ func (m Model) paintWant() key {
 // startPaint highlights the file for want in the background.
 func (m *Model) startPaint(want key) tea.Cmd {
 	m.stopPaint()
-	ctx, cancel := context.WithCancel(m.ctx)
-	m.paintJob, m.paintStop, m.painting = jobs.Add(1), cancel, want
-	paint, lexer, lines, job := m.highlight, m.lexer, m.lines, m.paintJob
+	var ctx context.Context
+	m.paintJob, ctx = job.Start(m.ctx)
+	m.painting = want
+	paint, lexer, lines, id := m.highlight, m.lexer, m.lines, m.paintJob.ID()
 	return func() tea.Msg {
 		painted, err := paint(ctx, lexer, lines, want.dark)
-		return paintedMsg{job: job, key: want, lines: painted, err: err}
+		return paintedMsg{job: id, key: want, lines: painted, err: err}
 	}
 }
 
 // stopPaint cancels the running highlight, if any: the user has moved to
 // another file, revision or background, so its result would be dropped.
 func (m *Model) stopPaint() {
-	if m.paintStop != nil {
-		m.paintStop()
-	}
-	m.paintJob, m.paintStop, m.painting = 0, nil, key{}
+	m.paintJob.Stop()
+	m.painting = key{}
 }
 
 // applyPaint shows the painted lines, keeping the scroll position. A failed

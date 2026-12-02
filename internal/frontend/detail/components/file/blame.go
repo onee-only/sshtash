@@ -14,6 +14,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
+	"github.com/onee-only/sshtash/internal/frontend/utils/job"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
 )
@@ -58,21 +59,20 @@ func (m Model) blameWant() string {
 // startBlame blames the file for want in the background.
 func (m *Model) startBlame(want string) tea.Cmd {
 	m.stopBlame()
-	ctx, cancel := context.WithCancel(m.ctx)
-	m.blameJob, m.blameStop, m.blaming = jobs.Add(1), cancel, want
-	g, rev, p, job := m.git, m.rev, m.path, m.blameJob
+	var ctx context.Context
+	m.blameJob, ctx = job.Start(m.ctx)
+	m.blaming = want
+	g, rev, p, id := m.git, m.rev, m.path, m.blameJob.ID()
 	return func() tea.Msg {
 		hunks, err := g.Blame(ctx, rev, p)
-		return blamedMsg{job: job, key: want, hunks: hunks, err: err}
+		return blamedMsg{job: id, key: want, hunks: hunks, err: err}
 	}
 }
 
 // stopBlame cancels the running blame, if any.
 func (m *Model) stopBlame() {
-	if m.blameStop != nil {
-		m.blameStop()
-	}
-	m.blameJob, m.blameStop, m.blaming = 0, nil, ""
+	m.blameJob.Stop()
+	m.blaming = ""
 }
 
 // applyBlame shows the blame, if it is still wanted.

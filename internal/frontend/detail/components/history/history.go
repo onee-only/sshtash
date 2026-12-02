@@ -18,13 +18,13 @@ import (
 	"context"
 	"strconv"
 	"strings"
-	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
+	"github.com/onee-only/sshtash/internal/frontend/utils/job"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
@@ -60,10 +60,6 @@ type Styles struct {
 	Page    widget.PageStyles
 }
 
-// jobs numbers the page loads, process-wide, so a reply meant for another
-// copy of the tab, or another tab, never matches.
-var jobs atomic.Uint64
-
 // loadedMsg is a page as read.
 type loadedMsg struct {
 	job     uint64
@@ -85,8 +81,7 @@ type Model struct {
 	git   browse.Reader
 	rev   string // the revision asked for ("" = none)
 	pager *pager
-	job   uint64             // the load in flight (0 = none)
-	stop  context.CancelFunc // stops it; nil with none
+	job   job.Job // the load in flight
 	// restore is where to put the tab once the next page loads: a page to
 	// load, and a commit to put the cursor on.
 	restore Place
@@ -140,7 +135,7 @@ func (m Model) Load(r browse.Reader, rev string) (Model, tea.Cmd) {
 	if rev == "" {
 		return m, nil
 	}
-	if m.loaded == rev || (m.rev == rev && m.job != 0) {
+	if m.loaded == rev || (m.rev == rev && m.job.Running()) {
 		m.rev = rev
 		return m, nil
 	}
@@ -184,10 +179,7 @@ func (m Model) Close() Model {
 
 // stopLoad stops the load in flight, if any: its reply is not shown.
 func (m *Model) stopLoad() {
-	if m.stop != nil {
-		m.stop()
-	}
-	m.job, m.stop = 0, nil
+	m.job.Stop()
 }
 
 // loadPage reads page of the history asked for, through its pager: a new
@@ -201,12 +193,11 @@ func (m *Model) loadPage(page int) tea.Cmd {
 	}
 	m.stopLoad()
 	var ctx context.Context
-	ctx, m.stop = context.WithCancel(m.ctx)
-	m.job = jobs.Add(1)
-	pager, rev, size, job := m.pager, m.rev, m.pageSize, m.job
+	m.job, ctx = job.Start(m.ctx)
+	pager, rev, size, id := m.pager, m.rev, m.pageSize, m.job.ID()
 	return func() tea.Msg {
 		commits, hasNext, err := pager.Page(ctx, page, size)
-		return loadedMsg{job: job, rev: rev, page: page, commits: commits, hasNext: hasNext, err: err}
+		return loadedMsg{job: id, rev: rev, page: page, commits: commits, hasNext: hasNext, err: err}
 	}
 }
 
@@ -229,7 +220,7 @@ func (m Model) MultiPage() bool {
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case loadedMsg:
-		if msg.job != m.job || m.job == 0 {
+		if !m.job.Is(msg.job) {
 			return m, nil
 		}
 		m.stopLoad()

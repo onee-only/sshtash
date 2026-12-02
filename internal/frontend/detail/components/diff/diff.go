@@ -27,7 +27,6 @@ package diff
 import (
 	"context"
 	"slices"
-	"sync/atomic"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
@@ -36,6 +35,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/pane"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
+	"github.com/onee-only/sshtash/internal/frontend/utils/job"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
 )
@@ -111,10 +111,7 @@ type Model struct {
 	focusOpen      bool   // and to open
 	wrap           bool   // soft-wrap long lines instead of scrolling sideways
 
-	// The background job: its cancel (nil for none) and request number
-	// (job, 0 for none; see jobs).
-	stop context.CancelFunc
-	job  uint64
+	work job.Job // the background job, if one is running
 
 	// The open file's lines as laid out: the gutter's line numbers before
 	// and after for each (0 = none), and the change they are for (-1 =
@@ -148,10 +145,6 @@ type diffedMsg struct {
 	diff  git.FileDiff
 	err   error
 }
-
-// jobs numbers the jobs, process-wide, so a reply meant for another copy of
-// the view (another repository's screen) never matches.
-var jobs atomic.Uint64
 
 // New builds a closed diff view whose jobs run in ctx.
 func New(ctx context.Context, st Styles) Model {
@@ -214,7 +207,7 @@ func (m Model) show(d Model) (Model, tea.Cmd) {
 
 // Close closes the diff, cancelling its job.
 func (m Model) Close() Model {
-	m = m.stopJob()
+	m.work.Stop()
 	m.commit, m.base, m.twoDot, m.own, m.title = "", git.Ref{}, false, 0, ""
 	m.listed, m.cmp, m.changes, m.files, m.err = false, git.Comparison{}, nil, nil, nil
 	m.cursor, m.scroll, m.open, m.focus, m.focusOpen, m.wrap = 0, 0, false, "", false, false
@@ -225,19 +218,10 @@ func (m Model) Close() Model {
 // start begins a job, cancelling the one running, and returns its context
 // and number.
 func (m *Model) start() (context.Context, uint64) {
-	*m = m.stopJob()
-	ctx, cancel := context.WithCancel(m.ctx)
-	m.stop, m.job = cancel, jobs.Add(1)
-	return ctx, m.job
-}
-
-// stopJob cancels the job running, if any; its reply is then dropped.
-func (m Model) stopJob() Model {
-	if m.stop != nil {
-		m.stop()
-	}
-	m.stop, m.job = nil, 0
-	return m
+	m.work.Stop()
+	var ctx context.Context
+	m.work, ctx = job.Start(m.ctx)
+	return ctx, m.work.ID()
 }
 
 // IsOpen reports whether a diff is shown.
@@ -264,12 +248,12 @@ func (m Model) SetSize(width, height int) Model {
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case listedMsg:
-		if msg.job != m.job || m.job == 0 {
+		if !m.work.Is(msg.job) {
 			return m, nil
 		}
 		return m.applyList(msg)
 	case diffedMsg:
-		if msg.job != m.job || m.job == 0 {
+		if !m.work.Is(msg.job) {
 			return m, nil
 		}
 		m.applyFile(msg)
@@ -289,7 +273,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 
 // applyList shows the list of changes, opening the focused file.
 func (m Model) applyList(msg listedMsg) (Model, tea.Cmd) {
-	m = m.stopJob() // done; releases the context
+	m.work.Stop() // done; releases the context
 	m.listed, m.cmp, m.changes, m.err = true, msg.cmp, msg.cmp.Changes, msg.err
 	m.files = make([]result, len(m.changes))
 	m.cursor = max(min(m.cursor, len(m.changes)-1), 0)
@@ -316,7 +300,7 @@ func (m Model) applyList(msg listedMsg) (Model, tea.Cmd) {
 // change every file there is.
 func (m Model) Work() (Model, tea.Cmd) {
 	i := m.want()
-	if i < 0 || m.stop != nil {
+	if i < 0 || m.work.Running() {
 		return m, nil
 	}
 	ctx, job := m.start()
@@ -363,7 +347,7 @@ func (m *Model) trim() {
 
 // applyFile stores a file's diff, showing it if it is the open file.
 func (m *Model) applyFile(msg diffedMsg) {
-	*m = m.stopJob() // done; releases the context
+	m.work.Stop() // done; releases the context
 	if msg.index >= len(m.files) {
 		return
 	}

@@ -28,7 +28,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"sync/atomic"
 
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
@@ -41,6 +40,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/pane"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/frontend/utils/highlight"
+	"github.com/onee-only/sshtash/internal/frontend/utils/job"
 	"github.com/onee-only/sshtash/internal/git"
 )
 
@@ -112,10 +112,6 @@ type key struct {
 	dark  bool
 }
 
-// jobs numbers the background jobs, process-wide, so a reply meant for
-// another copy of the view, or another view, never matches.
-var jobs atomic.Uint64
-
 // Model is the file view. Its zero value is not usable; build it with New. It
 // starts closed.
 type Model struct {
@@ -161,15 +157,13 @@ type Model struct {
 
 	content // the loaded content; the zero value while it loads
 
-	// The background jobs: the load's number (0 = none), and the
-	// highlight's and the blame's numbers, cancels and what they are for.
-	loading   uint64
-	paintJob  uint64
-	paintStop context.CancelFunc
-	painting  key
-	blameJob  uint64
-	blameStop context.CancelFunc
-	blaming   string
+	// The background jobs: the load, and the highlight and the blame,
+	// with what they are for.
+	loading  job.Job
+	paintJob job.Job
+	painting key
+	blameJob job.Job
+	blaming  string
 }
 
 // content is a file as loaded at one revision, with what is made from it in
@@ -190,7 +184,7 @@ type content struct {
 	md      string   // the rendered Markdown, for mdKey
 	mdKey   key      // what md was rendered at
 	mdDoing key      // the render in flight
-	mdJob   uint64   // its job
+	mdJob   job.Job  // its job
 
 	hunks    []git.BlameHunk // the blame, once blamed
 	blamed   bool            // the blame has arrived (hunks or blameErr)
@@ -318,7 +312,8 @@ func (m Model) Close() Model {
 func (m Model) Unload() Model {
 	m.stopPaint()
 	m.stopBlame()
-	m.content, m.restore, m.loading, m.rev = content{}, 0, 0, ""
+	m.loading.Stop()
+	m.content, m.restore, m.rev = content{}, 0, ""
 	return m
 }
 
@@ -332,19 +327,19 @@ func (m Model) Restore(offset int) Model {
 // loading already. A file not opened from a listing at rev is looked up in
 // its directory.
 func (m Model) Load(r Reader, rev string) (Model, tea.Cmd) {
-	if m.path == "" || rev == "" || (m.rev == rev && (m.loaded() || m.loading != 0)) {
+	if m.path == "" || rev == "" || (m.rev == rev && (m.loaded() || m.loading.Running())) {
 		return m, nil
 	}
 	m.git, m.rev = r, rev
-	m.loading = jobs.Add(1)
-	ctx, job, p := m.ctx, m.loading, m.path
+	m.loading = job.New()
+	ctx, id, p := m.ctx, m.loading.ID(), m.path
 	var entry *git.TreeEntry
 	if m.fromRev == rev {
 		e := m.from
 		entry = &e
 	}
 	return m, func() tea.Msg {
-		msg := loadedMsg{job: job, path: p}
+		msg := loadedMsg{job: id, path: p}
 		f, err := browse.ReadFile(ctx, r, rev, p, entry)
 		var missing *browse.MissingError
 		if errors.As(err, &missing) {
@@ -392,24 +387,25 @@ func (m Model) loaded() bool {
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case loadedMsg:
-		if msg.job != m.loading || m.loading == 0 {
+		if !m.loading.Is(msg.job) {
 			return m, nil
 		}
-		m.loading = 0
+		m.loading.Stop()
 		return m.applyLoad(msg)
 	case paintedMsg:
-		if msg.job != m.paintJob || m.paintJob == 0 {
+		if !m.paintJob.Is(msg.job) {
 			return m, nil
 		}
 		m.applyPaint(msg)
 	case renderedMsg:
-		if msg.job != m.mdJob || m.mdJob == 0 {
+		if !m.mdJob.Is(msg.job) {
 			return m, nil // another view's
 		}
-		m.mdDoing, m.mdJob = key{}, 0
+		m.mdDoing = key{}
+		m.mdJob.Stop()
 		m.applyRender(msg)
 	case blamedMsg:
-		if msg.job != m.blameJob || m.blameJob == 0 {
+		if !m.blameJob.Is(msg.job) {
 			return m, nil
 		}
 		m.applyBlame(msg)

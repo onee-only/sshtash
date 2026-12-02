@@ -29,8 +29,8 @@ func TestResetStops(t *testing.T) {
 	m, cmd := New(t.Context(), Styles{}).SetSize(100, 20).Load(r, b.Head().String())
 	pager := m.pager
 	m = m.Reset()
-	if m.pager != nil || m.job != 0 || m.stop != nil {
-		t.Errorf("after Reset: pager %v, job %d", m.pager, m.job)
+	if m.pager != nil || m.job.Running() {
+		t.Errorf("after Reset: pager %v, running %v", m.pager, m.job.Running())
 	}
 	msg := cmd().(loadedMsg)
 	if !errors.Is(msg.err, errClosed) && !errors.Is(msg.err, context.Canceled) {
