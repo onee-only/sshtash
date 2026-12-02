@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,6 +71,52 @@ func BenchmarkCounts(b *testing.B) {
 		})
 		if err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkThread reads a thread of 30 messages, each a reply quoting
+// the last, as it is opened.
+func BenchmarkThread(b *testing.B) {
+	s, err := openStore(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = s.close() })
+	when := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
+	t := &threadRec{Summary: api.Summary{Num: 1, Kind: api.Issue, Title: "thread", State: api.Open}}
+	body := ""
+	for i := range 30 {
+		body = "Reply " + strconv.Itoa(i) + ", with some words of its own.\r\n\r\n" +
+			strings.ReplaceAll("> "+body, "\r\n", "\r\n> ") + "\r\n"
+		if len(body) > 4000 {
+			body = body[:4000] + "\r\n"
+		}
+		raw := "From: Alice <alice@example.org>\r\nTo: proj@forge.example\r\nSubject: Re: thread\r\n" +
+			"Date: Mon, 2 Nov 2026 10:00:00 +0000\r\nMessage-ID: <" + strconv.Itoa(i) + "@example.org>\r\n" +
+			"Content-Type: text/plain; charset=utf-8\r\n\r\n" + body
+		hash, err := s.keep("raw", []byte(raw))
+		if err != nil {
+			b.Fatal(err)
+		}
+		t.Messages = append(t.Messages, msgRef{Hash: hash, MessageID: strconv.Itoa(i) + "@example.org", Kind: api.Comment,
+			Date: when, Received: when, From: api.Person{Name: "Alice", Addr: "alice@example.org"}})
+	}
+	err = s.db.Update(func(tx *bolt.Tx) error {
+		if err := putJSON(tx.Bucket(bucketRepos), []byte("id-proj"), repoRec{Name: "proj", Public: true}); err != nil {
+			return err
+		}
+		return putThread(tx, "id-proj", t)
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	d := &Daemon{store: s, conf: &Config{Domain: "forge.example"}}
+	for b.Loop() {
+		rec := httptest.NewRecorder()
+		d.getThread(rec, httptest.NewRequest(http.MethodGet, api.PathThread+"?repo=id-proj&num=1", nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Reply 29") {
+			b.Fatal(rec.Code, rec.Body)
 		}
 	}
 }
