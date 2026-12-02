@@ -579,6 +579,42 @@ func TestSettings(t *testing.T) {
 	}
 }
 
+// TestRelabeled checks Relabeled is a command replying its message once a
+// plugin says its labels changed (api.Host.Relabel), not before, and
+// nothing once its context is done.
+func TestRelabeled(t *testing.T) {
+	w := newWorld(t)
+	var host api.Host
+	p := &fake{start: func(_ context.Context, h api.Host) (plugin.Hooks, error) { host = h; return plugin.Hooks{}, nil }}
+	h := start(t, w, map[string]any{"a": map[string]any{}}, manifest("a", p))
+
+	cmd := h.Relabeled(t.Context(), "relabel")
+	replied := func(cmd tea.Cmd, d time.Duration) (tea.Msg, bool) {
+		out := make(chan tea.Msg, 1)
+		go func() { out <- cmd() }()
+		select {
+		case msg := <-out:
+			return msg, true
+		case <-time.After(d):
+			return nil, false
+		}
+	}
+	if _, ok := replied(cmd, 20*time.Millisecond); ok {
+		t.Fatal("replied before Relabel")
+	}
+	host.Relabel()
+	if msg, ok := replied(cmd, time.Second); !ok || msg != "relabel" {
+		t.Errorf("after Relabel: %v %v", msg, ok)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cmd = h.Relabeled(ctx, "relabel")
+	cancel()
+	if msg, ok := replied(cmd, time.Second); !ok || msg != nil {
+		t.Errorf("after its context: %v %v", msg, ok)
+	}
+}
+
 // panicky is a tab that panics: in Update on "u", in View once "v" was
 // pressed, and in a command of a batch on "c".
 type panicky struct{ view bool }

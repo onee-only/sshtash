@@ -481,6 +481,22 @@ func (p *pushFixture) hold(t *testing.T, rel string) func() {
 	return once
 }
 
+// waitHeld waits until the repository at rel is held or waited for by
+// want, as a push over the wire reaching its lock cannot be observed any
+// other way; it fails the test if it does not within a few seconds.
+func (p *pushFixture) waitHeld(t *testing.T, rel string, want int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if p.pool.Waiters(rel) >= want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s not held by %d after 5s", rel, want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // TestGitPushAndDelete checks a repository is not deleted while it is
 // pushed to, and a push that waited for its repository to be deleted
 // finds it gone, rather than writing to where it was.
@@ -517,7 +533,8 @@ func TestGitPushAndDelete(t *testing.T) {
 		out, _ := p.admin.git(t, "work", "push", p.admin.url("secret"), "main")
 		pushed <- out
 	}()
-	time.Sleep(200 * time.Millisecond)
+	// Held by hold and the push waiting on it: the push has reached the lock.
+	p.waitHeld(t, secret.Path, 2)
 	// Out of the catalog while the push waits, as Delete would take it.
 	if err := p.svc.Delete(t.Context(), "secret"); err != nil {
 		t.Fatal(err)

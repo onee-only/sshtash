@@ -155,6 +155,18 @@ func (p *Pool) Lock(ctx context.Context, rel string) (unlock func(), err error) 
 	return func() { release(); done() }, nil
 }
 
+// Waiters is how many hold the lock of the repository at rel or wait for
+// it, for a test to wait until an operation it cannot otherwise observe,
+// a push over the wire, has reached the lock.
+func (p *Pool) Waiters(rel string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if l := p.locks[poolKey(rel)]; l != nil {
+		return l.n
+	}
+	return 0
+}
+
 // poolKey is the key rel is kept under: the same for every way of writing
 // the same path.
 func poolKey(rel string) string {

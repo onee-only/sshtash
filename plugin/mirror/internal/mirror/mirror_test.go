@@ -573,3 +573,45 @@ func TestTabWakes(t *testing.T) {
 		t.Errorf("after:\n%s", ansi.Strip(tab.View()))
 	}
 }
+
+// TestRemovePull checks removePull deletes a repository's pull mirror and
+// the state of how it last synced, both.
+func TestRemovePull(t *testing.T) {
+	h := plugin_util.New(t)
+	repo := h.AddRepo("proj", plugin_util.Linear)
+	h.SetMode(api.Local)
+	m, _ := started(t, h, map[string]any{})
+
+	j := job{id: repo.Path}
+	if err := m.store.setPull(repo.Path, Pull{URL: "https://example.org/x.git"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.setState(j, State{Err: "boom", Failures: 1}); err != nil {
+		t.Fatal(err)
+	}
+	// Both are there before the removal.
+	if ms := must(m.store.mirrors(repo.Path)); ms.Pull == nil {
+		t.Fatal("the pull is not set")
+	}
+	if st := must(m.store.state(j)); st.Err != "boom" {
+		t.Fatalf("the state is not set: %+v", st)
+	}
+
+	if err := m.store.removePull(repo.Path); err != nil {
+		t.Fatal(err)
+	}
+	var pull, state bool
+	if err := m.store.kv.View(func(b api.Bucket) error {
+		pull = b.Get(key("pull", repo.Path)) != nil
+		state = b.Get(j.stateKey()) != nil
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if pull {
+		t.Error("the pull config is kept")
+	}
+	if state {
+		t.Error("the sync state is kept")
+	}
+}

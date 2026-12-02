@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 oneee
+
+package daemon
+
+import (
+	"context"
+	"crypto"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/emersion/go-smtp"
+	bolt "go.etcd.io/bbolt"
+)
+
+// recorder is an SMTP server of the test's: it keeps the one message it is
+// sent, its envelope and its body.
+type recorder struct {
+	mu   sync.Mutex
+	from string
+	to   []string
+	raw  string
+}
+
+type recSession struct {
+	r    *recorder
+	from string
+	to   []string
+}
+
+func (s *recSession) Reset()        { s.from, s.to = "", nil }
+func (s *recSession) Logout() error { return nil }
+
+func (s *recSession) Mail(from string, _ *smtp.MailOptions) error {
+	s.from = from
+	return nil
+}
+
+func (s *recSession) Rcpt(to string, _ *smtp.RcptOptions) error {
+	s.to = append(s.to, to)
+	return nil
+}
+
+func (s *recSession) Data(r io.Reader) error {
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	s.r.mu.Lock()
+	defer s.r.mu.Unlock()
+	s.r.from, s.r.to, s.r.raw = s.from, s.to, string(raw)
+	return nil
+}
+
+// smtpServer stands up a recording SMTP server on 127.0.0.1:0 and returns
+// its address and its recorder.
+func smtpServer(t *testing.T) (string, *recorder) {
+	t.Helper()
+	rec := &recorder{}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := smtp.NewServer(smtp.BackendFunc(func(*smtp.Conn) (smtp.Session, error) {
+		return &recSession{r: rec}, nil
+	}))
+	s.Domain = "smtp.example"
+	go func() { _ = s.Serve(l) }()
+	t.Cleanup(func() { _ = s.Close() })
+	return l.Addr().String(), rec
+}
+
+// TestSmarthost checks a mail is dialed to the server [send] names, and
+// sent there with its envelope and body whole.
+func TestSmarthost(t *testing.T) {
+	addr, rec := smtpServer(t)
+	f := newFixture(t, func(c *Config) { c.Send = &Send{Addr: addr, TLS: "none"} })
+	// Over the real path, not the fixture's recording send.
+	f.d.send = f.d.smarthost
+
+	raw := []byte("From: notice@forge.example\r\nSubject: Hi\r\n\r\nhello\r\n")
+	if err := f.d.send(f.t.Context(), "bounces+t@forge.example", "to@example.org", raw); err != nil {
+		t.Fatal(err)
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if rec.from != "bounces+t@forge.example" {
+		t.Errorf("from %q", rec.from)
+	}
+	if len(rec.to) != 1 || rec.to[0] != "to@example.org" {
+		t.Errorf("to %v", rec.to)
+	}
+	if rec.raw != string(raw) {
+		t.Errorf("raw %q", rec.raw)
+	}
+}
+
+// TestSmarthostDialError checks a send to a server that is not there is an
+// error, not a panic.
+func TestSmarthostDialError(t *testing.T) {
+	f := newFixture(t, func(c *Config) { c.Send = &Send{Addr: "127.0.0.1:1"} })
+	if err := f.d.smarthost(f.t.Context(), "a@forge.example", "b@example.org", []byte("x")); err == nil {
+		t.Error("a dial to nothing, no error")
+	}
+}
+
+// TestRunOutbox checks the outbox loop sends a job it is woken to, and
+// returns as its context is done.
+func TestRunOutbox(t *testing.T) {
+	f := newFixture(t, nil)
+	done := make(chan struct{})
+	got := make(chan sent, 1)
+	f.d.send = func(_ context.Context, from, to string, raw []byte) error {
+		got <- sent{from: from, to: to, raw: string(raw)}
+		return nil
+	}
+
+	// A mail job, due now: kept in sent, to one address.
+	hash, err := f.d.store.keep("sent", []byte("From: a@forge.example\r\nSubject: Hi\r\n\r\nx\r\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = f.d.store.db.Update(func(tx *bolt.Tx) error {
+		return f.d.enqueue(tx, job{File: hash, To: "to@example.org", Created: f.d.now(), Due: f.d.now()})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(f.t.Context())
+	go func() { f.d.runOutbox(ctx); close(done) }()
+	f.d.wakeOutbox()
+
+	select {
+	case m := <-got:
+		if m.to != "to@example.org" {
+			t.Errorf("sent to %q", m.to)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the outbox sent nothing")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the outbox did not return")
+	}
+}
+
+// TestPruneTokens checks a bounce token is forgotten once its mail was
+// sent longer ago than tokenKeep, and a newer one kept.
+func TestPruneTokens(t *testing.T) {
+	f := newFixture(t, nil)
+	put := func(token, addr string) {
+		err := f.d.store.db.Update(func(tx *bolt.Tx) error {
+			return putJSON(tx.Bucket(bucketTokens), []byte(token), tokenRec{Addr: addr, Sent: f.d.now()})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	has := func(token string) bool {
+		got := false
+		_ = f.d.store.db.View(func(tx *bolt.Tx) error {
+			var tr tokenRec
+			var err error
+			got, err = getJSON(tx.Bucket(bucketTokens), []byte(token), &tr)
+			return err
+		})
+		return got
+	}
+	put("old", "old@example.org")
+	f.advance(tokenKeep + time.Minute)
+	put("new", "new@example.org")
+	if err := f.d.pruneTokens(); err != nil {
+		t.Fatal(err)
+	}
+	if has("old") {
+		t.Error("an old token kept")
+	}
+	if !has("new") {
+		t.Error("a fresh token forgotten")
+	}
+}
+
+// TestLoadSigner checks a PEM private key is loaded as a signer, PKCS#8 or
+// PKCS#1, and that what is not is an error.
+func TestLoadSigner(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, block *pem.Block) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, pem.EncodeToMemory(block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	_, ed, _ := ed25519.GenerateKey(rand.Reader)
+	p8, err := x509.MarshalPKCS8PrivateKey(ed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		name  string
+		block *pem.Block
+		want  crypto.PublicKey
+	}{
+		{"pkcs8.pem", &pem.Block{Type: "PRIVATE KEY", Bytes: p8}, ed.Public()},
+		{"pkcs1.pem", &pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rsaKey)}, rsaKey.Public()},
+	} {
+		s, err := loadSigner(write(c.name, c.block))
+		if err != nil || s == nil {
+			t.Errorf("%s: %v %v", c.name, s, err)
+			continue
+		}
+		if !s.Public().(interface{ Equal(crypto.PublicKey) bool }).Equal(c.want) {
+			t.Errorf("%s: not the key loaded", c.name)
+		}
+	}
+
+	if _, err := loadSigner(filepath.Join(dir, "nope.pem")); err == nil {
+		t.Error("a missing file, no error")
+	}
+	// No PEM in the file at all.
+	noPEM := filepath.Join(dir, "nopem.txt")
+	if err := os.WriteFile(noPEM, []byte("not pem at all\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadSigner(noPEM); err == nil {
+		t.Error("no PEM, no error")
+	}
+	// A PEM block that is not a key.
+	if _, err := loadSigner(write("notkey.pem", &pem.Block{Type: "X", Bytes: []byte("junk")})); err == nil {
+		t.Error("not a key, no error")
+	}
+}
