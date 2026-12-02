@@ -29,6 +29,7 @@ import (
 //	repos     repository ID → repoRec
 //	names     a repository's name, lower-case → its IDs, of those not gone
 //	threads   repository ID → (number → threadRec)
+//	summaries repository ID → (number → its api.Summary), for lists
 //	msgids    repository ID NUL Message-ID → thread number
 //	senders   address → senderRec
 //	outbox    job ID → job
@@ -40,6 +41,7 @@ var (
 	bucketRepos    = []byte("repos")
 	bucketNames    = []byte("names")
 	bucketThreads  = []byte("threads")
+	bucketSummary  = []byte("summaries")
 	bucketMsgIDs   = []byte("msgids")
 	bucketSenders  = []byte("senders")
 	bucketOutbox   = []byte("outbox")
@@ -137,8 +139,9 @@ func openStore(dir string) (*store, error) {
 		// for one kept before them.
 		fresh := tx.Bucket(bucketRepos) == nil
 		unindexed := !fresh && tx.Bucket(bucketNames) == nil
-		for _, b := range [][]byte{bucketRepos, bucketNames, bucketThreads, bucketMsgIDs, bucketSenders, bucketOutbox,
-			bucketDue, bucketHookKeys, bucketTokens, bucketMeta} {
+		unsummed := !fresh && tx.Bucket(bucketSummary) == nil
+		for _, b := range [][]byte{bucketRepos, bucketNames, bucketThreads, bucketSummary, bucketMsgIDs, bucketSenders,
+			bucketOutbox, bucketDue, bucketHookKeys, bucketTokens, bucketMeta} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -152,7 +155,12 @@ func openStore(dir string) (*store, error) {
 			}
 		}
 		if unindexed {
-			return errors.Join(indexNames(tx), indexJobs(tx))
+			if err := errors.Join(indexNames(tx), indexJobs(tx)); err != nil {
+				return err
+			}
+		}
+		if unsummed {
+			return summarize(tx)
 		}
 		return nil
 	})
@@ -288,11 +296,20 @@ func indexNames(tx *bolt.Tx) error {
 }
 
 // threads is the repository id's bucket of threads.
-func threads(tx *bolt.Tx, id string) (*bolt.Bucket, error) {
+func threads(tx *bolt.Tx, id string) (*bolt.Bucket, error) { return repoBucket(tx, bucketThreads, id) }
+
+// summaries is the repository id's bucket of its threads' summaries.
+func summaries(tx *bolt.Tx, id string) (*bolt.Bucket, error) {
+	return repoBucket(tx, bucketSummary, id)
+}
+
+// repoBucket is the repository id's bucket in the bucket named name: made
+// if tx writes, nil if it does not and there is none.
+func repoBucket(tx *bolt.Tx, name []byte, id string) (*bolt.Bucket, error) {
 	if tx.Writable() {
-		return tx.Bucket(bucketThreads).CreateBucketIfNotExists([]byte(id))
+		return tx.Bucket(name).CreateBucketIfNotExists([]byte(id))
 	}
-	return tx.Bucket(bucketThreads).Bucket([]byte(id)), nil
+	return tx.Bucket(name).Bucket([]byte(id)), nil
 }
 
 // getThread is the thread num of the repository id.
@@ -311,7 +328,13 @@ func putThread(tx *bolt.Tx, id string, t *threadRec) error {
 	if err != nil {
 		return err
 	}
-	return putJSON(b, numKey(t.Num), t)
+	if err := putJSON(b, numKey(t.Num), t); err != nil {
+		return err
+	}
+	if b, err = summaries(tx, id); err != nil {
+		return err
+	}
+	return putJSON(b, numKey(t.Num), t.Summary)
 }
 
 // forThreads calls fn for each thread of the repository id, newest first.
@@ -331,6 +354,40 @@ func forThreads(tx *bolt.Tx, id string, fn func(t *threadRec) error) error {
 		}
 	}
 	return nil
+}
+
+// forSummaries calls fn for each thread's summary of the repository id,
+// newest first.
+func forSummaries(tx *bolt.Tx, id string, fn func(s api.Summary) error) error {
+	b, err := summaries(tx, id)
+	if err != nil || b == nil {
+		return err
+	}
+	c := b.Cursor()
+	for k, v := c.Last(); k != nil; k, v = c.Prev() {
+		var s api.Summary
+		if err := json.Unmarshal(v, &s); err != nil {
+			return err
+		}
+		if err := fn(s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// summarize keeps every thread's summary afresh, for a store kept before
+// they were.
+func summarize(tx *bolt.Tx) error {
+	return tx.Bucket(bucketThreads).ForEachBucket(func(id []byte) error {
+		return forThreads(tx, string(id), func(t *threadRec) error {
+			b, err := summaries(tx, string(id))
+			if err != nil {
+				return err
+			}
+			return putJSON(b, numKey(t.Num), t.Summary)
+		})
+	})
 }
 
 func msgIDKey(repo, id string) []byte { return []byte(repo + "\x00" + id) }
@@ -385,7 +442,7 @@ func recount(tx *bolt.Tx, id string) (api.Counts, error) {
 // counts are the repository id's counts, counted.
 func counts(tx *bolt.Tx, id string) (api.Counts, error) {
 	var c api.Counts
-	err := forThreads(tx, id, func(t *threadRec) error {
+	err := forSummaries(tx, id, func(t api.Summary) error {
 		if t.Unread {
 			c.Unread++
 		}

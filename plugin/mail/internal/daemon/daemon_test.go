@@ -701,12 +701,14 @@ func TestSMTP(t *testing.T) {
 }
 
 // TestOldStore checks a store kept before its indexes were is indexed as
-// it is opened: its repositories found by name, and its outbox sent.
+// it is opened: its repositories found by name, its threads listed, and
+// its outbox sent.
 func TestOldStore(t *testing.T) {
 	f := newFixture(t, nil)
 	f.deliver(f.mail("Alice <alice@example.org>", "One", "Message-ID: <a@example.org>\n", "x\n"), "proj@forge.example")
 	err := f.d.store.db.Update(func(tx *bolt.Tx) error {
-		return errors.Join(tx.DeleteBucket(bucketNames), tx.DeleteBucket(bucketDue), tx.DeleteBucket(bucketHookKeys))
+		return errors.Join(tx.DeleteBucket(bucketNames), tx.DeleteBucket(bucketDue), tx.DeleteBucket(bucketHookKeys),
+			tx.DeleteBucket(bucketSummary))
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -725,6 +727,9 @@ func TestOldStore(t *testing.T) {
 
 	if r, err := d.recipient("Proj+1@forge.example"); err != nil || r.Repo != "id-proj" {
 		t.Errorf("by name: %+v %v", r, err)
+	}
+	if l := f.list("", false); len(l) != 1 || l[0].Title != "One" {
+		t.Errorf("listed %+v", l)
 	}
 	if out := f.flush(); len(out) != 1 || out[0].to != "alice@example.org" {
 		t.Errorf("sent %+v", out)

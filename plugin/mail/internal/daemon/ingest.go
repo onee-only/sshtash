@@ -6,6 +6,7 @@ package daemon
 import (
 	"context"
 	"crypto/hmac"
+	"errors"
 	"fmt"
 	"net"
 	"slices"
@@ -374,16 +375,24 @@ func newThread(repo *repoRec, m *message.Message, ref msgRef, verified, patch bo
 // sameSeries is the open patch thread of m's title and sender, nil if
 // there is none.
 func sameSeries(tx *bolt.Tx, repo string, m *message.Message) (*threadRec, error) {
-	var found *threadRec
-	err := forThreads(tx, repo, func(t *threadRec) error {
-		if found == nil && t.Kind == api.Patch && t.State == api.Open && strings.EqualFold(t.Title, m.Title) &&
-			strings.EqualFold(t.Author.Addr, m.From.Addr) {
-			found = t
+	num := 0
+	err := forSummaries(tx, repo, func(s api.Summary) error {
+		if s.Kind == api.Patch && s.State == api.Open && strings.EqualFold(s.Title, m.Title) &&
+			strings.EqualFold(s.Author.Addr, m.From.Addr) {
+			num = s.Num
+			return errFound
 		}
 		return nil
 	})
-	return found, err
+	if num == 0 {
+		return nil, err
+	}
+	t, _, err := getThread(tx, repo, num)
+	return t, err
 }
+
+// errFound stops a walk of a repository's threads, at the one looked for.
+var errFound = errors.New("found")
 
 // revises reports whether m may change t's series: it is the admin's, or
 // its author's, as sure that it is theirs as the thread's first message

@@ -174,11 +174,10 @@ func (d *Daemon) getThreads(w http.ResponseWriter, r *http.Request) {
 		if _, err := publicRepo(tx, q.repo); err != nil {
 			return err
 		}
-		return forThreads(tx, q.repo, func(t *threadRec) error {
-			if (kind != "" && t.Kind != kind) || (t.Hidden != "" && !q.admin) {
+		return forSummaries(tx, q.repo, func(s api.Summary) error {
+			if (kind != "" && s.Kind != kind) || (s.Hidden != "" && !q.admin) {
 				return nil
 			}
-			s := t.Summary
 			if !q.admin {
 				s.Unread = false
 			}
