@@ -48,12 +48,13 @@ func busy(b *testing.B) *Daemon {
 	return &Daemon{store: s}
 }
 
-// BenchmarkThreads lists the threads of a repository with 1,000.
+// BenchmarkThreads lists the first page of the open threads of a
+// repository with 1,000, as a tab does.
 func BenchmarkThreads(b *testing.B) {
 	d := busy(b)
 	for b.Loop() {
 		rec := httptest.NewRecorder()
-		d.getThreads(rec, httptest.NewRequest(http.MethodGet, api.PathThreads+"?repo=id-proj", nil))
+		d.getThreads(rec, httptest.NewRequest(http.MethodGet, api.PathThreads+"?repo=id-proj&kind=issue&state=open&limit=100", nil))
 		if rec.Code != http.StatusOK {
 			b.Fatal(rec.Code, rec.Body)
 		}

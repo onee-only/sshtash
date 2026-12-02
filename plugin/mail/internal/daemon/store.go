@@ -357,14 +357,23 @@ func forThreads(tx *bolt.Tx, id string, fn func(t *threadRec) error) error {
 }
 
 // forSummaries calls fn for each thread's summary of the repository id,
-// newest first.
-func forSummaries(tx *bolt.Tx, id string, fn func(s api.Summary) error) error {
+// newest first: of those numbered below before, if it is not 0.
+func forSummaries(tx *bolt.Tx, id string, before int, fn func(s api.Summary) error) error {
 	b, err := summaries(tx, id)
 	if err != nil || b == nil {
 		return err
 	}
 	c := b.Cursor()
-	for k, v := c.Last(); k != nil; k, v = c.Prev() {
+	var k, v []byte
+	if before > 0 {
+		k, _ = c.Seek(numKey(before))
+	}
+	if k == nil {
+		k, v = c.Last()
+	} else {
+		k, v = c.Prev()
+	}
+	for ; k != nil; k, v = c.Prev() {
 		var s api.Summary
 		if err := json.Unmarshal(v, &s); err != nil {
 			return err
@@ -442,7 +451,7 @@ func recount(tx *bolt.Tx, id string) (api.Counts, error) {
 // counts are the repository id's counts, counted.
 func counts(tx *bolt.Tx, id string) (api.Counts, error) {
 	var c api.Counts
-	err := forSummaries(tx, id, func(t api.Summary) error {
+	err := forSummaries(tx, id, 0, func(t api.Summary) error {
 		if t.Unread {
 			c.Unread++
 		}

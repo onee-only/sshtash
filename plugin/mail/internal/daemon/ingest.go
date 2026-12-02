@@ -376,7 +376,7 @@ func newThread(repo *repoRec, m *message.Message, ref msgRef, verified, patch bo
 // there is none.
 func sameSeries(tx *bolt.Tx, repo string, m *message.Message) (*threadRec, error) {
 	num := 0
-	err := forSummaries(tx, repo, func(s api.Summary) error {
+	err := forSummaries(tx, repo, 0, func(s api.Summary) error {
 		if s.Kind == api.Patch && s.State == api.Open && strings.EqualFold(s.Title, m.Title) &&
 			strings.EqualFold(s.Author.Addr, m.From.Addr) {
 			num = s.Num

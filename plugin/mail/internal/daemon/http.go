@@ -168,22 +168,34 @@ func visible(tx *bolt.Tx, q asked) (repoRec, *threadRec, error) {
 
 func (d *Daemon) getThreads(w http.ResponseWriter, r *http.Request) {
 	q := ask(r)
-	kind := api.Kind(r.URL.Query().Get("kind"))
-	out := []api.Summary{}
+	p := r.URL.Query()
+	kind, state := api.Kind(p.Get("kind")), api.State(p.Get("state"))
+	hidden := q.admin && p.Get("hidden") == "1"
+	before, _ := strconv.Atoi(p.Get("before"))
+	limit, _ := strconv.Atoi(p.Get("limit"))
+	out := api.Threads{Items: []api.Summary{}}
 	err := d.store.db.View(func(tx *bolt.Tx) error {
 		if _, err := publicRepo(tx, q.repo); err != nil {
 			return err
 		}
-		return forSummaries(tx, q.repo, func(s api.Summary) error {
-			if (kind != "" && s.Kind != kind) || (s.Hidden != "" && !q.admin) {
+		err := forSummaries(tx, q.repo, before, func(s api.Summary) error {
+			if (kind != "" && s.Kind != kind) || (state != "" && s.State != state) || (s.Hidden != "" && !hidden) {
 				return nil
+			}
+			if limit > 0 && len(out.Items) == limit {
+				out.More = true
+				return errFound
 			}
 			if !q.admin {
 				s.Unread = false
 			}
-			out = append(out, s)
+			out.Items = append(out.Items, s)
 			return nil
 		})
+		if errors.Is(err, errFound) {
+			return nil
+		}
+		return err
 	})
 	reply(w, out, err)
 }

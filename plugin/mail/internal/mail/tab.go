@@ -18,6 +18,7 @@ import (
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
 	"github.com/onee-only/sshtash/plugin/mail/internal/patch"
 	"github.com/onee-only/sshtash/plugin/remote"
+	"github.com/onee-only/sshtash/plugin/text"
 	"github.com/onee-only/sshtash/plugin/tui"
 )
 
@@ -55,13 +56,16 @@ type tab struct {
 	seq  int // of the list asked for last
 	note string
 
-	listed     bool
-	listErr    error
-	items      []api.Summary
-	cursor     int
-	scroll     int
-	filter     int
-	showHidden bool
+	listed  bool
+	listErr error
+	items   []api.Summary
+	// more is whether there are threads after items, read as the cursor
+	// nears them; paging, whether they are being read.
+	more, paging bool
+	cursor       int
+	scroll       int
+	filter       int
+	showHidden   bool
 
 	open *thread
 }
@@ -116,10 +120,12 @@ type (
 	// changedMsg: the repository's threads changed, or may have (see
 	// tui.Signal).
 	changedMsg struct{}
-	listedMsg  struct {
-		seq   int
-		items []api.Summary
-		err   error
+	// listedMsg is the list read from its top, or, numbered below
+	// before, its next page.
+	listedMsg struct {
+		seq, before int
+		page        api.Threads
+		err         error
 	}
 	threadMsg struct {
 		seq, num int
@@ -253,10 +259,23 @@ func (t *tab) update(msg tea.Msg) tea.Cmd {
 		}
 		return tea.Batch(cmds...)
 	case listedMsg:
-		if msg.seq == t.seq {
-			t.listed, t.items, t.listErr = true, msg.items, msg.err
-			t.cursor = max(min(t.cursor, len(t.shown())-1), 0)
+		if msg.seq != t.seq {
+			break
 		}
+		switch {
+		case msg.before == 0:
+			t.listed, t.listErr = true, msg.err
+			t.items, t.more = msg.page.Items, msg.page.More
+		case msg.err != nil:
+			// Read again as the cursor moves.
+			t.paging = false
+			t.note = "sshtash-mail did not answer: " + text.FirstLine(msg.err.Error())
+		default:
+			t.paging = false
+			t.items, t.more = append(slices.Clip(t.items), msg.page.Items...), msg.page.More
+		}
+		t.cursor = max(min(t.cursor, len(t.items)-1), 0)
+		return t.readMore()
 	case threadMsg:
 		return t.threadLoaded(msg)
 	case gotoMsg:
@@ -314,35 +333,62 @@ func (t *tab) ask(c *remote.Client, path string, q url.Values, out any) error {
 	return c.JSON(t.ctx, http.MethodGet, path+"?"+q.Encode(), nil, out)
 }
 
-// load reads the list.
+// pageSize is how many threads the list reads at once: a variable, for
+// the tests.
+var pageSize = 100
+
+// load reads the list again from its top: as many pages as it has read,
+// to keep its place.
 func (t *tab) load() tea.Cmd {
 	t.seq++
-	seq, kind := t.seq, t.kind
-	return func() tea.Msg {
-		var items []api.Summary
-		err := t.ask(t.m.client, api.PathThreads, url.Values{"kind": {string(kind)}}, &items)
-		return listedMsg{seq: seq, items: items, err: err}
-	}
+	t.paging = false
+	return t.read(0, max((len(t.items)+pageSize-1)/pageSize, 1)*pageSize)
 }
 
-// shown is the list's items the filter shows.
-func (t *tab) shown() []api.Summary {
-	var out []api.Summary
-	for _, s := range t.items {
-		switch {
-		case s.Hidden != "" && !t.showHidden:
-		case t.filter == showOpen && s.State != api.Open:
-		case t.filter == showClosed && s.State != api.Closed:
-		default:
-			out = append(out, s)
-		}
+// reload reads the list afresh, as its filter changed: from its first
+// page, shown loading.
+func (t *tab) reload() tea.Cmd {
+	t.listed, t.listErr, t.items, t.more, t.cursor = false, nil, nil, false, 0
+	return t.load()
+}
+
+// readMore reads the list's next page, if there is one and the cursor is
+// within a screen of its end.
+func (t *tab) readMore() tea.Cmd {
+	if !t.more || t.paging || t.cursor+t.listRoom() < len(t.items) {
+		return nil
 	}
-	return out
+	t.paging = true
+	return t.read(t.items[len(t.items)-1].Num, pageSize)
+}
+
+// read reads at most limit threads the filter shows, numbered below
+// before if it is not 0.
+func (t *tab) read(before, limit int) tea.Cmd {
+	q := url.Values{"kind": {string(t.kind)}, "limit": {strconv.Itoa(limit)}}
+	switch t.filter {
+	case showOpen:
+		q.Set("state", string(api.Open))
+	case showClosed:
+		q.Set("state", string(api.Closed))
+	}
+	if t.showHidden {
+		q.Set("hidden", "1")
+	}
+	if before > 0 {
+		q.Set("before", strconv.Itoa(before))
+	}
+	seq := t.seq
+	return func() tea.Msg {
+		var page api.Threads
+		err := t.ask(t.m.client, api.PathThreads, q, &page)
+		return listedMsg{seq: seq, before: before, page: page, err: err}
+	}
 }
 
 func (t *tab) listKey(msg tea.KeyPressMsg) tea.Cmd {
 	t.note = ""
-	items := t.shown()
+	items := t.items
 	page := max(t.height-3, 1)
 	switch msg.String() {
 	case "up", "k":
@@ -359,11 +405,11 @@ func (t *tab) listKey(msg tea.KeyPressMsg) tea.Cmd {
 		t.cursor = max(len(items)-1, 0)
 	case "o":
 		t.filter = (t.filter + 1) % 3
-		t.cursor = 0
+		return t.reload()
 	case "h":
 		if t.admin {
 			t.showHidden = !t.showHidden
-			t.cursor = 0
+			return t.reload()
 		}
 	case "r":
 		return t.load()
@@ -373,7 +419,7 @@ func (t *tab) listKey(msg tea.KeyPressMsg) tea.Cmd {
 			return t.loadThread(true)
 		}
 	}
-	return nil
+	return t.readMore()
 }
 
 // loadThread reads the open thread; fresh, it is shown from its top.

@@ -11,7 +11,7 @@ import "time"
 // Plugin and Protocol are what the daemon answers Hello with.
 const (
 	Plugin   = "mail"
-	Protocol = 3
+	Protocol = 4
 )
 
 // The paths the daemon answers.
@@ -21,8 +21,11 @@ const (
 	PathRepos = "/v1/repos"
 	// PathFeed is the daemon's events (Event), to follow.
 	PathFeed = "/v1/feed"
-	// PathThreads, GET ?repo=&kind=&admin=: a repository's threads of a
-	// kind, newest first ([]Summary).
+	// PathThreads, GET ?repo=&kind=&state=&hidden=&before=&limit=&admin=:
+	// a repository's threads of a kind, newest first (Threads); of a
+	// state, if one is asked for; those hidden too, if hidden=1 and the
+	// admin asks; numbered below before, if it is asked for; and at most
+	// limit of them, if it is.
 	PathThreads = "/v1/threads"
 	// PathThread, GET ?repo=&num=&admin=: a thread (Thread).
 	PathThread = "/v1/thread"
@@ -151,6 +154,13 @@ func (p Person) String() string {
 		return p.Name
 	}
 	return p.Addr
+}
+
+// Threads is some of a repository's threads, as listed.
+type Threads struct {
+	Items []Summary `json:"items"`
+	// More is whether there are more after them.
+	More bool `json:"more"`
 }
 
 // Summary is a thread, as listed.

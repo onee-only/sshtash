@@ -68,7 +68,7 @@ func (t *tab) listLines() []string {
 		head += th.Note.Render("    mail " + addr + " to open one")
 	}
 	lines := []string{head, ""}
-	items := t.shown()
+	items := t.items
 	switch {
 	case !t.listed && t.listErr == nil:
 		return append(lines, th.Note.Render("Loading…"))
@@ -123,7 +123,7 @@ func (t *tab) keepInView() {
 		}
 		return
 	}
-	room, n := t.listRoom(), len(t.shown())
+	room, n := t.listRoom(), len(t.items)
 	t.scroll = min(max(t.scroll, t.cursor-room+1), t.cursor)
 	t.scroll = max(min(t.scroll, n-room), 0)
 }

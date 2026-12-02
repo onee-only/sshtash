@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -224,13 +225,25 @@ func (f *fixture) thread(admin bool) (api.Thread, int) {
 	return t, code
 }
 
+// list is the repository id-proj's threads of kind, every one the viewer
+// may see: the admin, those hidden too.
 func (f *fixture) list(kind api.Kind, admin bool) []api.Summary {
-	var out []api.Summary
-	q := url.Values{"repo": {"id-proj"}, "kind": {string(kind)}}
+	q := url.Values{"kind": {string(kind)}}
 	if admin {
 		q.Set("admin", "1")
+		q.Set("hidden", "1")
 	}
-	f.call(http.MethodGet, api.PathThreads+"?"+q.Encode(), nil, &out)
+	return f.page(q).Items
+}
+
+// page is the threads of the repository id-proj asked for with q.
+func (f *fixture) page(q url.Values) api.Threads {
+	f.t.Helper()
+	var out api.Threads
+	q.Set("repo", "id-proj")
+	if code := f.call(http.MethodGet, api.PathThreads+"?"+q.Encode(), nil, &out); code != http.StatusOK {
+		f.t.Fatalf("GET threads?%s: %d", q.Encode(), code)
+	}
 	return out
 }
 
@@ -547,9 +560,9 @@ func TestAccepts(t *testing.T) {
 	if se := f.refused(f.mail(bob, "[PATCH] both", "Message-ID: <p7@example.org>\n", patchBody("Both.")), "proj@forge.example", "new@forge.example"); se != nil {
 		t.Errorf("to both: %v", se)
 	}
-	var in []api.Summary
+	var in api.Threads
 	f.call(http.MethodGet, api.PathThreads+"?repo=id-new&kind=patch", nil, &in)
-	if len(in) != 1 || len(f.list(api.Patch, true)) != 1 {
+	if len(in.Items) != 1 || len(f.list(api.Patch, true)) != 1 {
 		t.Errorf("new has %+v, proj %+v", in, f.list(api.Patch, true))
 	}
 }
@@ -584,6 +597,50 @@ func TestHide(t *testing.T) {
 	f.deliver(f.mail("S <spammer@example.org>", "Sorry", "Message-ID: <s3@example.org>\n", "really\n"), "proj@forge.example")
 	if l := f.list(api.Issue, false); len(l) != 2 {
 		t.Errorf("after unblocking %+v", l)
+	}
+}
+
+// TestThreadPages checks a list is of the state asked for, its hidden
+// threads the admin's alone to ask for, and paged: so many at most,
+// below a number, and saying whether there are more.
+func TestThreadPages(t *testing.T) {
+	f := newFixture(t, nil)
+	for i := 1; i <= 5; i++ {
+		n := strconv.Itoa(i)
+		f.deliver(f.mail("A <a@example.org>", "Issue "+n, "Message-ID: <"+n+"@example.org>\n", "x\n"), "proj@forge.example")
+	}
+	f.call(http.MethodPost, api.PathState, api.StateRequest{Repo: "id-proj", Num: 2, State: api.Closed}, nil)
+	f.call(http.MethodPost, api.PathHide, api.HideRequest{Repo: "id-proj", Num: 4, Hidden: api.Spam}, nil)
+	nums := func(p api.Threads) string {
+		var out []string
+		for _, s := range p.Items {
+			out = append(out, strconv.Itoa(s.Num))
+		}
+		return fmt.Sprintf("%s more=%v", strings.Join(out, " "), p.More)
+	}
+	for _, c := range []struct {
+		q    string
+		want string
+	}{
+		{"", "5 3 2 1 more=false"},
+		{"limit=2", "5 3 more=true"},
+		{"limit=2&before=3", "2 1 more=false"},
+		{"limit=1&before=2", "1 more=false"},
+		{"before=9", "5 3 2 1 more=false"},
+		{"limit=4", "5 3 2 1 more=false"},
+		{"state=open", "5 3 1 more=false"},
+		{"state=closed", "2 more=false"},
+		{"state=open&limit=2", "5 3 more=true"},
+		{"hidden=1", "5 3 2 1 more=false"},
+		{"admin=1", "5 3 2 1 more=false"},
+		{"admin=1&hidden=1&limit=2", "5 4 more=true"},
+		{"admin=1&hidden=1&state=open&before=5", "4 3 1 more=false"},
+	} {
+		q, _ := url.ParseQuery(c.q)
+		q.Set("kind", string(api.Issue))
+		if got := nums(f.page(q)); got != c.want {
+			t.Errorf("%s: %s, want %s", c.q, got, c.want)
+		}
 	}
 }
 

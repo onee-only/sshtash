@@ -383,6 +383,42 @@ func TestListScroll(t *testing.T) {
 	}
 }
 
+// TestPages checks a list reads its next page as the cursor nears its end,
+// all it has read again as it is reloaded, and from its first page as its
+// filter changes.
+func TestPages(t *testing.T) {
+	mail.SetPageSize(t, 3)
+	s := serve(t)
+	send := func(n int) {
+		s.mail(t, fmt.Sprintf("From: A <a@elsewhere.example>\nSubject: Issue %d\nMessage-ID: <%d@x>\n\nx\n", n, n))
+	}
+	for n := 1; n <= 7; n++ {
+		send(n)
+	}
+	// Two rows fit: read 7 6 5 at first, 4 3 2 as the cursor is on 6, and
+	// 1 as it is on 2.
+	tab := tabNamed(t, s.h, "Issues", api.Viewer{}).SetSize(120, 4)
+	at := func(step, want string) {
+		t.Helper()
+		if v := view(tab); !strings.Contains(v, want) {
+			t.Errorf("%s, not at %q:\n%s", step, want, v)
+		}
+	}
+	tab = drive.Press(tab, "r", "j", "G", "G")
+	at("at its end", "> #1 ")
+	// Read again, as many as it had: on the seventh still.
+	send(8)
+	tab = drive.Press(tab, "r")
+	at("reloaded", "> #2 ")
+	tab = drive.Press(tab, "o")
+	at("closed", "No closed issues.")
+	tab = drive.Press(tab, "o", "G")
+	at("all, at the end of its first page", "> #6 ")
+	// Taller than a page: read until it is filled.
+	tab = drive.Press(tabNamed(t, s.h, "Issues", api.Viewer{}).SetSize(120, 10), "r")
+	at("taller", "#1 ")
+}
+
 // TestTabWakes checks a tab waits for the daemon's events, and is woken by
 // one of its kind: no reading every while, nor for another kind's.
 func TestTabWakes(t *testing.T) {
