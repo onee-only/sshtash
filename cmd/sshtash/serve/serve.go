@@ -95,7 +95,7 @@ func run(ctx context.Context, cfg config.Config, dir string) error {
 	// stopped; they are told of what changes from then.
 	plugins, err := pluginhost.New(plugin.Registered(), pluginhost.Options{
 		Mode: api.Serve, Tables: cfg.Plugins, ConfigDir: dir,
-		Repos: svc, Pool: pool, DB: st.DB, Data: cfg.Storage.Data,
+		Repos: svc, Pool: pool, Data: cfg.Storage.Data,
 	})
 	if err != nil {
 		return err

@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/log/v2"
@@ -46,11 +47,9 @@ type Options struct {
 	// Repos is the catalog, and Pool the repositories' handles.
 	Repos *metadata.Service
 	Pool  *git.Pool
-	// DB is the database the catalog is in, where the plugins keep their
-	// KV; nil for a temporary one, gone once the Host stops.
-	DB *bolt.DB
-	// Data is the data directory, where the plugins have their Dir; "" for
-	// temporary ones.
+	// Data is the data directory, where the plugins have their Dir, and
+	// their KV in a database of their own, plugins.db; "" for temporary
+	// ones, gone once the Host stops.
 	Data string
 
 	// Logger is what the plugins log through, each under its name; nil for
@@ -69,7 +68,7 @@ type Host struct {
 	tasks  tasks.Group // of Go; closed as Stop begins
 
 	temp    string   // the temporary directory, if one was made
-	tempDB  *bolt.DB // the temporary database, if one was opened
+	db      *bolt.DB // the plugins' database, once opened
 	started bool
 
 	relabels tui.Signal // a plugin's labels changed
@@ -157,29 +156,31 @@ func (h *Host) Start(ctx context.Context) error {
 	return nil
 }
 
-// prepare opens what the plugins keep their data in: a temporary database
-// and directory for what Options leaves out.
+// dbOpenTimeout is how long opening the plugins' database waits for
+// another sshtash to let go of it.
+const dbOpenTimeout = time.Second
+
+// prepare opens what the plugins keep their data in, under the data
+// directory or else a temporary one: their database, of the catalog's
+// apart, so that none of them holds up its writes, and their directories.
 func (h *Host) prepare() error {
-	db, data := h.opts.DB, h.opts.Data
-	if db == nil || data == "" {
+	data := h.opts.Data
+	if data == "" {
 		temp, err := os.MkdirTemp("", "sshtash-plugins-")
 		if err != nil {
 			return fmt.Errorf("pluginhost: %w", err)
 		}
-		h.temp = temp
-		if data == "" {
-			data = temp
-		}
+		h.temp, data = temp, temp
+	} else if err := os.MkdirAll(data, 0o750); err != nil {
+		return fmt.Errorf("pluginhost: %w", err)
 	}
-	if db == nil {
-		var err error
-		if db, err = bolt.Open(filepath.Join(h.temp, "plugins.db"), 0o600, nil); err != nil {
-			return fmt.Errorf("pluginhost: %w", err)
-		}
-		h.tempDB = db
+	db, err := bolt.Open(filepath.Join(data, "plugins.db"), 0o600, &bolt.Options{Timeout: dbOpenTimeout})
+	if err != nil {
+		return fmt.Errorf("pluginhost: the plugins' database: %w", err)
 	}
 	for _, p := range h.enabled {
 		p.db, p.dir = db, filepath.Join(data, "plugins", p.name)
+	h.db = db
 		if err := os.MkdirAll(p.dir, 0o750); err != nil {
 			return fmt.Errorf("pluginhost: %w", err)
 		}
@@ -187,10 +188,11 @@ func (h *Host) prepare() error {
 	return nil
 }
 
-// release closes and removes what prepare made temporarily.
+// release closes what prepare opened, and removes what it made
+// temporarily.
 func (h *Host) release() {
-	if h.tempDB != nil {
-		_ = h.tempDB.Close()
+	if h.db != nil {
+		_ = h.db.Close()
 	}
 	if h.temp != "" {
 		_ = os.RemoveAll(h.temp)

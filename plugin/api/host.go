@@ -23,7 +23,8 @@ type Host interface {
 	// Open opens the repository id, to read: the handle every session
 	// shares, so what is pushed shows at once.
 	Open(ctx context.Context, id RepoID) (Reader, error)
-	// KV is the plugin's own store, kept with the catalog.
+	// KV is the plugin's own store, kept with the other plugins', apart
+	// from the catalog.
 	KV() KV
 	// Dir is the plugin's own directory, for what is too large for its KV
 	// (logs, say): <data>/plugins/<name>, or a temporary one, gone when

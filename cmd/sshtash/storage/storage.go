@@ -14,7 +14,6 @@ import (
 
 	"github.com/go-git/go-billy/v6"
 	"github.com/go-git/go-billy/v6/osfs"
-	bolt "go.etcd.io/bbolt"
 
 	"github.com/onee-only/sshtash/internal/metadata"
 )
@@ -23,9 +22,6 @@ import (
 type Storage struct {
 	FS    billy.Filesystem
 	Store metadata.Store
-	// DB is the database the catalog is in, nil for the stub's: the
-	// plugins keep their data in it too.
-	DB    *bolt.DB
 	close func() error
 }
 
@@ -59,5 +55,5 @@ func Open(data string) (Storage, error) {
 		return Storage{}, err
 	}
 	// Bound to root: no path in the catalog reaches outside it.
-	return Storage{FS: osfs.New(root, osfs.WithBoundOS()), Store: store, DB: store.DB(), close: store.Close}, nil
+	return Storage{FS: osfs.New(root, osfs.WithBoundOS()), Store: store, close: store.Close}, nil
 }

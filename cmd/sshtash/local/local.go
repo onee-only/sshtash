@@ -55,7 +55,7 @@ func NewCmd() *cobra.Command {
 
 			plugins, err := pluginhost.New(plugin.Registered(), pluginhost.Options{
 				Mode: api.Local, Tables: cfg.Plugins, ConfigDir: conf.Dir(cmd),
-				Repos: svc, Pool: pool, DB: st.DB, Data: cfg.Storage.Data,
+				Repos: svc, Pool: pool, Data: cfg.Storage.Data,
 				// The TUI has the terminal: the plugins' logs would draw
 				// over it.
 				Logger: log.New(io.Discard),

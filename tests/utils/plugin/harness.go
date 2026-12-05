@@ -56,15 +56,14 @@ func fixture(build func(billy.Filesystem, string) *git_util.Builder) Fixture {
 
 // Harness is a catalog and its repositories, and a plugin run over them.
 type Harness struct {
-	t     testing.TB
-	data  string
-	store *metadata.BoltStore
-	svc   *metadata.Service
-	pool  *git.Pool
-	fs    billy.Filesystem
-	root  string // fs's directory
-	host  *pluginhost.Host
-	mode  api.Mode
+	t    testing.TB
+	data string
+	svc  *metadata.Service
+	pool *git.Pool
+	fs   billy.Filesystem
+	root string // fs's directory
+	host *pluginhost.Host
+	mode api.Mode
 }
 
 // New is an empty catalog, its database and repositories in a directory of
@@ -82,7 +81,7 @@ func New(t testing.TB) *Harness {
 		t.Fatal(err)
 	}
 	fs := osfs.New(root, osfs.WithBoundOS())
-	return &Harness{t: t, data: data, store: store, svc: metadata.NewService(store), pool: git.NewPool(fs, 0), fs: fs, root: root}
+	return &Harness{t: t, data: data, svc: metadata.NewService(store), pool: git.NewPool(fs, 0), fs: fs, root: root}
 }
 
 // AddRepo catalogs a repository named name, as build makes it (nil for an
@@ -141,7 +140,7 @@ func (h *Harness) Start(m plugin.Manifest, table map[string]any) api.Host {
 	inner := m.New
 	m.New = func() plugin.Plugin { return &spy{Plugin: inner(), host: &given} }
 	host, err := pluginhost.New([]plugin.Manifest{m}, pluginhost.Options{
-		Mode: h.mode, Tables: map[string]any{m.Name: table}, Repos: h.svc, Pool: h.pool, DB: h.store.DB(), Data: h.data,
+		Mode: h.mode, Tables: map[string]any{m.Name: table}, Repos: h.svc, Pool: h.pool, Data: h.data,
 	})
 	if err != nil {
 		h.t.Fatal(err)

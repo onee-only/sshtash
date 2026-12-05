@@ -51,7 +51,6 @@ type world struct {
 	svc    *metadata.Service
 	pool   *git.Pool
 	manage *repos.Manager
-	store  *metadata.BoltStore
 	data   string
 }
 
@@ -68,7 +67,7 @@ func newWorld(t *testing.T) world {
 	}
 	svc := metadata.NewService(store)
 	pool := git.NewPool(osfs.New(filepath.Join(data, "repos"), osfs.WithBoundOS()), 0)
-	return world{svc: svc, pool: pool, manage: repos.New(svc, pool), store: store, data: data}
+	return world{svc: svc, pool: pool, manage: repos.New(svc, pool), data: data}
 }
 
 func (w world) create(t *testing.T, name string) metadata.Repo {
@@ -81,7 +80,7 @@ func (w world) create(t *testing.T, name string) metadata.Repo {
 }
 
 func (w world) options(tables map[string]any) pluginhost.Options {
-	return pluginhost.Options{Tables: tables, Repos: w.svc, Pool: w.pool, DB: w.store.DB(), Data: w.data}
+	return pluginhost.Options{Tables: tables, Repos: w.svc, Pool: w.pool, Data: w.data}
 }
 
 // start starts a host of the plugins, stopping it as the test ends.
@@ -433,7 +432,45 @@ func TestKV(t *testing.T) {
 	_ = h
 }
 
-// TestTemporary checks a host without a database or a data directory
+// TestKVApart checks the plugins' store is a database of its own in the
+// data directory: a plugin writing to it holds up no write to the catalog.
+func TestKVApart(t *testing.T) {
+	w := newWorld(t)
+	var kv api.KV
+	start(t, w, map[string]any{"a": map[string]any{}}, manifest("a", &fake{start: func(_ context.Context, h api.Host) (plugin.Hooks, error) {
+		kv = h.KV()
+		return plugin.Hooks{}, nil
+	}}))
+	if _, err := os.Stat(filepath.Join(w.data, "plugins.db")); err != nil {
+		t.Fatalf("no plugins.db in the data directory: %v", err)
+	}
+
+	writing, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		_ = kv.Update(func(b api.Bucket) error {
+			close(writing)
+			<-done
+			return b.Put([]byte("k"), []byte("v"))
+		})
+	}()
+	<-writing
+	defer close(done)
+	created := make(chan error, 1)
+	go func() {
+		_, err := w.manage.Create(t.Context(), repos.Change{Name: "while-writing"})
+		created <- err
+	}()
+	select {
+	case err := <-created:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the catalog waited for a plugin's write")
+	}
+}
+
+// TestTemporary checks a host without a data directory
 // gives the plugins temporary ones, removed as it stops.
 func TestTemporary(t *testing.T) {
 	w := newWorld(t)
