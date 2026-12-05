@@ -252,7 +252,8 @@ func (m Model) Typing() bool {
 
 // Refresh reloads the list, as when returning to the screen.
 func (m Model) Refresh() (Model, tea.Cmd) {
-	return m, m.loadCmd()
+	cmd := m.loadCmd()
+	return m, cmd
 }
 
 // SetNotice shows s above the footer until the next key.
@@ -396,10 +397,12 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 				return m.startCreate()
 			}
 		case "r":
-			return m, m.loadCmd()
+			cmd := m.loadCmd()
+			return m, cmd
 		case "o":
 			m.sort = m.sort.next()
-			return m, m.loadCmd()
+			cmd := m.loadCmd()
+			return m, cmd
 		}
 	}
 
@@ -426,7 +429,8 @@ func (m Model) updateFiltering(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.filter.Blur()
 		m.query = strings.TrimSpace(m.filter.Value())
 		m.relayout()
-		return m, m.loadCmd()
+		cmd := m.loadCmd()
+		return m, cmd
 	case "esc":
 		m.filtering = false
 		m.filter.Blur()

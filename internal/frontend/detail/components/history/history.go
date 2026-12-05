@@ -140,7 +140,8 @@ func (m Model) Load(r browse.Reader, rev string) (Model, tea.Cmd) {
 		return m, nil
 	}
 	m.git, m.rev = r, rev
-	return m, m.loadPage(m.restore.Page)
+	cmd := m.loadPage(m.restore.Page)
+	return m, cmd
 }
 
 // Reset forgets the revision asked for, for the screen to pin another: the
@@ -271,11 +272,13 @@ func (m Model) press(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.cursor = max(min(m.cursor+1, len(m.commits)-1), 0)
 	case "right", "l":
 		if m.hasNext {
-			return m, m.loadPage(m.page + 1)
+			cmd := m.loadPage(m.page + 1)
+			return m, cmd
 		}
 	case "left", "h":
 		if m.page > 0 {
-			return m, m.loadPage(m.page - 1)
+			cmd := m.loadPage(m.page - 1)
+			return m, cmd
 		}
 	}
 	m.follow()

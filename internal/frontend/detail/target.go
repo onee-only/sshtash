@@ -151,7 +151,8 @@ func (m Model) pathFound(msg pathFoundMsg) (Model, tea.Cmd) {
 		m.code = m.code.Show(browse.ParentDir(msg.path), msg.path)
 		m.file = m.file.OpenEntry(msg.entry, m.rev)
 	}
-	return m, m.ensureTabLoaded()
+	cmd := m.ensureTabLoaded()
+	return m, cmd
 }
 
 // gotoItem asks the plugin tabs to open the Target's item, as the screen

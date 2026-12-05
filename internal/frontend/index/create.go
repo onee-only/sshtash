@@ -61,7 +61,8 @@ func (m Model) updateCreating(msg tea.Msg) (Model, tea.Cmd) {
 		m.creating = false
 		m.relayout()
 		repo := msg.repo
-		return m, tea.Batch(m.loadCmd(), func() tea.Msg { return SelectedMsg{Repo: repo} })
+		cmd := tea.Batch(m.loadCmd(), func() tea.Msg { return SelectedMsg{Repo: repo} })
+		return m, cmd
 	case tea.KeyPressMsg, tea.PasteMsg:
 		var cmd tea.Cmd
 		m.form, cmd = m.form.Update(msg)

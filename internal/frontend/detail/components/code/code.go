@@ -119,7 +119,8 @@ func (m Model) Load(r browse.Reader, rev string) (Model, tea.Cmd) {
 	if m.job.Running() && m.loading == key(rev, m.dir) {
 		return m, nil
 	}
-	return m, m.load()
+	cmd := m.load()
+	return m, cmd
 }
 
 // Reset forgets the revision asked for, for the screen to pin another: the
@@ -277,7 +278,8 @@ func (m Model) press(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		case !ok:
 		case e.Kind == git.EntryDir:
 			m.dir, m.selected = e.Path, ""
-			return m, m.load()
+			cmd := m.load()
+			return m, cmd
 		default:
 			rev := m.rev
 			return m, func() tea.Msg { return OpenMsg{Entry: e, Rev: rev} }
@@ -292,7 +294,8 @@ func (m Model) press(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 				m.applySelected()
 				return m, nil
 			}
-			return m, m.load()
+			cmd := m.load()
+			return m, cmd
 		}
 	}
 	m.follow()

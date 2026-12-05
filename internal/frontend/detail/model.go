@@ -217,7 +217,8 @@ func (m *Model) SetSize(width, height int) {
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	m, cmd := m.update(msg)
 	m.layout()
-	return m, tea.Batch(cmd, m.renderCmds())
+	cmd = tea.Batch(cmd, m.renderCmds())
+	return m, cmd
 }
 
 func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
@@ -255,7 +256,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, nil
 		}
 		m.git = msg.git
-		return m, tea.Batch(m.loadHeadCmd(), m.loadRefsCmd())
+		cmd := tea.Batch(m.loadHeadCmd(), m.loadRefsCmd())
+		return m, cmd
 
 	case headLoadedMsg:
 		if msg.id != m.req.head {
@@ -271,7 +273,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		if m.goal.rev != "" {
 			// HEAD's, if it is not there.
-			return m, m.findRevCmd(m.goal.rev)
+			cmd := m.findRevCmd(m.goal.rev)
+			return m, cmd
 		}
 		return m.selectDefault()
 
@@ -303,7 +306,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.tipCommit = msg.commit
 		m.rev = msg.commit.Hash
 		m, told := m.toPlugins(tui.RevMsg{Commit: m.rev})
-		return m, tea.Batch(m.loadPinned(), told, m.findPathCmd())
+		cmd := tea.Batch(m.loadPinned(), told, m.findPathCmd())
+		return m, cmd
 
 	case readme.AbsentMsg:
 		// The revision has no README, so its tab disappears; leave it for
@@ -337,7 +341,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.file = m.file.Close()
 		m.tab = tabCode
 		m.code = m.code.ShowMissing(msg.Dir, msg.Path)
-		return m, m.ensureTabLoaded()
+		cmd := m.ensureTabLoaded()
+		return m, cmd
 
 	case file.DiffMsg:
 		return m.openDiff(msg.Commit, msg.Path)
@@ -440,7 +445,8 @@ func (m Model) updateFile(msg tea.Msg) (Model, tea.Cmd) {
 // which spares loading it a directory listing.
 func (m Model) openEntry(e git.TreeEntry) (Model, tea.Cmd) {
 	m.file = m.file.OpenEntry(e, m.rev)
-	return m, m.ensureTabLoaded()
+	cmd := m.ensureTabLoaded()
+	return m, cmd
 }
 
 // closeFile leaves the file view for the Code tab, listing the file's
@@ -450,7 +456,8 @@ func (m Model) closeFile() (Model, tea.Cmd) {
 	m.file = m.file.Close()
 	m.tab = tabCode
 	m.code = m.code.Show(browse.ParentDir(p), p)
-	return m, m.ensureTabLoaded()
+	cmd := m.ensureTabLoaded()
+	return m, cmd
 }
 
 // Stop stops the screen's background work, as leaving it does: for a

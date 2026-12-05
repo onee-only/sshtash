@@ -147,7 +147,8 @@ func (m Model) pin(ref git.Ref, rev string) (Model, tea.Cmd) {
 	m.rev = ""
 	m.req.path = 0 // the Target's path, if it is being found, is not shown
 	m.tipCommit, m.tipErr = nil, nil
-	return m, m.resolveCmd(rev)
+	cmd := m.resolveCmd(rev)
+	return m, cmd
 }
 
 // loadPinned starts the loads for a freshly pinned revision: the README (so

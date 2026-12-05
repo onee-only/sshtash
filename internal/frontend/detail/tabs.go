@@ -53,7 +53,8 @@ func (m Model) cycleTab(delta int) (Model, tea.Cmd) {
 // revision if it has not been loaded yet.
 func (m Model) switchTab(t tab) (Model, tea.Cmd) {
 	m.tab = t
-	return m, m.ensureTabLoaded()
+	cmd := m.ensureTabLoaded()
+	return m, cmd
 }
 
 // showReadme reports whether the README tab is offered. It is hidden only once

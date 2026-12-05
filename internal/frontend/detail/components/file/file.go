@@ -539,7 +539,8 @@ func (m Model) press(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.layout(true)
 		}
 	case "a":
-		return m, m.toggleBlame()
+		cmd := m.toggleBlame()
+		return m, cmd
 	case "d":
 		if m.rev != "" {
 			commit, p := m.rev, m.path
