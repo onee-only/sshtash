@@ -85,8 +85,7 @@ type Mail struct {
 	told   map[pluginapi.RepoID]uint64
 	set    map[pluginapi.RepoID]uint64
 
-	behinds behinds // how far branches are past series' bases
-	up      bool    // the daemon answered last
+	up bool // the daemon answered last
 }
 
 // New is the plugin, configured as defaults.

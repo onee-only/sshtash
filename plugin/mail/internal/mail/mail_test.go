@@ -222,9 +222,8 @@ index 1111111..2222222 100644
  }
 `
 
-// TestPatches checks a patch is shown against its branch, applied, and
-// its diff opened and closed again; and one that does not apply says
-// where.
+// TestPatches checks a patch is shown as it was sent, and its diff opened
+// and closed again: whatever the repository has, which is not read.
 func TestPatches(t *testing.T) {
 	s := serve(t)
 	s.mail(t, patchMail)
@@ -236,17 +235,22 @@ func TestPatches(t *testing.T) {
 	}
 	tab = drive.Press(tab, "enter")
 	v := view(tab)
-	for _, want := range []string{"Versions [v1]", "Target master", "its subject names it", "✓ Applies to master: 1 file +1 −1", "1/1 main: greet the world"} {
+	for _, want := range []string{"Versions [v1]", "1 file changed +1 −1", "1/1 main: greet the world"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("no %q in\n%s", want, v)
 		}
 	}
+	for _, not := range []string{"Target", "Applies", "Applying"} {
+		if strings.Contains(v, not) {
+			t.Errorf("%q in\n%s", not, v)
+		}
+	}
 	tab = drive.Press(tab, "d")
-	if v := view(tab); !strings.Contains(v, "#1 v1 on master") || !strings.Contains(v, "main.go") {
+	if v := view(tab); !strings.Contains(v, "#1 v1 as sent") || !strings.Contains(v, "main.go") {
 		t.Fatalf("the diff:\n%s", v)
 	}
 	tab = drive.Press(tab, "enter")
-	if v := view(tab); !strings.Contains(v, `+	println("hi, world")`) && !strings.Contains(v, `+    println("hi, world")`) {
+	if v := view(tab); !strings.Contains(v, "@@ -1,5 +1,5 @@") || !strings.Contains(v, `println("hi, world")`) {
 		t.Errorf("the file's diff:\n%s", v)
 	}
 	tab = drive.Press(tab, "esc", "esc")
@@ -257,33 +261,23 @@ func TestPatches(t *testing.T) {
 	if v := view(tab); !strings.Contains(v, "The greeting says whom it greets.") || !strings.Contains(v, "@@ -1,5 +1,5 @@") {
 		t.Errorf("the patches as sent:\n%s", v)
 	}
+	tab = drive.Press(tab, "p")
 
-	// v2, in reply, changes a line main.go has not.
+	// v2, in reply, changes a line main.go has not: it is shown as sent
+	// all the same.
 	s.mail(t, strings.NewReplacer("v1", "v2", "<p1@x>", "<p2@x>\nIn-Reply-To: <p1@x>", `println("hi")`, `println("bye")`).Replace(patchMail))
 	s.wait(t, func() bool {
 		tab = drive.Press(tab, "r")
 		return strings.Contains(view(tab), "[v2]")
 	}, "v2 came")
-	v = view(tab)
-	if !strings.Contains(v, "✗ Does not apply to master: patch 1 main.go: hunk 1") || !strings.Contains(v, `println("hi")`) {
+	if v := view(tab); !strings.Contains(v, "1 file changed +1 −1") || !strings.Contains(v, "For master") {
 		t.Errorf("v2:\n%s", v)
 	}
-	if v := view(drive.Press(tab, "[")); !strings.Contains(v, "[v1]") || !strings.Contains(v, "✓ Applies") {
+	if v := view(drive.Press(tab, "d", "enter")); !strings.Contains(v, "#1 v2 as sent") || !strings.Contains(v, `println("bye")`) {
+		t.Errorf("v2's diff:\n%s", v)
+	}
+	if v := view(drive.Press(tab, "[")); !strings.Contains(v, "[v1]") {
 		t.Errorf("back to v1:\n%s", v)
-	}
-	if v := view(drive.Press(tab, "t", "enter")); !strings.Contains(v, "Target master") || !strings.Contains(v, "(chosen)") {
-		t.Errorf("a target chosen:\n%s", v)
-	}
-
-	// With no branch in its subject: the default branch.
-	s.mail(t, strings.NewReplacer("master ", "", "<p1@x>", "<p3@x>", "greet the world", "greet all").Replace(patchMail))
-	tab = drive.Press(tab, "esc")
-	s.wait(t, func() bool {
-		tab = drive.Press(tab, "r")
-		return strings.Contains(view(tab), "greet all")
-	}, "#2 came")
-	if v := view(drive.Press(tab, "enter")); !strings.Contains(v, "#2 main: greet all") || !strings.Contains(v, "(the default branch)") {
-		t.Errorf("#2:\n%s", v)
 	}
 }
 

@@ -25,17 +25,42 @@ const (
 	ChangeRenamed  = git.ChangeRenamed
 )
 
-// DiffFile is a file a DiffView shows the diff of: its content before and
-// after, which need be no repository's.
+// DiffHunk is a hunk of a DiffFile's diff, DiffLine a line of it, and
+// DiffOp what that line does.
+type (
+	DiffHunk = git.Hunk
+	DiffLine = git.DiffLine
+	DiffOp   = git.DiffOp
+)
+
+// The ops of a DiffLine.
+const (
+	DiffContext = git.DiffContext
+	DiffAdd     = git.DiffAdd
+	DiffDelete  = git.DiffDelete
+)
+
+// DiffFile is a file a DiffView shows the diff of, which need be no
+// repository's: its content before and after, which is diffed, or else
+// the diff itself, as its hunks.
 type DiffFile struct {
 	// Path is the file's path after, or before for a deleted one; From
 	// its path before, if it was renamed.
 	Path, From string
 	Status     ChangeStatus
 	// Old and New are its content before and after: Old is not read for
-	// an added file, nor New for a deleted one.
+	// an added file, nor New for a deleted one. Neither is read if the
+	// file has Hunks, or is Binary.
 	Old, New []byte
+	// Hunks are its diff as it is, shown as they are: their starts are
+	// 0-based, as git.Hunk's.
+	Hunks []DiffHunk
+	// Binary is a binary file's diff, which is not shown.
+	Binary bool
 }
+
+// sent reports whether f is its diff, not its content.
+func (f DiffFile) sent() bool { return f.Hunks != nil || f.Binary }
 
 // DiffView is the screen's diff, for a tab to show in itself: a list of
 // files, and one file's diff at a time, as a commit's are shown. It is a
@@ -126,18 +151,55 @@ func (f fixedFiles) Compare(context.Context, string, string, bool) (git.Comparis
 }
 
 func (f fixedFiles) FileDiff(_ context.Context, c git.Change, maxSize int64) (git.FileDiff, error) {
-	side := func(hash string) []byte {
-		if len(hash) < 5 {
-			return nil
-		}
-		i, err := strconv.Atoi(hash[4:])
-		if err != nil || i >= len(f) {
-			return nil
-		}
-		if hash[:4] == "old:" {
-			return f[i].Old
-		}
-		return f[i].New
+	// Both sides' hashes name the same file, either side's for one added
+	// or deleted.
+	i := f.index(c.ToHash)
+	if i < 0 {
+		i = f.index(c.FromHash)
 	}
-	return git.DiffContent(side(c.FromHash), side(c.ToHash), min(maxSize, browse.MaxBlobSize)), nil
+	if i < 0 {
+		return git.FileDiff{}, nil
+	}
+	if f[i].sent() {
+		return hunksDiff(f[i]), nil
+	}
+	var old, new []byte
+	if c.FromHash != "" {
+		old = f[i].Old
+	}
+	if c.ToHash != "" {
+		new = f[i].New
+	}
+	return git.DiffContent(old, new, min(maxSize, browse.MaxBlobSize)), nil
+}
+
+// index is the file the hash Compare gave names, -1 for none.
+func (f fixedFiles) index(hash string) int {
+	if len(hash) < 5 {
+		return -1
+	}
+	i, err := strconv.Atoi(hash[4:])
+	if err != nil || i < 0 || i >= len(f) {
+		return -1
+	}
+	return i
+}
+
+// hunksDiff is the diff of a file that is its hunks.
+func hunksDiff(f DiffFile) git.FileDiff {
+	if f.Binary {
+		return git.FileDiff{Binary: true}
+	}
+	d := git.FileDiff{Hunks: f.Hunks}
+	for _, h := range f.Hunks {
+		for _, l := range h.Lines {
+			switch l.Op {
+			case git.DiffAdd:
+				d.Added++
+			case git.DiffDelete:
+				d.Deleted++
+			}
+		}
+	}
+	return d
 }

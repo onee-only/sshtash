@@ -192,9 +192,6 @@ func (t *tab) threadLines() []string {
 		info += " " + th.Delete.Render("[hidden: "+string(tt.Hidden)+"]")
 	}
 	lines = append(lines, info, th.Note.Render("Reply by mail: "+tt.Address), "")
-	if o.picking {
-		return append(lines, t.pickLines()...)
-	}
 	if t.kind == api.Patch {
 		lines = append(lines, t.seriesLines()...)
 		lines = append(lines, "")
@@ -249,8 +246,8 @@ func (t *tab) messageLines(m api.Message, now time.Time) []string {
 	return append(lines, "")
 }
 
-// seriesLines is the shown version of the series: its versions, the
-// target it is applied to and how that went, and its patches.
+// seriesLines is the shown version of the series: its versions, what its
+// diffs change, and its patches.
 func (t *tab) seriesLines() []string {
 	th, o := t.theme, t.open
 	if len(o.t.Versions) == 0 {
@@ -277,59 +274,26 @@ func (t *tab) seriesLines() []string {
 	case s.err != nil:
 		return append(lines, th.Delete.Render("Could not read the patches: "+text.FirstLine(s.err.Error())))
 	}
-	a := s.applied
-	switch {
-	case a == nil || a.working:
-		lines = append(lines, th.Note.Render("Applying…"))
-	case a.err != nil:
-		lines = append(lines, th.Delete.Render("Could not apply it: "+text.FirstLine(a.err.Error())))
-	default:
-		tg := a.target
-		line := th.Note.Render("Target ") + th.Subject.Render(tg.Branch.Name) + " " + th.Hash.Render(short(tg.Branch.Hash)) +
-			th.Note.Render(" ("+tg.Why+")")
-		if v.Base != "" {
-			switch {
-			case tg.Behind == 0:
-				line += th.Note.Render(" · its base-commit is the tip")
-			case tg.Behind > 0:
-				line += th.Note.Render(fmt.Sprintf(" · %d commits since its base-commit %s", tg.Behind, short(v.Base)))
-			default:
-				line += th.Note.Render(" · its base-commit " + short(v.Base) + " is not on it")
-			}
-		}
-		lines = append(lines, line)
-		lines = append(lines, t.resultLines(a, tg.Branch.Name)...)
+	var about []string
+	if len(v.Tags) > 0 {
+		about = append(about, th.Note.Render("For ")+th.Subject.Render(strings.Join(v.Tags, " ")))
+	}
+	if v.Base != "" {
+		about = append(about, th.Note.Render("base-commit ")+th.Hash.Render(short(v.Base)))
+	}
+	if len(about) > 0 {
+		lines = append(lines, strings.Join(about, th.Note.Render(" · ")))
+	}
+	if s.filesErr != nil {
+		lines = append(lines, th.Delete.Render("Its diffs could not be read: "+text.FirstLine(s.filesErr.Error())))
+	} else {
+		lines = append(lines, th.Note.Render(plural(len(s.files), "file")+" changed ")+
+			th.Add.Render(fmt.Sprintf("+%d", s.added))+" "+th.Delete.Render(fmt.Sprintf("−%d", s.deleted))+
+			th.Note.Render("  (d shows the diffs)"))
 	}
 	lines = append(lines, "")
 	for _, p := range s.s.Patches {
 		lines = append(lines, th.Note.Render(fmt.Sprintf("  %d/%d ", p.Index, v.Total))+p.Title+th.Note.Render("  "+p.Author.String()))
-	}
-	return lines
-}
-
-// resultLines says how the series applied: the files it changes, or the
-// hunk that did not apply, and where it was looked for.
-func (t *tab) resultLines(a *applied, branch string) []string {
-	th, r := t.theme, a.result
-	f := r.Failure
-	if f == nil {
-		line := th.Add.Render(fmt.Sprintf("✓ Applies to %s: %s", branch, plural(len(r.Files), "file"))) + " " +
-			th.Add.Render(fmt.Sprintf("+%d", a.added)) + " " + th.Delete.Render(fmt.Sprintf("−%d", a.deleted))
-		if r.Moved > 0 {
-			line += th.Note.Render(fmt.Sprintf(" · %s moved", plural(r.Moved, "hunk")))
-		}
-		return []string{line + th.Note.Render("  (d shows it)")}
-	}
-	lines := []string{th.Delete.Render("✗ Does not apply to " + branch + ": " + f.Error())}
-	if len(f.Want) > 0 {
-		lines = append(lines, th.Note.Render("  It looks for:"))
-		for _, l := range f.Want {
-			lines = append(lines, "    "+th.Delete.Render(strings.TrimRight(l, "\r\n")))
-		}
-		lines = append(lines, th.Note.Render(fmt.Sprintf("  The file has, from line %d:", f.NearStart)))
-		for _, l := range f.Near {
-			lines = append(lines, "    "+strings.TrimRight(l, "\r\n"))
-		}
 	}
 	return lines
 }
@@ -366,20 +330,6 @@ func (t *tab) rawLines() []string {
 			}
 		}
 		lines = append(lines, "")
-	}
-	return lines
-}
-
-// pickLines is the branches, to apply the series to.
-func (t *tab) pickLines() []string {
-	th, o := t.theme, t.open
-	lines := []string{th.Subject.Render("Apply it to")}
-	for i, b := range o.branches {
-		marker := "  "
-		if i == o.pick {
-			marker = th.Cursor.Render("> ")
-		}
-		lines = append(lines, marker+b.Name+" "+th.Hash.Render(short(b.Hash)))
 	}
 	return lines
 }

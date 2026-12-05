@@ -50,3 +50,39 @@ func TestDiffView(t *testing.T) {
 		t.Errorf("DiffCount %d %d", a, d)
 	}
 }
+
+// TestDiffViewHunks checks files that are their hunks are shown as they
+// are, numbered where they say, with no content to diff.
+func TestDiffViewHunks(t *testing.T) {
+	files := []tui.DiffFile{
+		{Path: "a.go", Status: tui.ChangeModified, Old: []byte("ignored\n"), Hunks: []tui.DiffHunk{{
+			OldStart: 40, OldCount: 2, NewStart: 40, NewCount: 2,
+			Lines: []tui.DiffLine{{Op: tui.DiffContext, Text: "keep"}, {Op: tui.DiffDelete, Text: "old"}, {Op: tui.DiffAdd, Text: "new"}},
+		}}},
+		{Path: "img.png", Status: tui.ChangeModified, Binary: true},
+		{Path: "b.go", From: "a_old.go", Status: tui.ChangeRenamed, Hunks: []tui.DiffHunk{}},
+	}
+	v, cmd := tui.NewDiffView(t.Context(), tui.Theme{}, "#1 v1 as sent", files)
+	v = drive.Run(v.SetSize(80, 20), cmd)
+	for range 4 {
+		v = drive.Send(v, nil)
+	}
+	if out := ansi.Strip(v.View()); !strings.Contains(out, "3 files") || !strings.Contains(out, "+1 −1") {
+		t.Errorf("the list:\n%s", out)
+	}
+	out := ansi.Strip(drive.Press(v, "enter").View())
+	for _, want := range []string{"@@ -41,2 +41,2 @@", "-old", "+new", "41", "42"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in a.go:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "ignored") {
+		t.Errorf("its content was diffed:\n%s", out)
+	}
+	if out := ansi.Strip(drive.Press(v, "down", "enter").View()); !strings.Contains(out, "Binary file not shown.") {
+		t.Errorf("img.png:\n%s", out)
+	}
+	if out := ansi.Strip(drive.Press(v, "down", "down", "enter").View()); !strings.Contains(out, "Renamed without changes.") {
+		t.Errorf("b.go:\n%s", out)
+	}
+}

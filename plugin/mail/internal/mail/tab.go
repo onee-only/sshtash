@@ -82,33 +82,22 @@ type thread struct {
 
 	version int // index of the version shown, in t.Versions
 	raw     bool
-	// series are the versions' patches, applied, by version.
+	// series are the versions' patches, by version.
 	series map[int]*series
-	// chosen is the branch chosen to apply to, "" for the series' own.
-	chosen   string
-	picking  bool
-	branches []pluginapi.Ref
-	pick     int
 
 	diff *tui.DiffView
 }
 
-// series is a version of a series, and what it does to its target.
+// series is a version of a series, and its diffs as they were sent.
 type series struct {
-	s       *api.Series
-	err     error
-	applied *applied
-}
-
-// applied is a series applied to a target.
-type applied struct {
-	branch string // the target asked for, "" for the series' own
-	target target
-	result patch.Result
-	// added and deleted are the lines the result's files add and delete.
+	s   *api.Series
+	err error
+	// files are the files its patches change, each patch's diff of them,
+	// and added and deleted the lines they add and delete; filesErr is
+	// why they are not, if a diff could not be read.
+	files          []tui.DiffFile
 	added, deleted int
-	err            error
-	working        bool
+	filesErr       error
 }
 
 // Tab is the tab, a value.
@@ -134,18 +123,7 @@ type (
 	}
 	seriesMsg struct {
 		num, n int
-		s      *api.Series
-		err    error
-	}
-	appliedMsg struct {
-		num, n   int
-		branch   string
-		target   target
-		branches []pluginapi.Ref
-		result   patch.Result
-		added    int
-		deleted  int
-		err      error
+		s      *series
 	}
 	actedMsg struct {
 		num  int
@@ -283,20 +261,7 @@ func (t *tab) update(msg tea.Msg) tea.Cmd {
 	case seriesMsg:
 		if o := t.open; o != nil && o.num == msg.num {
 			o.series = maps.Clone(o.series)
-			o.series[msg.n] = &series{s: msg.s, err: msg.err}
-			if msg.err == nil {
-				return t.apply()
-			}
-		}
-	case appliedMsg:
-		if o := t.open; o != nil && o.num == msg.num {
-			if s := o.series[msg.n]; s != nil && s.applied != nil && s.applied.branch == msg.branch {
-				o.series = maps.Clone(o.series)
-				o.series[msg.n] = &series{s: s.s, applied: &applied{
-					branch: msg.branch, target: msg.target, result: msg.result, added: msg.added, deleted: msg.deleted, err: msg.err,
-				}}
-				o.branches = msg.branches
-			}
+			o.series[msg.n] = msg.s
 		}
 	case actedMsg:
 		t.note = msg.note
@@ -474,7 +439,8 @@ func (o *thread) shownVersion() (api.Version, bool) {
 	return o.t.Versions[o.version], true
 }
 
-// loadSeries reads the shown version's patches, if they are not read.
+// loadSeries reads the shown version's patches, if they are not read, and
+// their diffs.
 func (t *tab) loadSeries() tea.Cmd {
 	o := t.open
 	v, ok := o.shownVersion()
@@ -488,60 +454,33 @@ func (t *tab) loadSeries() tea.Cmd {
 		var s api.Series
 		err := t.ask(t.m.big, api.PathVersion, url.Values{"num": {strconv.Itoa(num)}, "version": {strconv.Itoa(v.N)}}, &s)
 		if err != nil {
-			return seriesMsg{num: num, n: v.N, err: err}
+			return seriesMsg{num: num, n: v.N, s: &series{err: err}}
 		}
-		return seriesMsg{num: num, n: v.N, s: &s}
+		return seriesMsg{num: num, n: v.N, s: readSeries(&s)}
 	}
 }
 
-// apply applies the shown version to its target, in the background.
-func (t *tab) apply() tea.Cmd {
-	o := t.open
-	v, ok := o.shownVersion()
-	s := o.series[v.N]
-	if !ok || s == nil || s.s == nil {
-		return nil
+// readSeries is s, its diffs read.
+func readSeries(s *api.Series) *series {
+	out := &series{s: s}
+	patches := make([]patch.Patch, 0, len(s.Patches))
+	for _, p := range s.Patches {
+		patches = append(patches, patch.Patch{Index: p.Index, Title: p.Title, Diff: p.Diff})
 	}
-	if a := s.applied; a != nil && a.branch == o.chosen {
-		return nil
-	}
-	o.series = maps.Clone(o.series)
-	o.series[v.N] = &series{s: s.s, applied: &applied{branch: o.chosen, working: true}}
-	num, chosen, sr := o.num, o.chosen, s.s
-	return func() tea.Msg {
-		msg := appliedMsg{num: num, n: v.N, branch: chosen}
-		r, err := t.m.host.Open(t.ctx, t.repo.Path)
-		if err != nil {
-			msg.err = err
-			return msg
-		}
-		behind := func(b pluginapi.Ref) int { return t.m.behinds.of(t.ctx, t.repo.Path, r, b, v.Base) }
-		tg, branches, err := chooseTarget(t.ctx, r, v, behind)
-		msg.branches = branches
-		if err != nil {
-			msg.err = err
-			return msg
-		}
-		if chosen != "" {
-			i := slices.IndexFunc(branches, func(b pluginapi.Ref) bool { return b.Full == chosen })
-			if i < 0 {
-				msg.err = fmt.Errorf("%s is not a branch now", chosen)
-				return msg
+	out.files, out.filesErr = patch.Files(patches)
+	for _, f := range out.files {
+		for _, h := range f.Hunks {
+			for _, l := range h.Lines {
+				switch l.Op {
+				case tui.DiffAdd:
+					out.added++
+				case tui.DiffDelete:
+					out.deleted++
+				}
 			}
-			tg = target{Branch: branches[i], Why: "chosen", Behind: behind(branches[i])}
 		}
-		msg.target = tg
-		var patches []patch.Patch
-		for _, p := range sr.Patches {
-			patches = append(patches, patch.Patch{Index: p.Index, Title: p.Title, Diff: p.Diff})
-		}
-		msg.result = patch.Apply(t.ctx, newTreeSource(r, tg.Branch.Hash), patches)
-		for _, f := range msg.result.Files {
-			a, d := tui.DiffCount(f.Old, f.New, maxFile)
-			msg.added, msg.deleted = msg.added+a, msg.deleted+d
-		}
-		return msg
 	}
+	return out
 }
 
 // post asks the daemon, as the admin, to change a thread; note says it
@@ -568,9 +507,6 @@ func (t *tab) threadKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		o.diff = &d
 		return cmd
-	}
-	if o.picking {
-		return t.pickKey(key)
 	}
 	if o.confirm {
 		o.confirm = false
@@ -606,21 +542,11 @@ func (t *tab) threadKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		step := map[string]int{"[": -1, "]": 1}[key]
 		o.version = min(max(o.version+step, 0), len(o.t.Versions)-1)
-		if cmd := t.loadSeries(); cmd != nil {
-			return cmd
-		}
-		return t.apply()
+		return t.loadSeries()
 	case "p":
 		if t.kind == api.Patch {
 			o.raw = !o.raw
 			o.scroll = 0
-		}
-	case "t":
-		if t.kind == api.Patch && len(o.branches) > 0 {
-			o.picking, o.pick = true, 0
-			if s := t.shownSeries(); s != nil && s.applied != nil {
-				o.pick = max(slices.IndexFunc(o.branches, func(b pluginapi.Ref) bool { return b.Full == s.applied.target.Branch.Full }), 0)
-			}
 		}
 	case "d":
 		return t.openDiff()
@@ -648,23 +574,6 @@ func (t *tab) threadKey(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-func (t *tab) pickKey(key string) tea.Cmd {
-	o := t.open
-	switch key {
-	case "esc", "q":
-		o.picking = false
-	case "up", "k":
-		o.pick = max(o.pick-1, 0)
-	case "down", "j":
-		o.pick = min(o.pick+1, len(o.branches)-1)
-	case "enter":
-		o.picking = false
-		o.chosen = o.branches[o.pick].Full
-		return t.apply()
-	}
-	return nil
-}
-
 // shownSeries is the shown version's series, nil if there is none yet.
 func (t *tab) shownSeries() *series {
 	v, ok := t.open.shownVersion()
@@ -674,29 +583,22 @@ func (t *tab) shownSeries() *series {
 	return t.open.series[v.N]
 }
 
-// openDiff shows what the shown version does to its target.
+// openDiff shows the shown version's diffs, as they were sent.
 func (t *tab) openDiff() tea.Cmd {
 	o := t.open
 	s := t.shownSeries()
-	if s == nil || s.applied == nil || s.applied.working || s.applied.err != nil {
+	switch {
+	case s == nil || s.s == nil:
 		return nil
-	}
-	a := s.applied
-	if a.result.Failure != nil {
-		t.note = "It does not apply to " + a.target.Branch.Name + ": p shows the patches as sent."
+	case s.filesErr != nil:
+		t.note = "Its diffs could not be read: p shows the patches as sent."
 		return nil
-	}
-	files := make([]tui.DiffFile, 0, len(a.result.Files))
-	for _, f := range a.result.Files {
-		status := map[patch.Status]tui.ChangeStatus{
-			patch.Modified: tui.ChangeModified, patch.Added: tui.ChangeAdded,
-			patch.Deleted: tui.ChangeDeleted, patch.Renamed: tui.ChangeRenamed,
-		}[f.Status]
-		files = append(files, tui.DiffFile{Path: f.Path, From: f.From, Status: status, Old: f.Old, New: f.New})
+	case len(s.files) == 0:
+		t.note = "Its patches change no file."
+		return nil
 	}
 	v, _ := o.shownVersion()
-	title := fmt.Sprintf("#%d v%d on %s %s", o.num, v.N, a.target.Branch.Name, short(a.target.Branch.Hash))
-	d, cmd := tui.NewDiffView(t.ctx, t.theme, title, files)
+	d, cmd := tui.NewDiffView(t.ctx, t.theme, fmt.Sprintf("#%d v%d as sent", o.num, v.N), s.files)
 	d = d.SetSize(t.width, t.height)
 	o.diff = &d
 	return cmd
@@ -719,14 +621,12 @@ func (t *tab) hints() []tui.Hint {
 		return h
 	case o.diff != nil:
 		return o.diff.Hints()
-	case o.picking:
-		return []tui.Hint{tui.Bind("↑/↓", "move"), tui.Bind("enter", "apply to it"), tui.Bind("esc", "cancel")}
 	case o.confirm:
 		return []tui.Hint{tui.Bind("y", "mark spam"), tui.Bind("any", "keep")}
 	}
 	h := []tui.Hint{tui.Bind("↑/↓", "scroll")}
 	if t.kind == api.Patch {
-		h = append(h, tui.Bind("d", "diff"), tui.Bind("t", "target"))
+		h = append(h, tui.Bind("d", "diff"))
 		raw := "patches"
 		if o.raw {
 			raw = "thread"
