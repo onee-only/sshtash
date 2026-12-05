@@ -169,16 +169,30 @@ func (t *tab) row(s api.Summary, selected bool, now time.Time) string {
 	return left + th.Subject.Render(title) + strings.Repeat(" ", gap) + right
 }
 
-// threadLines is the open thread, all of it.
+// threadLines is the open thread, all of it that is read.
 func (t *tab) threadLines() []string {
+	lines, _ := t.threadLayout()
+	return lines
+}
+
+// span is the lines of threadLayout a message is on, from start to before
+// end.
+type span struct {
+	id         string
+	start, end int
+	truncated  bool
+}
+
+// threadLayout is the open thread's lines, and the messages' among them.
+func (t *tab) threadLayout() ([]string, []span) {
 	th, o := t.theme, t.open
 	switch {
 	case o.loading:
-		return []string{th.Note.Render("Loading…")}
+		return []string{th.Note.Render("Loading…")}, nil
 	case o.err != nil:
-		return []string{th.Delete.Render("Could not read #" + fmt.Sprint(o.num) + ": " + text.FirstLine(o.err.Error()))}
+		return []string{th.Delete.Render("Could not read #" + fmt.Sprint(o.num) + ": " + text.FirstLine(o.err.Error()))}, nil
 	case o.t == nil:
-		return nil
+		return nil, nil
 	}
 	tt := o.t
 	now := time.Now()
@@ -197,15 +211,42 @@ func (t *tab) threadLines() []string {
 		lines = append(lines, "")
 	}
 	if o.raw {
-		return append(lines, t.rawLines()...)
+		return append(lines, t.rawLines()...), nil
 	}
+	var spans []span
 	for _, m := range tt.Messages {
 		if m.Kind == api.PatchMessage {
 			continue // the series shows them
 		}
+		start := len(lines)
+		_, whole := o.whole[m.ID]
 		lines = append(lines, t.messageLines(m, now)...)
+		spans = append(spans, span{id: m.ID, start: start, end: len(lines), truncated: m.Truncated && !whole})
 	}
-	return lines
+	switch {
+	case tt.More && o.paging:
+		lines = append(lines, th.Note.Render("Reading more…"))
+	case tt.More:
+		lines = append(lines, th.Note.Render("More messages follow: m reads them."))
+	}
+	return lines, spans
+}
+
+// truncatedShown is the first message on screen cut short, "" for none.
+func (t *tab) truncatedShown() string {
+	o := t.open
+	if o == nil || o.t == nil || o.raw || o.diff != nil {
+		return ""
+	}
+	lines, spans := t.threadLayout()
+	top := min(o.scroll, max(len(lines)-t.threadRoom(), 0))
+	bottom := top + t.threadRoom()
+	for _, s := range spans {
+		if s.truncated && s.end > top && s.start < bottom {
+			return s.id
+		}
+	}
+	return ""
 }
 
 func person(p api.Person) string {
@@ -235,13 +276,20 @@ func (t *tab) messageLines(m api.Message, now time.Time) []string {
 		head += " " + th.Delete.Render("[hidden: "+string(m.Hidden)+"]")
 	}
 	lines := []string{th.Rule.Render(strings.Repeat("─", max(min(t.width, 80), 10))), head, ""}
-	text := strings.TrimRight(strings.ReplaceAll(m.Text, "\t", "    "), "\n")
+	body, whole := t.open.whole[m.ID]
+	if !whole {
+		body = m.Text
+	}
+	text := strings.TrimRight(strings.ReplaceAll(body, "\t", "    "), "\n")
 	wrapped := ansi.Wrap(text, max(t.width-2, 20), "")
 	for _, l := range strings.Split(wrapped, "\n") {
 		if strings.HasPrefix(l, ">") {
 			l = th.Note.Render(l)
 		}
 		lines = append(lines, "  "+l)
+	}
+	if m.Truncated && !whole {
+		lines = append(lines, "  "+th.Note.Render("… cut short: f reads it whole"))
 	}
 	return append(lines, "")
 }

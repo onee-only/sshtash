@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"unicode/utf8"
 
 	bolt "go.etcd.io/bbolt"
 
@@ -30,6 +31,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("PUT "+api.PathRepos, d.putRepos)
 	mux.HandleFunc("GET "+api.PathThreads, d.getThreads)
 	mux.HandleFunc("GET "+api.PathThread, d.getThread)
+	mux.HandleFunc("GET "+api.PathMessage, d.getMessage)
 	mux.HandleFunc("GET "+api.PathVersion, d.getVersion)
 	mux.HandleFunc("GET "+api.PathMbox, d.getMbox)
 	mux.HandleFunc("POST "+api.PathState, d.postState)
@@ -200,8 +202,19 @@ func (d *Daemon) getThreads(w http.ResponseWriter, r *http.Request) {
 	reply(w, out, err)
 }
 
+// A page of a thread's messages is at most threadPage of them, and at most
+// threadBudget bytes of JSON, but always one; a message's text is cut at
+// shownText bytes on it, the whole read from PathMessage. Cut so, a page
+// is well under a megabyte, however its texts escape.
+const (
+	threadPage   = 50
+	threadBudget = 512 << 10
+	shownText    = 32 << 10
+)
+
 func (d *Daemon) getThread(w http.ResponseWriter, r *http.Request) {
 	q := ask(r)
+	after := r.URL.Query().Get("after")
 	var rec repoRec
 	var t *threadRec
 	err := d.store.db.View(func(tx *bolt.Tx) (err error) {
@@ -212,6 +225,15 @@ func (d *Daemon) getThread(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, err)
 		return
 	}
+	from := 0
+	if after != "" {
+		i := slices.IndexFunc(t.Messages, func(m msgRef) bool { return m.Hash == after })
+		if i < 0 {
+			reply(w, nil, fmt.Errorf("%w: no message %s", errNotFound, after))
+			return
+		}
+		from = i + 1
+	}
 	out := api.Thread{Summary: t.Summary, Address: d.addr(rec.Name, t.Num, ""), Messages: []api.Message{}}
 	if !q.admin {
 		out.Unread = false
@@ -219,25 +241,86 @@ func (d *Daemon) getThread(w http.ResponseWriter, r *http.Request) {
 	for _, v := range t.Series {
 		out.Versions = append(out.Versions, v.Version)
 	}
-	for _, ref := range t.Messages {
+	size := 0
+	for _, ref := range t.Messages[from:] {
 		if ref.Hidden != "" && !q.admin {
 			continue
 		}
-		msg := api.Message{
-			ID: ref.Hash, Kind: ref.Kind, From: ref.From, Date: ref.Date, Subject: ref.Subject,
-			Verified: ref.Verified, Admin: ref.Admin, Hidden: ref.Hidden, Version: ref.Version, Index: ref.Index,
+		if len(out.Messages) == threadPage {
+			out.More = true
+			break
 		}
-		if raw, err := d.store.read("raw", ref.Hash); err == nil {
-			if m, err := message.Parse(raw); err == nil {
-				msg.Text = m.Text
-				if ref.Kind == api.PatchMessage && m.Patch != nil {
-					msg.Text = m.Patch.Message // its diff is the series'
-				}
-			}
+		msg := d.message(ref)
+		if len(msg.Text) > shownText {
+			msg.Text, msg.Truncated = cut(msg.Text, shownText), true
 		}
+		n := encodedSize(msg)
+		if len(out.Messages) > 0 && size+n > threadBudget {
+			out.More = true
+			break
+		}
+		size += n
 		out.Messages = append(out.Messages, msg)
 	}
 	reply(w, out, nil)
+}
+
+// getMessage is a message of a thread, its whole text.
+func (d *Daemon) getMessage(w http.ResponseWriter, r *http.Request) {
+	q := ask(r)
+	id := r.URL.Query().Get("id")
+	var t *threadRec
+	err := d.store.db.View(func(tx *bolt.Tx) (err error) {
+		_, t, err = visible(tx, q)
+		return err
+	})
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	i := slices.IndexFunc(t.Messages, func(m msgRef) bool { return m.Hash == id })
+	if i < 0 || (t.Messages[i].Hidden != "" && !q.admin) {
+		reply(w, nil, fmt.Errorf("%w: no message %s", errNotFound, id))
+		return
+	}
+	reply(w, d.message(t.Messages[i]), nil)
+}
+
+// message is the message ref, its text read: none if it cannot be.
+func (d *Daemon) message(ref msgRef) api.Message {
+	msg := api.Message{
+		ID: ref.Hash, Kind: ref.Kind, From: ref.From, Date: ref.Date, Subject: ref.Subject,
+		Verified: ref.Verified, Admin: ref.Admin, Hidden: ref.Hidden, Version: ref.Version, Index: ref.Index,
+	}
+	if raw, err := d.store.read("raw", ref.Hash); err == nil {
+		if m, err := message.Parse(raw); err == nil {
+			msg.Text = m.Text
+			if ref.Kind == api.PatchMessage && m.Patch != nil {
+				msg.Text = m.Patch.Message // its diff is the series'
+			}
+		}
+	}
+	return msg
+}
+
+// cut is s cut to at most n bytes, at a rune's start.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// encodedSize is how many bytes v is as JSON.
+func encodedSize(v any) int {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return 0
+	}
+	return len(b)
 }
 
 func (d *Daemon) getVersion(w http.ResponseWriter, r *http.Request) {

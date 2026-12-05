@@ -11,7 +11,7 @@ import "time"
 // Plugin and Protocol are what the daemon answers Hello with.
 const (
 	Plugin   = "mail"
-	Protocol = 4
+	Protocol = 5
 )
 
 // The paths the daemon answers.
@@ -27,8 +27,14 @@ const (
 	// admin asks; numbered below before, if it is asked for; and at most
 	// limit of them, if it is.
 	PathThreads = "/v1/threads"
-	// PathThread, GET ?repo=&num=&admin=: a thread (Thread).
+	// PathThread, GET ?repo=&num=&after=&admin=: a thread (Thread), and a
+	// page of its messages: from its first, or from the one after the
+	// message after (by ID); More if there are more after them. A
+	// message's Text may be Truncated: PathMessage has it whole.
 	PathThread = "/v1/thread"
+	// PathMessage, GET ?repo=&num=&id=&admin=: a message of a thread
+	// (Message), by ID, its text whole.
+	PathMessage = "/v1/message"
 	// PathVersion, GET ?repo=&num=&version=&admin=: a version of a patch
 	// thread's series (Series).
 	PathVersion = "/v1/version"
@@ -193,6 +199,9 @@ type Thread struct {
 	// Address is where to mail it: a reply there joins it.
 	Address  string    `json:"address"`
 	Messages []Message `json:"messages"`
+	// More is whether the thread has messages after Messages, for another
+	// page.
+	More     bool      `json:"more,omitempty"`
 	Versions []Version `json:"versions,omitempty"`
 }
 
@@ -214,15 +223,17 @@ const (
 
 // Message is a message of a thread.
 type Message struct {
-	ID       string      `json:"id"` // the hash it is kept under
-	Kind     MessageKind `json:"kind"`
-	From     Person      `json:"from"`
-	Date     time.Time   `json:"date"`
-	Subject  string      `json:"subject"`
-	Text     string      `json:"text"` // its text, decoded
-	Verified bool        `json:"verified"`
-	Admin    bool        `json:"admin,omitempty"`
-	Hidden   Hidden      `json:"hidden,omitempty"`
+	ID      string      `json:"id"` // the hash it is kept under
+	Kind    MessageKind `json:"kind"`
+	From    Person      `json:"from"`
+	Date    time.Time   `json:"date"`
+	Subject string      `json:"subject"`
+	Text    string      `json:"text"` // its text, decoded
+	// Truncated is whether Text is but the start of it.
+	Truncated bool   `json:"truncated,omitempty"`
+	Verified  bool   `json:"verified"`
+	Admin     bool   `json:"admin,omitempty"`
+	Hidden    Hidden `json:"hidden,omitempty"`
 	// Version and Index are a patch's or a cover's, in its series.
 	Version int `json:"version,omitempty"`
 	Index   int `json:"index,omitempty"`

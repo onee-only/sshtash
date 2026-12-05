@@ -201,6 +201,86 @@ func TestIssues(t *testing.T) {
 	}
 }
 
+// TestThreadMore checks a thread of more messages than a page shows its
+// first, m reads the rest, a reload keeps them, and a message too long is
+// cut short until f reads it whole.
+func TestThreadMore(t *testing.T) {
+	s := serve(t)
+	s.mail(t, "From: Carol <carol@elsewhere.example>\nSubject: Crash on start\nMessage-ID: <c@x>\n\nIt crashes.\n")
+	long := strings.Repeat(strings.Repeat("word ", 12)+"\n", 1000) + "THE END\n"
+	s.mail(t, "From: Dan <dan@elsewhere.example>\nSubject: Re: Crash on start\nMessage-ID: <long@x>\nIn-Reply-To: <c@x>\n\n"+long)
+	const replies = 60
+	for i := range replies {
+		s.mail(t, fmt.Sprintf("From: Bob <bob@elsewhere.example>\nSubject: Re: Crash on start\nMessage-ID: <r%d@x>\nIn-Reply-To: <c@x>\n\nReply number %d.\n", i, i))
+	}
+	s.wait(t, func() bool { return s.h.Labels("proj", api.Viewer{})[0].Tag == "1 issue" }, "the issue was counted")
+
+	tab := drive.Press(tabNamed(t, s.h, "Issues", api.Viewer{}), "r", "enter")
+	if !hinted(tab, "f") {
+		t.Fatalf("no f, for the long message on screen, in %v", tab.Hints())
+	}
+	if ok := scrollsTo(tab, "cut short: f reads it whole"); !ok {
+		t.Fatal("the long message is not said to be cut short")
+	}
+	if ok := scrollsTo(tab, "THE END"); ok {
+		t.Fatal("the long message, cut short, ends")
+	}
+	tab = drive.Press(tab, "f")
+	if hinted(tab, "f") {
+		t.Errorf("read whole, f is still hinted")
+	}
+	if ok := scrollsTo(tab, "cut short"); ok {
+		t.Error("read whole, it is still cut short")
+	}
+	if ok := scrollsTo(tab, "THE END"); !ok {
+		t.Error("the long message, read whole, does not end")
+	}
+	tab = drive.Press(tab, "G")
+	if v := view(tab); !strings.Contains(v, "More messages follow: m reads them.") || strings.Contains(v, fmt.Sprintf("Reply number %d.", replies-1)) {
+		t.Fatalf("the first page's end:\n%s", v)
+	}
+	if !hinted(tab, "m") {
+		t.Errorf("no m in %v", tab.Hints())
+	}
+	tab = drive.Press(tab, "m", "G")
+	v := view(tab)
+	if !strings.Contains(v, fmt.Sprintf("Reply number %d.", replies-1)) || strings.Contains(v, "More messages follow") {
+		t.Fatalf("after m:\n%s", v)
+	}
+	if v := view(drive.Press(tab, "r", "G")); !strings.Contains(v, fmt.Sprintf("Reply number %d.", replies-1)) {
+		t.Errorf("reloaded, the second page is lost:\n%s", v)
+	}
+	if v := view(drive.Press(tab, "G", "g")); !strings.Contains(v, "It crashes.") {
+		t.Errorf("the top:\n%s", v)
+	}
+	if ok := scrollsTo(tab, "THE END"); !ok {
+		t.Error("reloaded, the long message is cut short again")
+	}
+}
+
+// scrollsTo reports whether paging down the open thread from its top
+// brings want on screen.
+func scrollsTo(tab tui.Tab, want string) bool {
+	tab = drive.Press(tab, "g")
+	for range 200 {
+		if strings.Contains(view(tab), want) {
+			return true
+		}
+		tab = drive.Press(tab, "pgdown")
+	}
+	return false
+}
+
+// hinted reports whether the tab hints at key.
+func hinted(tab tui.Tab, key string) bool {
+	for _, h := range tab.Hints() {
+		if h.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
 const patchMail = `From: Bob <bob@elsewhere.example>
 Subject: [PATCH master v1 1/1] main: greet the world
 Message-ID: <p1@x>
