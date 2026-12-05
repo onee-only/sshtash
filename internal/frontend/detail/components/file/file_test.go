@@ -339,6 +339,22 @@ func TestPansAndWraps(t *testing.T) {
 	if !cont || !end || hasHint(h, "←/→", "pan") || !hasHint(h, "w", "no wrap") {
 		t.Errorf("wrapped view lacks a continuation line or line 3:\n%s", view(h))
 	}
+	// Wrapped, then narrower or wider: the line is wrapped again, whole.
+	for _, width := range []int{60, 140} {
+		h.m = h.m.SetSize(width, 30)
+		var joined strings.Builder
+		for _, l := range strings.Split(view(h), "\n") {
+			if ansi.StringWidth(l) > width {
+				t.Errorf("width %d: a row of %d columns: %q", width, ansi.StringWidth(l), l)
+			}
+			if _, after, ok := strings.Cut(l, "│ "); ok && !strings.HasPrefix(l, "1 ") && !strings.HasPrefix(l, "3 ") {
+				joined.WriteString(strings.TrimRight(after, " "))
+			}
+		}
+		if got := joined.String(); len(got) != 300 {
+			t.Errorf("width %d: the wrapped line is %d columns, not 300:\n%s", width, len(got), view(h))
+		}
+	}
 	if h = drive.Press(h, "w"); lineWith(h, "3 │ end") == "" || strings.Contains(view(h), "\n  │ ") {
 		t.Errorf("a second w did not unwrap:\n%s", view(h))
 	}

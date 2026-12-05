@@ -133,3 +133,23 @@ func (m Model) handleContentKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 	return m, nil
 }
+
+// paste hands what was pasted to what keys are typed into, as handleKey
+// does: the picker's hash box, the file's find, the Manage tab's form, or
+// a plugin tab's input. Anything else takes nothing.
+func (m Model) paste(msg tea.PasteMsg) (Model, tea.Cmd) {
+	switch {
+	case m.picker.IsOpen():
+		var cmd tea.Cmd
+		m.picker, cmd = m.picker.Update(msg)
+		return m, cmd
+	case m.file.Finding():
+		return m.updateFile(msg)
+	case m.onManage() && m.manage.Typing():
+		return m.updateManage(msg)
+	}
+	if i, ok := m.pluginShown(); ok && m.plugins[i].tab.Typing() {
+		return m.updatePlugin(i, msg)
+	}
+	return m, nil
+}

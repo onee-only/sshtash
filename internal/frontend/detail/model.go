@@ -392,10 +392,12 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
+
+	case tea.PasteMsg:
+		return m.paste(msg)
 	}
 
-	// The rest is the components': pastes into the picker's hash box or
-	// the file's find, and the replies to their jobs.
+	// The rest is the components': the replies to their jobs.
 	var set tea.Cmd
 	m.manage, set = m.manage.Update(msg)
 	var pick, dif, fil, hist, cod, rdm tea.Cmd

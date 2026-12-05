@@ -12,24 +12,42 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// teaPkg is bubbletea's package: its messages are the runtime's.
-var teaPkg = reflect.TypeFor[tea.BatchMsg]().PkgPath()
-
 // cmdType is tea.Cmd's type: the runtime's batches and sequences are
 // slices of it.
 var cmdType = reflect.TypeFor[tea.Cmd]()
 
-// Runtime reports whether msg is the runtime's own: a batch, a sequence, a
-// clipboard to set, a window title, …, rather than a reply.
+// runtime are the types of the messages Runtime takes for the runtime's:
+// batches and sequences, and what a tab may have the terminal do that is
+// no input to the program, nor ends it, nor runs anything.
+var runtime = typesOf(
+	tea.BatchMsg{},
+	tea.Sequence(none, none)(),
+	tea.SetClipboard("")(),
+	tea.SetPrimaryClipboard("")(),
+	tea.RequestWindowSize(),
+	tea.Println("")(),
+)
+
+func none() tea.Msg { return nil }
+
+func typesOf(msgs ...tea.Msg) map[reflect.Type]bool {
+	out := map[reflect.Type]bool{}
+	for _, msg := range msgs {
+		out[reflect.TypeOf(msg)] = true
+	}
+	return out
+}
+
+// Runtime reports whether msg is the runtime's own, which a command's
+// reply is passed on to it as: a batch, a sequence, a clipboard to set.
+// What else is the runtime's — a key, a paste, a size, quitting, a raw
+// sequence, a process to run — is not: from a command, it is a reply like
+// any other, which is not the runtime's to act on.
 func Runtime(msg tea.Msg) bool {
-	t := reflect.TypeOf(msg)
-	if t == nil {
+	if msg == nil {
 		return false
 	}
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	return t.PkgPath() == teaPkg
+	return runtime[reflect.TypeOf(msg)]
 }
 
 // Leaves is cmd with every command it comes to run through run: cmd, and

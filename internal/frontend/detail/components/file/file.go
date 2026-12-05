@@ -135,6 +135,7 @@ type Model struct {
 	fromRev string
 
 	wrap     bool      // soft-wrap long lines instead of scrolling sideways
+	laid     int       // the width the lines were last laid out at
 	rows     pane.Rows // where the text's lines are in the viewport
 	rendered bool      // show Markdown rendered rather than as source
 	// blame is whether the blame column is on (see blame.go), and line the
@@ -456,9 +457,13 @@ func (m *Model) layout(reset bool) {
 	if m.blameShown() && m.narrow != m.blameNarrow() {
 		reset = true
 	}
+	if m.wrap && m.laid != m.width {
+		reset = true // wrapped to another width, the rows are cut wrong
+	}
 	if !reset || !m.loaded() {
 		return
 	}
+	m.laid = m.width
 
 	vp := &m.vp
 	y := vp.YOffset()

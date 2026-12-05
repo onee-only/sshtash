@@ -4,10 +4,10 @@
 package text
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -109,12 +109,37 @@ func TestRows(t *testing.T) {
 	}
 	// The text and the cells are kept, however long the line.
 	long := strings.Repeat(red+"x"+SGRReset+"é", 300000)
-	start := time.Now()
 	rows := Rows(long, 80)
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("a long line took %v", d)
-	}
 	if ansi.Strip(strings.Join(rows, "")) != ansi.Strip(long) || len(rows) != 600000/80 {
 		t.Errorf("%d rows", len(rows))
+	}
+}
+
+// TestRowsLinear checks a line painted as a highlighter paints it, a
+// colour for each word and no reset between, wraps to rows as long as it
+// is and a little more: each row opens the style in effect once, not
+// every sequence since the line's start.
+func TestRowsLinear(t *testing.T) {
+	var b strings.Builder
+	for i := range 20000 {
+		fmt.Fprintf(&b, "\x1b[38;5;%dmword ", i%200+16)
+	}
+	line := b.String() + SGRReset
+	rows := Rows(line, 80)
+	out := len(strings.Join(rows, ""))
+	if out > 2*len(line) {
+		t.Errorf("the rows are %d bytes, of a line of %d", out, len(line))
+	}
+	if ansi.Strip(strings.Join(rows, "")) != ansi.Strip(line) {
+		t.Error("the text is not kept")
+	}
+	// Each row starts in the colour the one before ended in.
+	for i := 1; i < len(rows); i++ {
+		prev := rows[i-1]
+		last := prev[strings.LastIndex(prev, "\x1b[38;5;"):]
+		last = last[:strings.IndexByte(last, 'm')+1]
+		if !strings.HasPrefix(rows[i], last) {
+			t.Fatalf("row %d starts %q, the row before ending in %q", i, rows[i][:min(len(rows[i]), 16)], last)
+		}
 	}
 }

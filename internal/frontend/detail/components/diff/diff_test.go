@@ -208,6 +208,22 @@ func TestWrapAndPan(t *testing.T) {
 	if m = press(m, "w"); !strings.Contains(view(m), "END") || hasHint(m, "←/→", "pan") || !hasHint(m, "w", "no wrap") {
 		t.Errorf("w did not wrap:\n%s", view(m))
 	}
+	// Wrapped, then narrower or wider: the line is wrapped again, whole.
+	for _, width := range []int{50, 120} {
+		m = m.SetSize(width, 20)
+		var joined strings.Builder
+		for _, l := range strings.Split(view(m), "\n") {
+			if ansi.StringWidth(l) > width {
+				t.Errorf("width %d: a row of %d columns: %q", width, ansi.StringWidth(l), l)
+			}
+			if _, after, ok := strings.Cut(l, "│ "); ok {
+				joined.WriteString(strings.TrimRight(after, " "))
+			}
+		}
+		if !strings.Contains(joined.String(), long+"END") {
+			t.Errorf("width %d: the wrapped line lost text:\n%s", width, view(m))
+		}
+	}
 }
 
 // TestFocus checks a diff opened on a file shows it, and one opened on a

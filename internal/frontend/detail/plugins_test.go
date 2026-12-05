@@ -73,6 +73,8 @@ func (f fakeTab) Update(msg tea.Msg) (tui.Tab, tea.Cmd) {
 			n := f.pongs
 			return f, tea.Sequence(func() tea.Msg { return pong{n + 1} }, func() tea.Msg { return pong{n + 2} })
 		}
+	case tea.PasteMsg:
+		f.keys = append(f.keys, "paste:"+msg.Content)
 	case started:
 		f.started = true
 	case pong:
@@ -249,5 +251,44 @@ func TestPluginNotes(t *testing.T) {
 	m = drive.Send(m, relabeledMsg{})
 	if line := lineWith(m, "poem"); !strings.Contains(line, note) || asked != 2 || waits != 2 {
 		t.Errorf("relabelled: %q, asked %d, waited %d times", line, asked, waits)
+	}
+}
+
+// TestPluginTabPaste checks what is pasted goes to the plugin tab shown,
+// while it is typing, and to it alone; and not at all when it is not.
+func TestPluginTabPaste(t *testing.T) {
+	var seen tui.TabContext
+	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "poem", Path: "repo"}, withFakeTabs(api.Viewer{}, &seen))
+	m = drive.Press(m, "tab", "tab", "tab")
+	m = drive.Send(m, tea.PasteMsg{Content: "ignored"})
+	m = drive.Press(m, "i")
+	m = drive.Send(m, tea.PasteMsg{Content: "https://example.com/x.git"})
+	if v := plainView(m); !strings.Contains(v, "keys=i,paste:https://example.com/x.git ") {
+		t.Errorf("the paste did not reach the typing tab, or one not typing took it:\n%s", v)
+	}
+	m = drive.Press(m, "enter", "tab")
+	if v := plainView(m); !strings.Contains(v, "Beta started=true keys= ") {
+		t.Errorf("Beta was given the paste:\n%s", v)
+	}
+}
+
+// TestPluginTabNoInput checks what a plugin tab's command replies that is
+// input to the program, or ends it, comes back to the tab as its reply,
+// not to the runtime: a tab cannot press keys, paste, or quit for the
+// user. A clipboard to set is the runtime's.
+func TestPluginTabNoInput(t *testing.T) {
+	for _, cmd := range []tea.Cmd{
+		tea.Quit, tea.Interrupt, tea.Suspend,
+		func() tea.Msg { return tea.KeyPressMsg{Code: 'd', Text: "d"} },
+		func() tea.Msg { return tea.PasteMsg{Content: "x"} },
+		tea.Raw("\x1b[2J"),
+	} {
+		msg := wrapTab(7, cmd)()
+		if got, ok := msg.(tabMsg); !ok || got.id != 7 {
+			t.Errorf("%T: passed on as %T", cmd(), msg)
+		}
+	}
+	if _, ok := wrapTab(7, tea.SetClipboard("x"))().(tabMsg); ok {
+		t.Error("a clipboard to set was kept from the runtime")
 	}
 }

@@ -110,6 +110,7 @@ type Model struct {
 	focus          string // a path to put the cursor on once the list arrives
 	focusOpen      bool   // and to open
 	wrap           bool   // soft-wrap long lines instead of scrolling sideways
+	laid           int    // the width the lines were last laid out at
 
 	work job.Job // the background job, if one is running
 
@@ -441,9 +442,13 @@ func (m *Model) layout(reset bool) {
 	vp := &m.vp
 	vp.SetWidth(m.width)
 	vp.SetHeight(m.height)
+	if m.wrap && m.laid != m.width {
+		reset = true // wrapped to another width, the rows are cut wrong
+	}
 	if !reset || !m.open || m.cursor >= len(m.changes) {
 		return
 	}
+	m.laid = m.width
 	f := m.files[m.cursor]
 	if m.shown != m.cursor { // another file starts at its top
 		vp.GotoTop()

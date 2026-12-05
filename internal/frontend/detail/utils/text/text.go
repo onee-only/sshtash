@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -121,43 +122,43 @@ func SGROpen(style lipgloss.Style) string {
 
 // Rows cuts line into rows of width cells at most, as a terminal wraps it:
 // a character that would cross the edge starts the next row. Its styles
-// carry over: each row opens the ones in effect where it starts, and closes
-// them where it ends. It takes one walk over the line, however long. A line
-// that fits, or a width below 1, is the one row.
+// carry over: each row opens the style in effect where it starts, as one
+// sequence, and closes it where it ends; however many sequences made it,
+// a row opens it once. It takes one walk over the line, however long. A
+// line that fits, or a width below 1, is the one row.
 func Rows(line string, width int) []string {
 	if width < 1 || ansi.StringWidth(line) <= width {
 		return []string{line}
 	}
 	var (
-		rows   []string
-		row    strings.Builder
-		styles string // the SGR sequences in effect, since the last reset
-		cells  int
-		state  byte
+		rows  []string
+		row   strings.Builder
+		pen   uv.Style // the style in effect
+		cells int
+		state byte
 	)
+	p := ansi.NewParser()
 	row.Grow(width)
 	for s := line; len(s) > 0; {
-		seq, w, n, next := ansi.DecodeSequence(s, state, nil)
+		seq, w, n, next := ansi.DecodeSequence(s, state, p)
 		state = next
 		s = s[n:]
 		if w == 0 {
 			row.WriteString(seq)
 			if isSGR(seq) {
-				if seq == SGRReset || seq == "\x1b[0m" {
-					styles = ""
-				} else {
-					styles += seq
-				}
+				uv.ReadStyle(p.Params(), &pen)
 			}
 			continue
 		}
 		if cells+w > width && cells > 0 {
-			if styles != "" {
+			open := ""
+			if !pen.IsZero() {
 				row.WriteString(SGRReset)
+				open = pen.String()
 			}
 			rows = append(rows, row.String())
 			row.Reset()
-			row.WriteString(styles)
+			row.WriteString(open)
 			cells = 0
 		}
 		row.WriteString(seq)
