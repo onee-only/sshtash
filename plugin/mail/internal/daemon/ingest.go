@@ -232,12 +232,38 @@ func (d *Daemon) taken(rcpts []rcpt, m *message.Message, a auth) (taken []rcpt, 
 	return taken, refused, nil
 }
 
+// maxThreadMessages is the most messages a thread takes: past it, a
+// message is refused, to be sent to another. Each message more costs the
+// whole thread written again.
+const maxThreadMessages = 1000
+
 // refuses is why r's repository does not take m, "" if it does: as
 // Accepts has it, but that a reply to a thread of it, a new version of a
 // series of it by its author (see revises), and what the admin mails, it
-// takes whatever it is. verified is whether m's sender is who it says.
+// takes whatever it is; but no thread takes more than maxThreadMessages.
+// verified is whether m's sender is who it says.
 func refuses(tx *bolt.Tx, r rcpt, m *message.Message, admin, verified bool) (string, error) {
-	if r.Bounce != "" || r.Unsubscribe || admin {
+	if r.Bounce != "" || r.Unsubscribe {
+		return "", nil
+	}
+	num := r.Num
+	if num == 0 {
+		num = threadOf(tx, r.Repo, append(slices.Clone(m.References), m.InReplyTo...)...)
+	}
+	var thread *threadRec
+	if num != 0 {
+		t, ok, err := getThread(tx, r.Repo, num)
+		if err != nil {
+			return "", err
+		}
+		if ok && len(t.Messages) >= maxThreadMessages {
+			return fmt.Sprintf("#%d has as many messages as a thread takes: start another", num), nil
+		}
+		if ok {
+			thread = t
+		}
+	}
+	if admin {
 		return "", nil
 	}
 	repo, ok, err := getRepo(tx, r.Repo)
@@ -245,17 +271,8 @@ func refuses(tx *bolt.Tx, r rcpt, m *message.Message, admin, verified bool) (str
 		return "", err // gone since the RCPT: file's
 	}
 	accepts := repo.Accepts.OrNone()
-	if accepts == api.AcceptsAll || (accepts == api.AcceptsIssues && !isPatch(m)) {
+	if accepts == api.AcceptsAll || (accepts == api.AcceptsIssues && !isPatch(m)) || thread != nil {
 		return "", nil
-	}
-	num := r.Num
-	if num == 0 {
-		num = threadOf(tx, r.Repo, append(slices.Clone(m.References), m.InReplyTo...)...)
-	}
-	if num != 0 {
-		if _, ok, err := getThread(tx, r.Repo, num); err != nil || ok {
-			return "", err
-		}
 	}
 	if isPatch(m) && m.Prefix.Version > 1 {
 		if t, err := sameSeries(tx, r.Repo, m); err != nil || (t != nil && revises(t, m, admin, verified)) {
@@ -326,6 +343,11 @@ func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash, dig
 		} else if !ok {
 			t = nil
 		}
+	}
+	if t != nil && len(t.Messages) >= maxThreadMessages+maxReading {
+		// Past the cap by more than those taken at once: refused as they
+		// were read (see refuses), but for some read together.
+		return nil, nil
 	}
 	patch := isPatch(m)
 	switch {

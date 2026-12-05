@@ -124,12 +124,14 @@ func Parse(raw []byte) (*Message, error) {
 	} else if p, ok := looseAddress(h.Get("From")); ok {
 		m.From = p
 	}
+	m.From.Name = clip(m.From.Name)
 	m.To, m.Cc = people(&h, "To"), people(&h, "Cc")
 	m.Date, _ = h.Date()
 	m.Subject, _ = h.Subject()
 	if m.Subject == "" {
 		m.Subject = h.Get("Subject")
 	}
+	m.Subject = clip(m.Subject)
 	m.Title, m.Reply, m.Prefix = Subject(m.Subject)
 	m.ListID = h.Get("List-Id")
 	m.Loop = h.Get("X-Sshtash-Loop")
@@ -433,4 +435,18 @@ func Domain(addr string) string {
 		return ""
 	}
 	return strings.TrimSuffix(strings.Trim(d, "[] "), ".")
+}
+
+// MaxField is the most of a subject, or a sender's name, that is read: as
+// long as a line of a header may be (RFC 5322, 2.1.1). Each is kept with
+// every message, and a thread's summary; read whole, one message's could
+// be as large as the message.
+const MaxField = 998
+
+// clip is s cut at MaxField bytes, and not within a character.
+func clip(s string) string {
+	if len(s) <= MaxField {
+		return s
+	}
+	return strings.ToValidUTF8(s[:MaxField], "")
 }

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	bolt "go.etcd.io/bbolt"
+
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
 )
 
@@ -181,5 +183,40 @@ func TestSentAgain(t *testing.T) {
 	}
 	if len(texts) != 3 || texts[2] != "Me too." || !th.Messages[2].Verified {
 		t.Errorf("Bob's reply, its Message-ID taken: %q", texts)
+	}
+}
+
+// TestThreadFull checks a thread with as many messages as a thread takes
+// takes no more, by its number or as a reply, the admin's neither, and
+// nothing of what it refused is kept.
+func TestThreadFull(t *testing.T) {
+	f := newFixture(t, nil)
+	f.deliver(f.mail("Alice <alice@example.org>", "Crash", "Message-ID: <a1@example.org>\n", "It crashes.\n"), "proj@forge.example")
+	err := f.d.store.db.Update(func(tx *bolt.Tx) error {
+		th, _, err := getThread(tx, "id-proj", 1)
+		if err != nil {
+			return err
+		}
+		for len(th.Messages) < maxThreadMessages {
+			th.Messages = append(th.Messages, th.Messages[0])
+		}
+		return putThread(tx, "id-proj", th)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := f.kept()
+	for i, c := range []struct{ from, to string }{
+		{"Bob <bob@example.org>", "proj+1@forge.example"},
+		{"Bob <bob@example.org>", "proj@forge.example"},
+		{"Admin <admin@example.org>", "proj+1@forge.example"},
+	} {
+		id := fmt.Sprintf("Message-ID: <b%d@example.org>\nIn-Reply-To: <a1@example.org>\n", i)
+		if se := f.refused(f.mail(c.from, "Re: Crash", id, "Me too.\n"), c.to); se == nil || se.Code != 550 || !strings.Contains(se.Message, "#1 has as many messages") {
+			t.Errorf("%s to %s: refused with %v", c.from, c.to, se)
+		}
+	}
+	if n := f.kept(); n != kept {
+		t.Errorf("kept %d refused", n-kept)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/onee-only/sshtash/plugin/mail/internal/message"
 )
@@ -123,6 +124,24 @@ It crashes.
 	m, _ = message.Parse([]byte("From: a@b\nSubject: [PATCH] it\n\nno diff here\n"))
 	if m.Patch != nil {
 		t.Errorf("a patch with no diff: %+v", m.Patch)
+	}
+}
+
+// TestParseClips checks a subject, and a sender's name, are read no
+// longer than MaxField, and not cut within a character.
+func TestParseClips(t *testing.T) {
+	long := "x" + strings.Repeat("é", 100_000)
+	m, err := message.Parse([]byte("From: \"" + long + "\" <carol@example.com>\nSubject: " + long + "\n\nIt crashes.\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range map[string]string{"subject": m.Subject, "title": m.Title, "name": m.From.Name} {
+		if len(s) > message.MaxField || len(s) < message.MaxField-1 || !utf8.ValidString(s) || !strings.HasPrefix(s, "xé") {
+			t.Errorf("%s: %d bytes, valid %v", name, len(s), utf8.ValidString(s))
+		}
+	}
+	if m.From.Addr != "carol@example.com" {
+		t.Errorf("from %+v", m.From)
 	}
 }
 
