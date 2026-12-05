@@ -60,6 +60,11 @@ type Message struct {
 	ListID string
 	// Loop is its X-Sshtash-Loop, set on what the daemon sends.
 	Loop string
+	// Repeated are the fields of its header saying who sent it, to whom
+	// and what it is that it has more than once, which a mail should not:
+	// which of them a signature is of is not which is read, so none is
+	// taken to be its sender's (see Single).
+	Repeated []string
 
 	// Patch is the patch in it, if it is one.
 	Patch *Patch
@@ -95,6 +100,9 @@ type Patch struct {
 	Base string
 }
 
+// Single are the fields a mail has at most once (RFC 5322, section 3.6).
+var Single = []string{"From", "Sender", "Reply-To", "To", "Cc", "Subject", "Date", "Message-ID", "In-Reply-To", "References"}
+
 // Parse reads a mail.
 func Parse(raw []byte) (*Message, error) {
 	r, err := mail.CreateReader(bytes.NewReader(raw))
@@ -103,6 +111,11 @@ func Parse(raw []byte) (*Message, error) {
 	}
 	h := r.Header
 	m := &Message{}
+	for _, k := range Single {
+		if len(h.Values(k)) > 1 {
+			m.Repeated = append(m.Repeated, k)
+		}
+	}
 	m.MessageID, _ = h.MessageID()
 	m.InReplyTo, _ = h.MsgIDList("In-Reply-To")
 	m.References, _ = h.MsgIDList("References")

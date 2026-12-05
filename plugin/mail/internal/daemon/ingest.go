@@ -75,7 +75,7 @@ func (d *Daemon) ingest(ctx context.Context, env envelope, raw []byte) error {
 	m, perr := message.Parse(raw)
 	var a auth
 	if perr == nil {
-		a = check(ctx, d.resolver, raw, m.From.Addr, env.IP, env.Helo, env.MailFrom)
+		a = check(ctx, d.resolver, raw, m, env.IP, env.Helo, env.MailFrom)
 		taken, refused, err := d.taken(env.Rcpts, m, a)
 		if err != nil {
 			return err

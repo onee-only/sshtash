@@ -37,15 +37,21 @@ type auth struct {
 	// Verified is whether one of them is for the domain of its From: it
 	// is its sender's, as DMARC would have it.
 	Verified bool
+	// Repeated are the fields its header has more than once, that should
+	// be there once (see message.Message.Repeated): with any, it is not
+	// Verified, whatever its signatures.
+	Repeated []string
 }
 
-// check checks the message raw, From from, came from its sender: by its
-// DKIM signatures, and, if ip is not nil, by SPF of where it came from.
-func check(ctx context.Context, r resolver, raw []byte, from string, ip net.IP, helo, mailFrom string) auth {
+// check checks the message raw, read as m, came from its sender: by its
+// DKIM signatures, and, if ip is not nil, by SPF of where it came from. A
+// message with a field repeated is not its sender's: a signature is of
+// the last of a field, and it is the first that is read.
+func check(ctx context.Context, r resolver, raw []byte, m *message.Message, ip net.IP, helo, mailFrom string) auth {
 	ctx, cancel := context.WithTimeout(ctx, verifyTimeout)
 	defer cancel()
-	var a auth
-	fromDomain := message.Domain(from)
+	a := auth{Repeated: m.Repeated}
+	fromDomain := message.Domain(m.From.Addr)
 
 	verifications, _ := dkim.VerifyWithOptions(bytes.NewReader(raw), &dkim.VerifyOptions{
 		LookupTXT:        func(domain string) ([]string, error) { return r.LookupTXT(ctx, domain) },
@@ -71,6 +77,9 @@ func check(ctx context.Context, r resolver, raw []byte, from string, ip net.IP, 
 			a.Verified = true
 		}
 	}
+	if len(a.Repeated) > 0 {
+		a.Verified = false
+	}
 	return a
 }
 
@@ -94,6 +103,9 @@ func (a auth) results(domain string) string {
 	}
 	if a.SPF != "" {
 		parts = append(parts, "spf="+string(a.SPF)+" smtp.mailfrom="+a.SPFDomain)
+	}
+	if len(a.Repeated) > 0 {
+		parts = append(parts, "dmarc=fail reason=\"repeated "+strings.Join(a.Repeated, ", ")+"\"")
 	}
 	return domain + "; " + strings.Join(parts, "; ")
 }
