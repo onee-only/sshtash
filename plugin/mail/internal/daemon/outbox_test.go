@@ -322,6 +322,7 @@ func TestRefusedCounts(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.d.sendDue(t.Context())
+			f.d.outbox.jobs.Wait()
 			var s senderRec
 			var queued int
 			err = f.d.store.db.View(func(tx *bolt.Tx) (err error) {
@@ -377,3 +378,65 @@ func TestSignOversigns(t *testing.T) {
 	}
 }
 
+// TestOutboxSlowJob checks a mail its server is slow to take holds up
+// those to elsewhere none, but the next to the same address waits its
+// turn.
+func TestOutboxSlowJob(t *testing.T) {
+	f := newFixture(t, nil)
+	release := make(chan struct{})
+	sentTo := make(chan string, 3)
+	f.d.send = func(ctx context.Context, _, to string, _ []byte) error {
+		sentTo <- to
+		if to == "slow@example.org" {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	}
+	hash, err := f.d.store.keep("sent", []byte("From: a@forge.example\r\nSubject: Hi\r\n\r\nx\r\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = f.d.store.db.Update(func(tx *bolt.Tx) error {
+		var errs []error
+		for _, to := range []string{"slow@example.org", "slow@example.org", "fast@example.org"} {
+			errs = append(errs, f.d.enqueue(tx, job{File: hash, To: to, Created: f.d.now(), Due: f.d.now()}))
+		}
+		return errors.Join(errs...)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f.d.sendDue(t.Context())
+	got := map[string]int{}
+	for range 2 { // the first to slow, and the one to fast, which runs beside it
+		select {
+		case to := <-sentTo:
+			got[to]++
+		case <-time.After(5 * time.Second):
+			t.Fatalf("sent only %v: a slow mail held up the next", got)
+		}
+	}
+	if got["slow@example.org"] != 1 || got["fast@example.org"] != 1 {
+		t.Fatalf("sent %v while the first to slow was sent", got)
+	}
+	f.d.sendDue(t.Context()) // the second to slow waits for the first
+	close(release)
+	f.d.outbox.jobs.Wait()
+	f.flush()
+	if to := <-sentTo; to != "slow@example.org" {
+		t.Errorf("then sent to %s", to)
+	}
+	var queued int
+	_ = f.d.store.db.View(func(tx *bolt.Tx) error {
+		queued = tx.Bucket(bucketOutbox).Stats().KeyN
+		return nil
+	})
+	if queued != 0 {
+		t.Errorf("%d jobs left", queued)
+	}
+}

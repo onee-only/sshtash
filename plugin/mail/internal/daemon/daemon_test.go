@@ -9,6 +9,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -214,7 +215,9 @@ func (f *fixture) deliver(raw []byte, to ...string) {
 // what was sent since the last flush.
 func (f *fixture) flush() []sent {
 	for range 10 {
-		if next := f.d.sendDue(f.t.Context()); next.IsZero() || next.After(f.d.now()) {
+		next := f.d.sendDue(f.t.Context())
+		f.d.outbox.jobs.Wait()
+		if !f.due() && (next.IsZero() || next.After(f.d.now())) {
 			break
 		}
 	}
@@ -223,6 +226,18 @@ func (f *fixture) flush() []sent {
 	out := f.sent
 	f.sent = nil
 	return out
+}
+
+// due reports whether a job is due now.
+func (f *fixture) due() bool {
+	now, due := f.d.now(), false
+	_ = f.d.store.db.View(func(tx *bolt.Tx) error {
+		if k, _ := tx.Bucket(bucketDue).Cursor().First(); k != nil {
+			due = !time.Unix(0, int64(binary.BigEndian.Uint64(k))).After(now) //nolint:gosec // written from a time
+		}
+		return nil
+	})
+	return due
 }
 
 func (f *fixture) thread(admin bool) (api.Thread, int) {

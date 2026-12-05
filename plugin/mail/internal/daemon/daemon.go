@@ -49,6 +49,8 @@ type Daemon struct {
 	tlsConfig *tls.Config
 
 	wake chan struct{} // the outbox is to be looked at
+	// outbox is the jobs being done (see sendDue).
+	outbox outboxRun
 	// reading holds a slot for each message being read and taken, over
 	// SMTP or LMTP: so many at most are in memory at once.
 	reading chan struct{}

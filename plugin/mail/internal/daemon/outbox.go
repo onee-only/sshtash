@@ -13,12 +13,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/emersion/go-sasl"
@@ -294,8 +297,10 @@ func (d *Daemon) wakeOutbox() {
 	}
 }
 
-// runOutbox sends what is due, until ctx is done.
+// runOutbox sends what is due, until ctx is done, and then waits for the
+// jobs under way.
 func (d *Daemon) runOutbox(ctx context.Context) {
+	defer d.outbox.jobs.Wait()
 	for {
 		next := d.sendDue(ctx)
 		wait := time.Minute
@@ -314,9 +319,40 @@ func (d *Daemon) runOutbox(ctx context.Context) {
 	}
 }
 
-// sendDue sends the jobs due, one at a time, and returns when the next is,
-// zero if there is none.
+// outboxWorkers is how many jobs are done at once: a smarthost or a hook
+// slow to answer holds up only the jobs for it.
+const outboxWorkers = 8
+
+// outboxRun is the jobs being done, by where they go (see job.dest): one
+// at a time to each, in turn.
+type outboxRun struct {
+	mu    sync.Mutex
+	dests map[string]bool
+	jobs  sync.WaitGroup
+}
+
+// dest is where j goes: its address, or its hook. Jobs to one are done one
+// at a time, as they were queued.
+func (j job) dest() string {
+	switch {
+	case j.File != "":
+		return "mail " + j.To
+	case j.Letter != nil:
+		return "letter " + strconv.FormatUint(j.ID, 10)
+	default:
+		return "hook " + strconv.Itoa(j.Hook)
+	}
+}
+
+// sendDue starts the jobs due, as many at once as outboxWorkers, but one at
+// a time to each place, and returns when the next is, zero if there is
+// none. It does not wait for them: each wakes the outbox as it is done
+// (see runOutbox).
 func (d *Daemon) sendDue(ctx context.Context) time.Time {
+	d.outbox.mu.Lock()
+	busy := make(map[string]bool, len(d.outbox.dests))
+	maps.Copy(busy, d.outbox.dests)
+	d.outbox.mu.Unlock()
 	var due []job
 	var next time.Time
 	now := d.now()
@@ -332,7 +368,9 @@ func (d *Daemon) sendDue(ctx context.Context) time.Time {
 			var j job
 			if ok, err := getJSON(jobs, k[8:], &j); err != nil {
 				return err
-			} else if ok {
+			} else if ok && !busy[j.dest()] {
+				// Those after it to the same place wait their turn.
+				busy[j.dest()] = true
 				due = append(due, j)
 			}
 		}
@@ -346,10 +384,25 @@ func (d *Daemon) sendDue(ctx context.Context) time.Time {
 		if ctx.Err() != nil {
 			return time.Time{}
 		}
-		d.run(ctx, j)
-	}
-	if len(due) > 0 {
-		return d.now() // what was queued meanwhile
+		d.outbox.mu.Lock()
+		if len(d.outbox.dests) >= outboxWorkers {
+			d.outbox.mu.Unlock()
+			break // the rest as one is done
+		}
+		if d.outbox.dests == nil {
+			d.outbox.dests = map[string]bool{}
+		}
+		d.outbox.dests[j.dest()] = true
+		d.outbox.mu.Unlock()
+		d.outbox.jobs.Go(func() {
+			defer func() {
+				d.outbox.mu.Lock()
+				delete(d.outbox.dests, j.dest())
+				d.outbox.mu.Unlock()
+				d.wakeOutbox() // what it queued, and what waited for it
+			}()
+			d.run(ctx, j)
+		})
 	}
 	return next
 }
