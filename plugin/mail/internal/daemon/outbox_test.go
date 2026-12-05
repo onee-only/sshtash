@@ -11,6 +11,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -247,5 +248,90 @@ func TestLoadSigner(t *testing.T) {
 	// A PEM block that is not a key.
 	if _, err := loadSigner(write("notkey.pem", &pem.Block{Type: "X", Bytes: []byte("junk")})); err == nil {
 		t.Error("not a key, no error")
+	}
+}
+
+// refuser is an SMTP server of the test's that refuses for good at one
+// stage of a mail: "mail", "rcpt" or "data".
+type refuser struct{ at string }
+
+func (r refuser) NewSession(*smtp.Conn) (smtp.Session, error) { return refuserSession(r), nil }
+
+type refuserSession refuser
+
+var errRefused = &smtp.SMTPError{Code: 550, EnhancedCode: smtp.EnhancedCode{5, 1, 1}, Message: "No"}
+
+func (s refuserSession) Reset()        {}
+func (s refuserSession) Logout() error { return nil }
+
+func (s refuserSession) Mail(string, *smtp.MailOptions) error {
+	if s.at == "mail" {
+		return errRefused
+	}
+	return nil
+}
+
+func (s refuserSession) Rcpt(string, *smtp.RcptOptions) error {
+	if s.at == "rcpt" {
+		return errRefused
+	}
+	return nil
+}
+
+func (s refuserSession) Data(r io.Reader) error {
+	_, _ = io.Copy(io.Discard, r)
+	if s.at == "data" {
+		return errRefused
+	}
+	return nil
+}
+
+// TestRefusedCounts checks a mail the smarthost refuses its recipient, or
+// its data, is a bounce of the address, given up on; and one it refuses
+// before, its sender, is the server's: tried again, and the address not
+// held to it.
+func TestRefusedCounts(t *testing.T) {
+	for at, bounce := range map[string]bool{"mail": false, "rcpt": true, "data": true} {
+		t.Run(at, func(t *testing.T) {
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := smtp.NewServer(refuser{at: at})
+			srv.Domain = "smtp.example"
+			go func() { _ = srv.Serve(l) }()
+			t.Cleanup(func() { _ = srv.Close() })
+			f := newFixture(t, func(c *Config) { c.Send = &Send{Addr: l.Addr().String(), TLS: "none"} })
+			f.d.send = f.d.smarthost
+
+			err = f.d.send(t.Context(), "bounces+t@forge.example", "to@example.org", []byte("Subject: x\r\n\r\nx\r\n"))
+			var ref refused
+			if err == nil || errors.As(err, &ref) != bounce {
+				t.Fatalf("refused at %s: %v, a bounce %v", at, err, errors.As(err, &ref))
+			}
+
+			hash, err := f.d.store.keep("sent", []byte("Subject: x\r\n\r\nx\r\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			j := job{ID: 1, File: hash, To: "to@example.org", Created: f.d.now(), Due: f.d.now()}
+			if err := f.d.store.db.Update(func(tx *bolt.Tx) error { return f.d.enqueue(tx, j) }); err != nil {
+				t.Fatal(err)
+			}
+			f.d.sendDue(t.Context())
+			var s senderRec
+			var queued int
+			err = f.d.store.db.View(func(tx *bolt.Tx) (err error) {
+				s, err = getSender(tx, "to@example.org")
+				queued = tx.Bucket(bucketOutbox).Stats().KeyN
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (s.Bounces == 1) != bounce || (queued == 0) != bounce {
+				t.Errorf("refused at %s: %d bounces, %d jobs queued", at, s.Bounces, queued)
+			}
+		})
 	}
 }

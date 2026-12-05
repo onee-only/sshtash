@@ -675,7 +675,7 @@ func TestBounces(t *testing.T) {
 	out := f.flush() // a@'s notice
 	token := strings.TrimSuffix(strings.TrimPrefix(out[0].from, "bounces+"), "@forge.example")
 	f.deliver([]byte("From: MAILER-DAEMON@example.org\r\nSubject: Undelivered\r\nAuto-Submitted: auto-replied\r\n\r\ngone\r\n"), "bounces+"+token+"@forge.example")
-	f.fail = func(string) error { return &smtp.SMTPError{Code: 550, Message: "no such user"} }
+	f.fail = func(string) error { return refused{&smtp.SMTPError{Code: 550, Message: "no such user"}} }
 	for i := range 3 {
 		f.deliver(f.mail("B <b@example.org>", "Re: One", fmt.Sprintf("Message-ID: <r%d@example.org>\nIn-Reply-To: <o@example.org>\n", i), "y\n"), "proj@forge.example")
 		f.flush()

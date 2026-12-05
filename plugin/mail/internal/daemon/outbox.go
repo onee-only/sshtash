@@ -30,8 +30,9 @@ import (
 )
 
 // The outbox is what is to be sent: a letter to write, a mail to one
-// address, or an event to a hook. What fails is tried again, a minute later, then longer each time
-// up to an hour, for jobGiveUp; a mail the server refuses for good is not.
+// address, or an event to a hook. What fails is tried again, a minute
+// later, then longer each time up to an hour, for jobGiveUp; a mail the
+// server refuses its recipient, for good, is not (see refused).
 const (
 	jobGiveUp   = 48 * time.Hour
 	jobTimeout  = time.Minute
@@ -356,6 +357,16 @@ func (d *Daemon) sendDue(ctx context.Context) time.Time {
 // permanent is a failure trying again would not mend.
 type permanent struct{ error }
 
+func (p permanent) Unwrap() error { return p.error }
+
+// refused is the server refusing for good to take a mail for its
+// recipient (RCPT), or the mail itself (DATA): as a bounce would say, it
+// is counted against the address. What it refuses before, the server's
+// own, or the sender's, is not.
+type refused struct{ error }
+
+func (r refused) Unwrap() error { return r.error }
+
 // run does the job j, and drops it, or has it tried again.
 func (d *Daemon) run(ctx context.Context, j job) {
 	ctx, cancel := context.WithTimeout(ctx, jobTimeout)
@@ -391,10 +402,12 @@ func (d *Daemon) run(ctx context.Context, j job) {
 	}
 	log := d.log.With("job", j.ID, "to", j.To, "hook", j.Key)
 	var perm permanent
+	var ref refused
 	gaveUp := err != nil && (errors.As(err, &perm) || d.now().Sub(j.Created) > jobGiveUp)
+	bounced := j.File != "" && errors.As(err, &ref)
 	err2 := d.store.db.Update(func(tx *bolt.Tx) error {
 		if err == nil || gaveUp {
-			if gaveUp && j.File != "" {
+			if bounced {
 				if err := d.countBounce(tx, j.To); err != nil {
 					return err
 				}
@@ -442,8 +455,8 @@ func (d *Daemon) sendMail(ctx context.Context, j job) error {
 		raw = append([]byte("List-Unsubscribe: <mailto:"+j.Unsub+">\r\n"), raw...)
 	}
 	err = d.send(ctx, "bounces+"+token+"@"+d.conf.Domain, j.To, raw)
-	var se *smtp.SMTPError
-	if errors.As(err, &se) && se.Code >= 500 {
+	var ref refused
+	if errors.As(err, &ref) {
 		return permanent{err}
 	}
 	return err
@@ -580,8 +593,32 @@ func (d *Daemon) smarthost(ctx context.Context, from, to string, raw []byte) err
 			return err
 		}
 	}
-	if err := c.SendMail(from, []string{to}, bytes.NewReader(raw)); err != nil {
+	if err := c.Mail(from, nil); err != nil {
 		return err
 	}
+	if err := c.Rcpt(to, nil); err != nil {
+		return refusal(err)
+	}
+	w, err := c.Data()
+	if err != nil {
+		return refusal(err)
+	}
+	if _, err := w.Write(raw); err != nil {
+		_ = w.Close()
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return refusal(err)
+	}
 	return c.Quit()
+}
+
+// refusal is err, the server's answer to a mail's recipient or data: one
+// for good is refused.
+func refusal(err error) error {
+	var se *smtp.SMTPError
+	if errors.As(err, &se) && se.Code >= 500 {
+		return refused{err}
+	}
+	return err
 }
