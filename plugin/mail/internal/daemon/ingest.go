@@ -81,6 +81,12 @@ func (d *Daemon) ingest(ctx context.Context, env envelope, raw []byte) error {
 		return errUnread
 	}
 	a := check(ctx, d.resolver, raw, m, env.IP, env.Helo, env.MailFrom)
+	if a.Temp {
+		// Taken now, it would be its sender's for good or not, as the DNS
+		// failed to say: the sender tries again (RFC 7208, 8.6).
+		d.log.Info("Put off a message whose sender could not be looked up", "from", env.MailFrom)
+		return errVerifyLater
+	}
 	taken, refused, err := d.taken(env.Rcpts, m, a)
 	if err != nil {
 		return err
@@ -142,6 +148,10 @@ func (d *Daemon) ingest(ctx context.Context, env envelope, raw []byte) error {
 	d.wakeOutbox()
 	return nil
 }
+
+// errVerifyLater puts off a message whose sender could not be looked up
+// for now.
+var errVerifyLater = &smtp.SMTPError{Code: 451, EnhancedCode: smtp.EnhancedCode{4, 4, 3}, Message: "Could not look up whether the message is its sender's: try again later"}
 
 // errUnread refuses a message that could not be read.
 var errUnread = &smtp.SMTPError{Code: 550, EnhancedCode: smtp.EnhancedCode{5, 6, 0}, Message: "The message could not be read"}

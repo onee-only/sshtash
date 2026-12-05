@@ -41,6 +41,9 @@ type auth struct {
 	// be there once (see message.Message.Repeated): with any, it is not
 	// Verified, whatever its signatures.
 	Repeated []string
+	// Temp is whether a lookup that could have Verified it failed for now
+	// (a DNS temperror): it is not known not to be its sender's.
+	Temp bool
 }
 
 // check checks the message raw, read as m, came from its sender: by its
@@ -58,12 +61,15 @@ func check(ctx context.Context, r resolver, raw []byte, m *message.Message, ip n
 		MaxVerifications: 5,
 	})
 	for _, v := range verifications {
-		if v.Err == nil {
-			d := strings.ToLower(v.Domain)
+		d := strings.ToLower(v.Domain)
+		switch {
+		case v.Err == nil:
 			a.DKIM = append(a.DKIM, d)
 			if aligned(d, fromDomain) {
 				a.Verified = true
 			}
+		case dkim.IsTempFail(v.Err) && aligned(d, fromDomain):
+			a.Temp = true
 		}
 	}
 
@@ -73,12 +79,18 @@ func check(ctx context.Context, r resolver, raw []byte, m *message.Message, ip n
 			a.SPFDomain = strings.ToLower(helo)
 		}
 		a.SPF, _ = spf.CheckHostWithSender(ip, helo, mailFrom, spf.WithContext(ctx), spf.WithResolver(r))
-		if a.SPF == spf.Pass && aligned(a.SPFDomain, fromDomain) {
+		switch {
+		case a.SPF == spf.Pass && aligned(a.SPFDomain, fromDomain):
 			a.Verified = true
+		case a.SPF == spf.TempError && aligned(a.SPFDomain, fromDomain):
+			a.Temp = true
 		}
 	}
 	if len(a.Repeated) > 0 {
 		a.Verified = false
+	}
+	if a.Verified || len(a.Repeated) > 0 {
+		a.Temp = false // known either way
 	}
 	return a
 }

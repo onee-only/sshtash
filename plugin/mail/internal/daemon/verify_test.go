@@ -58,6 +58,8 @@ func TestCheck(t *testing.T) {
 		verified bool
 		repeated []string
 		spf      spf.Result
+		temp     string // the record whose lookup fails for now
+		isTemp   bool
 	}{
 		{name: "signed", raw: signed, verified: true},
 		{name: "a From over the signed one", raw: append([]byte("From: Admin <admin@example.org>\r\n"), signed...), repeated: []string{"From"}},
@@ -69,15 +71,21 @@ func TestCheck(t *testing.T) {
 		{name: "SPF of its domain, a field repeated", raw: append([]byte("Date: Tue, 3 Nov 2026 10:00:00 +0000\r\n"), unsigned...), ip: inside, mailFrom: "bounce@elsewhere.example", repeated: []string{"Date"}, spf: spf.Pass},
 		{name: "SPF from elsewhere", raw: unsigned, ip: net.ParseIP("198.51.100.7"), mailFrom: "bounce@elsewhere.example", spf: spf.Fail},
 		{name: "SPF of another domain", raw: []byte("From: Admin <admin@example.org>\r\nSubject: Hello\r\n\r\nHi.\r\n"), ip: inside, mailFrom: "bounce@elsewhere.example", spf: spf.Pass},
+		{name: "its key not looked up", raw: signed, temp: "s._domainkey.example.org", isTemp: true},
+		{name: "its key not looked up, SPF of its domain", raw: unsigned, ip: inside, mailFrom: "bounce@elsewhere.example", verified: true, spf: spf.Pass, temp: "s._domainkey.example.org"},
+		{name: "its SPF not looked up", raw: unsigned, ip: inside, mailFrom: "bounce@elsewhere.example", spf: spf.TempError, temp: "elsewhere.example", isTemp: true},
+		{name: "another's SPF not looked up", raw: signed, ip: inside, mailFrom: "bounce@elsewhere.example", verified: true, spf: spf.TempError, temp: "elsewhere.example"},
+		{name: "another's SPF not looked up, unsigned", raw: []byte("From: Admin <admin@example.org>\r\nSubject: Hello\r\n\r\nHi.\r\n"), ip: inside, mailFrom: "bounce@elsewhere.example", spf: spf.TempError, temp: "elsewhere.example"},
 	} {
 		raw := c.raw
 		m, err := message.Parse(raw)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
+		res.temp = map[string]bool{c.temp: c.temp != ""}
 		a := check(t.Context(), res, raw, m, c.ip, "mx.elsewhere.example", c.mailFrom)
-		if a.Verified != c.verified || !slices.Equal(a.Repeated, c.repeated) || a.SPF != c.spf {
-			t.Errorf("%s: %+v, want verified %v, repeated %v, SPF %q", c.name, a, c.verified, c.repeated, c.spf)
+		if a.Verified != c.verified || !slices.Equal(a.Repeated, c.repeated) || a.SPF != c.spf || a.Temp != c.isTemp {
+			t.Errorf("%s: %+v, want verified %v, repeated %v, SPF %q, temp %v", c.name, a, c.verified, c.repeated, c.spf, c.isTemp)
 		}
 		if len(c.repeated) > 0 && !strings.Contains(a.results("forge.example"), "dmarc=fail") {
 			t.Errorf("%s: the results do not say why: %s", c.name, a.results("forge.example"))
@@ -97,5 +105,26 @@ func TestForgedAdmin(t *testing.T) {
 	}
 	if m := th.Messages[0]; m.Verified || m.Admin {
 		t.Errorf("filed verified %v, the admin's %v", m.Verified, m.Admin)
+	}
+}
+
+// TestVerifyLater checks a message whose sender's key could not be looked
+// up for now is put off (451), and kept nowhere, and taken, verified, as
+// it is sent again once it can be.
+func TestVerifyLater(t *testing.T) {
+	f := newFixture(t, nil)
+	good := f.d.resolver.(dns)
+	raw := f.mail("Alice <alice@example.org>", "Crash", "Message-ID: <a@example.org>\n", "It crashes.\n")
+	f.d.resolver = dns{txt: good.txt, temp: map[string]bool{"s._domainkey.example.org": true}}
+	if se := f.refused(raw, "proj@forge.example"); se == nil || se.Code != 451 {
+		t.Fatalf("refused with %v, want 451", se)
+	}
+	if n := f.kept(); n != 0 {
+		t.Fatalf("kept %d put off", n)
+	}
+	f.d.resolver = good
+	f.deliver(raw, "proj@forge.example")
+	if th, code := f.thread(true); code != 200 || len(th.Messages) != 1 || !th.Messages[0].Verified {
+		t.Errorf("sent again: %d %+v", code, th)
 	}
 }

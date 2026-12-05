@@ -36,10 +36,20 @@ import (
 )
 
 // dns is a DNS of the test's: TXT records, and nothing else.
-type dns struct{ txt map[string][]string }
+// dns answers TXT lookups from txt; those of temp fail for now, as a
+// server failing does (a temperror).
+type dns struct {
+	txt  map[string][]string
+	temp map[string]bool
+}
 
 func (r dns) LookupTXT(_ context.Context, name string) ([]string, error) {
-	if v, ok := r.txt[strings.TrimSuffix(name, ".")]; ok {
+	name = strings.TrimSuffix(name, ".")
+	if r.temp[name] {
+		// Bare: DKIM and SPF tell a temporary error by its type.
+		return nil, &net.DNSError{Err: "server misbehaving", Name: name, IsTemporary: true}
+	}
+	if v, ok := r.txt[name]; ok {
 		return v, nil
 	}
 	return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
