@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -159,6 +161,45 @@ func TestFollow(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "two,three" {
 		t.Errorf("followed %v", got)
+	}
+}
+
+// TestFollowPaged checks a follower catches up on events kept that make
+// together more than the largest answer it reads, a page at a time, and an
+// event too large for one alone is not published.
+func TestFollowPaged(t *testing.T) {
+	feed := remote.NewFeed()
+	const n = 600
+	for i := range n {
+		if _, err := feed.Publish(strings.Repeat("x", 3000) + strconv.Itoa(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := feed.Publish(strings.Repeat("x", remote.MaxEvent)); !errors.Is(err, remote.ErrEventTooLarge) {
+		t.Errorf("an event too large: %v", err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/events", feed.Handler())
+	c := dial(t, daemon(t, mux))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	got := 0
+	err := c.Follow(ctx, "/events", "", func(e remote.Event) (string, error) {
+		var s string
+		if err := json.Unmarshal(e.Data, &s); err != nil {
+			return "", err
+		}
+		if want := strconv.Itoa(got); !strings.HasSuffix(s, "x"+want) {
+			return "", fmt.Errorf("event %d is %q…", got, s[len(s)-8:])
+		}
+		if got++; got == n {
+			cancel()
+		}
+		return e.Cursor, nil
+	})
+	if err != nil || got != n {
+		t.Errorf("followed %d of %d, %v", got, n, err)
 	}
 }
 

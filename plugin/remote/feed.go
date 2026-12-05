@@ -72,6 +72,18 @@ const feedWait = 30 * time.Second
 // feedKeep is how many events a Feed keeps for a follower to catch up on.
 const feedKeep = 1024
 
+// feedPage is about how many bytes of events a Feed answers at once, but
+// always one: well under the largest answer a Client reads by default,
+// which every event kept, together, may not be.
+const feedPage = 256 << 10
+
+// MaxEvent is the largest event a Feed publishes, as JSON: one alone is an
+// answer a Client reads by default.
+const MaxEvent = 64 << 10
+
+// ErrEventTooLarge is Publish's error for an event larger than MaxEvent.
+var ErrEventTooLarge = errors.New("remote: event too large")
+
 // Feed is a daemon's events, for sshtash to follow (Client.Follow): the
 // last of them kept in memory, numbered. A follower further behind than
 // the feed keeps is given what it keeps; one asking after the last waits
@@ -94,11 +106,15 @@ func NewFeed() *Feed {
 	return &Feed{epoch: hex.EncodeToString(b[:]), next: 1, more: make(chan struct{})}
 }
 
-// Publish adds data, as JSON, to the feed, and returns its cursor.
+// Publish adds data, as JSON, to the feed, and returns its cursor. Data
+// larger than MaxEvent is ErrEventTooLarge.
 func (f *Feed) Publish(data any) (string, error) {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return "", err
+	}
+	if len(raw) > MaxEvent {
+		return "", ErrEventTooLarge
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -113,16 +129,23 @@ func (f *Feed) Publish(data any) (string, error) {
 	return cursor, nil
 }
 
-// after is the events after cursor, and the channel closed when another
-// is published.
+// after is the events after cursor, as many as make up a page (see
+// feedPage), and the channel closed when another is published.
 func (f *Feed) after(cursor uint64) ([]Event, <-chan struct{}) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []Event
+	size := 0
 	for _, e := range f.events {
-		if f.number(e.Cursor) > cursor {
-			out = append(out, e)
+		if f.number(e.Cursor) <= cursor {
+			continue
 		}
+		// Its JSON: {"cursor":"…","data":…}, and a comma.
+		size += len(e.Cursor) + len(e.Data) + 22
+		if len(out) > 0 && size > feedPage {
+			break // the rest on the next page
+		}
+		out = append(out, e)
 	}
 	return out, f.more
 }
@@ -138,8 +161,9 @@ func (f *Feed) number(cursor string) uint64 {
 	return n
 }
 
-// Handler answers a follower, GET ?after=<cursor>: the events after it, or,
-// if there are none, the next, waiting up to feedWait for one. A cursor not
+// Handler answers a follower, GET ?after=<cursor>: the events after it, a
+// page of them, or, if there are none, the next, waiting up to feedWait
+// for one. A cursor not
 // of this feed (or "") is before its first event.
 func (f *Feed) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
