@@ -303,6 +303,50 @@ func TestChanged(t *testing.T) {
 	}
 }
 
+// TestChangedWhileStarting checks Changed may be called as the plugins
+// start, as one started may be changing repositories while the next
+// starts (-race finds it otherwise).
+func TestChangedWhileStarting(t *testing.T) {
+	w := newWorld(t)
+	told := make(chan api.RepoID, 1)
+	watching := &fake{start: func(context.Context, api.Host) (plugin.Hooks, error) {
+		return plugin.Hooks{Changed: func(_ context.Context, id api.RepoID, _ api.Changes) {
+			if id == "after" {
+				told <- id
+			}
+		}}, nil
+	}}
+	h, err := pluginhost.New([]plugin.Manifest{manifest("a", &fake{}), manifest("b", watching)},
+		w.options(map[string]any{"a": map[string]any{}, "b": map[string]any{}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				h.Changed("during", api.ChangedRefs)
+			}
+		}
+	}()
+	err = h.Start(t.Context())
+	close(stop)
+	<-stopped
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.Stop(context.Background()) })
+	h.Changed("after", api.ChangedRefs)
+	settle(t, h)
+	if len(told) != 1 {
+		t.Error("the plugin started was not told of a change after")
+	}
+}
+
 // TestPreReceive checks every plugin is asked, by name, and a refusal or a
 // panic refuses, naming the plugin.
 func TestPreReceive(t *testing.T) {

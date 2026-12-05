@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -83,7 +84,9 @@ type running struct {
 	log    *log.Logger
 	db     *bolt.DB
 	dir    string
-	watch  *watcher
+	// watch is set as the plugin starts, which those started before it
+	// may be changing repositories meanwhile, and so calling Changed.
+	watch atomic.Pointer[watcher]
 
 	mu    sync.Mutex
 	tasks int // goroutines of Go running
@@ -213,8 +216,9 @@ func (p *running) start() (err error) {
 	}
 	p.hooks = hooks
 	if hooks.Changed != nil {
-		p.watch = newWatcher(p, hooks.Changed)
-		p.Go("changes", p.watch.run)
+		w := newWatcher(p, hooks.Changed)
+		p.watch.Store(w)
+		p.Go("changes", w.run)
 	}
 	return nil
 }
@@ -274,8 +278,8 @@ func (h *Host) Manager() *repos.Manager { return h.manage }
 // (see plugin.Hooks.Changed). It does not wait for them.
 func (h *Host) Changed(id api.RepoID, what api.Changes) {
 	for _, p := range h.enabled {
-		if p.watch != nil {
-			p.watch.add(id, what)
+		if w := p.watch.Load(); w != nil {
+			w.add(id, what)
 		}
 	}
 }
@@ -284,8 +288,8 @@ func (h *Host) Changed(id api.RepoID, what api.Changes) {
 // done: for tests.
 func (h *Host) Settle(ctx context.Context) error {
 	for _, p := range h.enabled {
-		if p.watch != nil {
-			if err := p.watch.wait(ctx); err != nil {
+		if w := p.watch.Load(); w != nil {
+			if err := w.wait(ctx); err != nil {
 				return err
 			}
 		}
