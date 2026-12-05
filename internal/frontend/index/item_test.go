@@ -4,6 +4,7 @@
 package index
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -44,7 +45,7 @@ func TestUpdateTimesFromClock(t *testing.T) {
 		{Name: "stale", LastUpdate: now.AddDate(0, -4, 0)},
 		{Name: "unknown"},
 	}
-	m := newModel(func(metadata.ListOptions) ([]metadata.Repo, error) { return repos, nil }, func() time.Time { return now })
+	m := newModel(func(context.Context, metadata.ListOptions) ([]metadata.Repo, error) { return repos, nil }, func() time.Time { return now })
 	m.SetSize(100, 30)
 	m, _ = m.Update(m.Init()())
 
@@ -78,7 +79,7 @@ func TestMarksPrivate(t *testing.T) {
 		{Name: "secret", Private: true},
 		{Name: "open", Created: created},
 	}
-	m := New(func(metadata.ListOptions) ([]metadata.Repo, error) { return repos, nil })
+	m := New(func(context.Context, metadata.ListOptions) ([]metadata.Repo, error) { return repos, nil })
 	m.SetSize(100, 30)
 	m, _ = m.Update(m.Init()())
 	v := ansi.Strip(m.View())

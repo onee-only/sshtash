@@ -4,6 +4,8 @@
 package index
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -15,7 +17,7 @@ import (
 )
 
 // byOrder answers each listing with one repository named after its order.
-func byOrder(opts metadata.ListOptions) ([]metadata.Repo, error) {
+func byOrder(_ context.Context, opts metadata.ListOptions) ([]metadata.Repo, error) {
 	name := map[metadata.OrderBy]string{
 		metadata.OrderByUpdate:  "by-update",
 		metadata.OrderByCreated: "by-created",
@@ -127,12 +129,12 @@ func TestFooterFitsAndExpands(t *testing.T) {
 // TestTags checks the tags of the repositories listed are shown by their
 // names, in parentheses, and only theirs.
 func TestTags(t *testing.T) {
-	two := func(metadata.ListOptions) ([]metadata.Repo, error) {
+	two := func(context.Context, metadata.ListOptions) ([]metadata.Repo, error) {
 		return []metadata.Repo{{Name: "copy", Path: "a.git"}, {Name: "own", Path: "b.git"}}, nil
 	}
 	var asked []metadata.Repo
 	tags := map[string][]string{"a.git": {"mirror"}}
-	tagger := func(repos []metadata.Repo) map[string][]string {
+	tagger := func(_ context.Context, repos []metadata.Repo) map[string][]string {
 		asked = repos
 		return tags
 	}
@@ -148,7 +150,7 @@ func TestTags(t *testing.T) {
 // TestRetag checks the tags are asked for again once they changed, and the
 // index waits for the next change as it does.
 func TestRetag(t *testing.T) {
-	two := func(metadata.ListOptions) ([]metadata.Repo, error) {
+	two := func(context.Context, metadata.ListOptions) ([]metadata.Repo, error) {
 		return []metadata.Repo{{Name: "copy", Path: "a.git"}, {Name: "own", Path: "b.git"}}, nil
 	}
 	tags := map[string][]string{"a.git": {"mirror"}}
@@ -157,7 +159,7 @@ func TestRetag(t *testing.T) {
 		waits++
 		return func() tea.Msg { return msg }
 	}
-	m := New(two).WithTags(func([]metadata.Repo) map[string][]string { return tags }, relabeled)
+	m := New(two).WithTags(func(context.Context, []metadata.Repo) map[string][]string { return tags }, relabeled)
 	m.SetSize(100, 30)
 	batch, _ := m.Init()().(tea.BatchMsg)
 	if len(batch) != 2 || waits != 1 {
@@ -174,5 +176,72 @@ func TestRetag(t *testing.T) {
 	view := ansi.Strip(m.View())
 	if !strings.Contains(view, "own (new)") || strings.Contains(view, "copy (mirror)") {
 		t.Errorf("retagged:\n%s", view)
+	}
+}
+
+// TestLoadCancelled checks a load superseded by another, as the sort
+// changes, is cancelled, and the one that superseded it is not; the
+// session's end cancels them too.
+func TestLoadCancelled(t *testing.T) {
+	var ctxs []context.Context
+	loader := func(ctx context.Context, opts metadata.ListOptions) ([]metadata.Repo, error) {
+		ctxs = append(ctxs, ctx)
+		return nil, ctx.Err()
+	}
+	session, end := context.WithCancel(t.Context())
+	m := New(loader).WithContext(session)
+	m.SetSize(100, 30)
+	first := m.Init()
+	m, second := m.Update(tea.KeyPressMsg{Code: 'o', Text: "o"})
+	if second == nil {
+		t.Fatal("o started no load")
+	}
+	drive.Replies(first)
+	drive.Replies(second)
+	if len(ctxs) != 2 || ctxs[0].Err() == nil || ctxs[1].Err() != nil {
+		t.Fatalf("loads run in %v", ctxs)
+	}
+	end()
+	if ctxs[1].Err() == nil {
+		t.Error("the load runs on, the session ended")
+	}
+	_ = m
+}
+
+// TestLongNotes checks a notice, a query or an error however long, or of
+// many lines, leaves the screen its height and width.
+func TestLongNotes(t *testing.T) {
+	long := strings.Repeat("very long words ", 30) + "\nand a second line"
+	repos := func(context.Context, metadata.ListOptions) ([]metadata.Repo, error) {
+		return []metadata.Repo{{Name: "one", Path: "a.git"}}, nil
+	}
+	failing := func(context.Context, metadata.ListOptions) ([]metadata.Repo, error) {
+		return nil, errors.New(long)
+	}
+	for _, c := range []struct {
+		name   string
+		loader Loader
+		set    func(Model) Model
+	}{
+		{"notice", repos, func(m Model) Model { return m.SetNotice(long) }},
+		{"query", repos, func(m Model) Model { m.query = long; m.relayout(); return m }},
+		{"error", failing, func(m Model) Model { return m }},
+	} {
+		for _, width := range []int{80, 120} {
+			m := New(c.loader)
+			m.SetSize(width, 24)
+			m = drive.Run(m, m.Init())
+			m = c.set(m)
+			lines := strings.Split(m.View(), "\n")
+			if len(lines) != 24 {
+				t.Errorf("%s, width %d: %d lines, want 24:\n%s", c.name, width, len(lines), ansi.Strip(m.View()))
+			}
+			for _, l := range lines {
+				if ansi.StringWidth(l) > width {
+					t.Errorf("%s, width %d: a line of %d columns", c.name, width, ansi.StringWidth(l))
+					break
+				}
+			}
+		}
 	}
 }

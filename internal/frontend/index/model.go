@@ -8,6 +8,7 @@
 package index
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/internal/frontend/components/footer"
 	"github.com/onee-only/sshtash/internal/frontend/components/repoform"
@@ -25,12 +27,13 @@ import (
 
 // Loader returns the repositories to display per the given options (ordering,
 // direction, and filter query). It runs inside a tea.Cmd, off the UI
-// goroutine, so it may do blocking I/O.
-type Loader func(opts metadata.ListOptions) ([]metadata.Repo, error)
+// goroutine, so it may do blocking I/O, which gives up as ctx is done: as
+// another load supersedes it.
+type Loader func(ctx context.Context, opts metadata.ListOptions) ([]metadata.Repo, error)
 
 // Tagger is the words to show by repositories' names, by Path: the
-// plugins', as "(mirror)". It runs with the Loader.
-type Tagger func(repos []metadata.Repo) map[string][]string
+// plugins', as "(mirror)". It runs with the Loader, in its ctx.
+type Tagger func(ctx context.Context, repos []metadata.Repo) map[string][]string
 
 // maxListWidth caps how wide the repository list is allowed to grow. On wider
 // terminals the list block is centered within the available space rather than
@@ -73,6 +76,11 @@ type Model struct {
 	tagger    Tagger                // nil for no tags
 	relabeled func(tea.Msg) tea.Cmd // waits for the tags to change; nil if they do not
 	styles    styles
+
+	// ctx is what the loads run in (see WithContext); stopLoad cancels
+	// the latest, as another supersedes it.
+	ctx      context.Context
+	stopLoad context.CancelFunc
 
 	list    list.Model
 	loading bool
@@ -128,6 +136,7 @@ func newModel(loader Loader, now func() time.Time) Model {
 	ti.SetStyles(is)
 
 	return Model{
+		ctx:     context.Background(),
 		loader:  loader,
 		styles:  st,
 		list:    l,
@@ -150,6 +159,13 @@ func (m Model) titleView() string {
 		return heading
 	}
 	return heading + strings.Repeat(" ", gap) + sortInfo
+}
+
+// WithContext has the loads run in ctx: the session's, say, so that a load
+// running as it ends gives up.
+func (m Model) WithContext(ctx context.Context) Model {
+	m.ctx = ctx
+	return m
 }
 
 // WithTags shows the words tagger gives by the repositories' names, asked
@@ -190,29 +206,40 @@ func (m Model) retagCmd() tea.Cmd {
 	if m.tagger == nil || m.loading || m.err != nil {
 		return nil // the load under way, if one is, asks
 	}
-	id, tagger := m.loadID, m.tagger
+	id, tagger, ctx := m.loadID, m.tagger, m.ctx
 	repos := make([]metadata.Repo, 0, len(m.list.Items()))
 	for _, it := range m.list.Items() {
 		if it, ok := it.(item); ok {
 			repos = append(repos, it.repo)
 		}
 	}
-	return func() tea.Msg { return retaggedMsg{id: id, tags: tagger(repos)} }
+	return func() tea.Msg { return retaggedMsg{id: id, tags: tagger(ctx, repos)} }
 }
 
 // loadCmd starts a load with the current sort and filter options, off the UI
-// goroutine, superseding any load still running.
+// goroutine, superseding any load still running: it is cancelled.
 func (m *Model) loadCmd() tea.Cmd {
+	m.stop()
+	ctx, stop := context.WithCancel(m.ctx)
+	m.stopLoad = stop
 	m.loadID++
 	m.loading = true
 	id, loader, tagger, opts := m.loadID, m.loader, m.tagger, m.listOptions()
 	return func() tea.Msg {
-		repos, err := loader(opts)
+		repos, err := loader(ctx, opts)
 		msg := reposLoadedMsg{id: id, repos: repos, err: err}
 		if err == nil && tagger != nil {
-			msg.tags = tagger(repos)
+			msg.tags = tagger(ctx, repos)
 		}
 		return msg
+	}
+}
+
+// stop cancels the latest load, if it is running.
+func (m *Model) stop() {
+	if m.stopLoad != nil {
+		m.stopLoad()
+		m.stopLoad = nil
 	}
 }
 
@@ -318,6 +345,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		if msg.id != m.loadID {
 			return m, nil
 		}
+		m.stop() // done: what it holds is let go
 		m.loading = false
 		m.err = msg.err
 		if msg.err == nil {
@@ -416,7 +444,8 @@ func (m Model) View() string {
 	case m.loading:
 		body = m.styles.empty.Render("Loading repositories…")
 	case m.err != nil:
-		body = m.styles.empty.Render("Failed to load repositories:\n" + m.err.Error())
+		reason, _, _ := strings.Cut(m.err.Error(), "\n")
+		body = m.styles.empty.Render("Failed to load repositories:\n" + ansi.Truncate(reason, max(m.listWidth()-m.styles.empty.GetHorizontalFrameSize(), 1), "…"))
 	case len(m.list.Items()) == 0:
 		body = m.styles.empty.Render(m.emptyMessage())
 	default:
@@ -453,7 +482,7 @@ func (m Model) View() string {
 		bottomParts = append(bottomParts, line, "") // blank line below the search line
 	}
 	if m.notice != "" {
-		bottomParts = append(bottomParts, m.listColumn(m.styles.notice.Render(m.notice)), "")
+		bottomParts = append(bottomParts, m.listLine(m.styles.notice.Render(m.notice)), "")
 	}
 	bottomParts = append(bottomParts, m.footerView())
 	bottom := lipgloss.JoinVertical(lipgloss.Left, bottomParts...)
@@ -481,6 +510,13 @@ func (m Model) listColumn(content string) string {
 	return m.center(line)
 }
 
+// listLine is content as listColumn places it, cut to one line, as
+// footerHeight counts it: however long a notice or a query.
+func (m Model) listLine(content string) string {
+	content, _, _ = strings.Cut(content, "\n")
+	return m.listColumn(ansi.Truncate(content, max(m.listWidth()-listIndent, 1), "…"))
+}
+
 // searchLine is the line shown just above the page indicator while searching or
 // whenever a query is active. It is left-aligned in the list column with the
 // "search:" label highlighted and the query (or live input) borderless. It is
@@ -490,9 +526,9 @@ func (m Model) searchLine() string {
 	label := m.styles.searchLabel.Render("search: ")
 	switch {
 	case m.filtering:
-		return m.listColumn(label + m.filter.View())
+		return m.listLine(label + m.filter.View())
 	case m.query != "":
-		return m.listColumn(label + m.query)
+		return m.listLine(label + m.query)
 	default:
 		return ""
 	}
@@ -502,7 +538,7 @@ func (m Model) searchLine() string {
 // than one page, in the list column.
 func (m Model) pageIndicator() string {
 	p := m.list.Paginator
-	return m.listColumn(m.styles.page.Indicator(p.Page, !p.OnFirstPage(), !p.OnLastPage()))
+	return m.listLine(m.styles.page.Indicator(p.Page, !p.OnFirstPage(), !p.OnLastPage()))
 }
 
 // footerView renders the key hints, centered: on one line, leaving out the

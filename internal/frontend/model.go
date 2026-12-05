@@ -156,6 +156,9 @@ type Model struct {
 	target *address.Target
 	listed bool
 	svc    *metadata.Service
+	// greeted is whether the hello screen's queries were sent: as the UI
+	// opens, or, opened at a Target, as the hello screen is first shown.
+	greeted bool
 
 	// dark is the terminal background as last reported (assumed dark until
 	// the terminal answers), passed to a detail screen when it opens.
@@ -176,7 +179,7 @@ func New(opts Options) Model {
 	// index screen's simple Loader signature. It runs off the UI goroutine
 	// inside a tea.Cmd, in the session's context: a listing still running
 	// when the session ends gives up.
-	loader := func(opts metadata.ListOptions) ([]metadata.Repo, error) {
+	loader := func(ctx context.Context, opts metadata.ListOptions) ([]metadata.Repo, error) {
 		opts.PublicOnly = opts.PublicOnly || !private
 		return svc.List(ctx, opts)
 	}
@@ -211,7 +214,7 @@ func New(opts Options) Model {
 		height:     opts.Height,
 		screen:     first,
 		hello:      hello.New(opts.Term, opts.Width, opts.Height, cmp.Or(opts.Source, license.Source)),
-		index:      index.New(loader).WithCreator(create).WithTags(tagger(ctx, opts.Labels, private), relabeler(ctx, opts.Relabeled)),
+		index:      index.New(loader).WithContext(ctx).WithCreator(create).WithTags(tagger(opts.Labels, private), relabeler(ctx, opts.Relabeled)),
 		open:       open,
 		manage:     opts.Manage,
 		tabs:       opts.Tabs,
@@ -221,6 +224,7 @@ func New(opts Options) Model {
 		private:    private,
 		remoteAddr: opts.RemoteAddr,
 		target:     opts.Target,
+		greeted:    opts.Target == nil, // by Init
 		svc:        svc,
 		dark:       true,
 		tooSmall:   lipgloss.NewStyle().Foreground(palette.Red).Align(lipgloss.Center),
@@ -233,10 +237,20 @@ func New(opts Options) Model {
 func (m Model) Init() tea.Cmd {
 	if m.target != nil {
 		// Past the hello screen, whose query of the background is asked
-		// here.
+		// here; the rest, as it is first shown (see greet).
 		return tea.Batch(tea.RequestBackgroundColor, m.findTarget())
 	}
 	return m.hello.Init()
+}
+
+// toHello shows the hello screen: its queries sent, the first time.
+func (m Model) toHello() (tea.Model, tea.Cmd) {
+	m.screen = screenHello
+	if m.greeted {
+		return m, nil
+	}
+	m.greeted = true
+	return m, m.hello.Init()
 }
 
 // targetMsg is the repository the Target names, found, or not.
@@ -258,6 +272,11 @@ func (m Model) findTarget() tea.Cmd {
 // targetFound opens the repository's screen at the Target, or, if it is
 // not there to be seen, the index, saying so.
 func (m Model) targetFound(msg targetMsg) (tea.Model, tea.Cmd) {
+	if m.target == nil || m.screen != screenIndex {
+		// Found as the user went elsewhere: they are not taken from it.
+		m.target = nil
+		return m, nil
+	}
 	t := *m.target
 	m.target = nil
 	if msg.err != nil || m.open == nil {
@@ -299,8 +318,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case m.screen == screenHello:
 				return m, tea.Quit
 			case m.screen == screenIndex && !m.index.Typing():
-				m.screen = screenHello
-				return m, nil
+				return m.toHello()
 			}
 		}
 
@@ -340,6 +358,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case detail.BackMsg:
 		// Leave the detail view and return to the repository index, listed
 		// again: what was seen there may have changed it.
+		m.detail.Stop()
 		m.detail = detail.Model{}
 		return m.toIndex()
 
@@ -349,6 +368,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case detail.DeletedMsg:
+		m.detail.Stop()
 		m.detail = detail.Model{}
 		notice := "Deleted " + msg.Repo.Name + "."
 		if msg.Err != nil {
@@ -362,6 +382,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.index, cmd = m.index.Update(msg)
 		return m, cmd
 	}
+	if m.screen != screenHello {
+		// Its queries' answers, which may come as another is shown.
+		m.hello, _ = m.hello.Observe(msg)
+	}
 
 	return m.updateActive(msg)
 }
@@ -374,6 +398,7 @@ func (m Model) openDetail(repo metadata.Repo, t detail.Target) (tea.Model, tea.C
 	if m.open == nil {
 		return m, nil
 	}
+	m.detail.Stop() // the screen open before, if one is
 	m.detail = detail.New(m.ctx, repo, m.open, m.addrOf(repo), m.dark).WithTarget(t)
 	if m.manage != nil {
 		m.detail = m.detail.WithEditor(m.manage)
@@ -492,11 +517,11 @@ func relabeler(ctx context.Context, relabeled detail.Relabeled) func(tea.Msg) te
 
 // tagger is the plugins' tags of the repositories listed, for the admin if
 // admin; nil without labels.
-func tagger(ctx context.Context, labels detail.LabelMaker, admin bool) index.Tagger {
+func tagger(labels detail.LabelMaker, admin bool) index.Tagger {
 	if labels == nil {
 		return nil
 	}
-	return func(repos []metadata.Repo) map[string][]string {
+	return func(ctx context.Context, repos []metadata.Repo) map[string][]string {
 		out := map[string][]string{}
 		for path, ls := range labels(ctx, repos, api.Viewer{Admin: admin}) {
 			for _, l := range ls {

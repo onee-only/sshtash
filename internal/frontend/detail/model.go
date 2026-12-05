@@ -453,6 +453,14 @@ func (m Model) closeFile() (Model, tea.Cmd) {
 	return m, m.ensureTabLoaded()
 }
 
+// Stop stops the screen's background work, as leaving it does: for a
+// screen put away without being left. The zero Model has none.
+func (m Model) Stop() {
+	if m.stop != nil {
+		m.stop()
+	}
+}
+
 // leave asks the parent to return to the repository list, stopping the
 // screen's background work: whatever is still loading gives up.
 func (m Model) leave() (Model, tea.Cmd) {

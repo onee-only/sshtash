@@ -4,6 +4,7 @@
 package index
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -24,7 +25,7 @@ type catalog struct {
 	refuse  error
 }
 
-func (c *catalog) list(metadata.ListOptions) ([]metadata.Repo, error) {
+func (c *catalog) list(context.Context, metadata.ListOptions) ([]metadata.Repo, error) {
 	return slices.Clone(c.repos), nil
 }
 

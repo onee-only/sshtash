@@ -4,6 +4,7 @@
 package index
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -24,7 +25,7 @@ func BenchmarkView(b *testing.B) {
 			LastUpdate:  time.Now().Add(-time.Duration(i) * time.Hour),
 		}
 	}
-	m := New(func(metadata.ListOptions) ([]metadata.Repo, error) { return repos, nil })
+	m := New(func(context.Context, metadata.ListOptions) ([]metadata.Repo, error) { return repos, nil })
 	m.SetSize(120, 40)
 	m, _ = m.Update(m.Init()())
 	for b.Loop() {

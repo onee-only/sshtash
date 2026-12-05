@@ -99,6 +99,16 @@ func (m Model) Init() tea.Cmd {
 	)
 }
 
+// Observe takes msg if it answers one of the screen's queries, whichever
+// screen is shown as it comes, and reports whether it did.
+func (m Model) Observe(msg tea.Msg) (Model, bool) {
+	p, ok := m.probes.observe(msg)
+	if ok {
+		m.probes = p
+	}
+	return m, ok
+}
+
 // Update handles terminal query answers, resizes, and the enter and l keys.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	if p, ok := m.probes.observe(msg); ok {

@@ -419,6 +419,38 @@ func TestTarget(t *testing.T) {
 	}
 }
 
+// TestTargetLate checks the repository an address names, found once the
+// user has gone elsewhere, takes them from nowhere; and the hello screen,
+// first shown then, asks the terminal its questions and has them
+// answered.
+func TestTargetLate(t *testing.T) {
+	fs, store, err := stub.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := New(Options{
+		Context: t.Context(), Repos: metadata.NewService(store), Target: &address.Target{Repo: "tagged"},
+		Open: func(r metadata.Repo) (detail.Git, error) { return git.Open(fs, r.Path) },
+	})
+	tm := drive.Send(tea.Model(m), tea.WindowSizeMsg{Width: 100, Height: 30})
+	h := drive.Hold(tm, m.Init())
+	h.Press("esc") // to the hello screen, as the target is looked for
+	if got := h.Model().(Model); got.screen != screenHello || !got.greeted {
+		t.Fatalf("esc: screen %d, the terminal asked %v", got.screen, got.greeted)
+	}
+	if got := h.Model().(Model); !strings.Contains(plain(got), "(querying…)") {
+		t.Fatalf("the hello screen, first shown:\n%s", plain(got))
+	}
+	h.Send(tea.TerminalVersionMsg{Name: "termy 1.0"})
+	m = h.Settle().(Model)
+	if m.screen != screenHello {
+		t.Errorf("the target, found late, took the user to screen %d", m.screen)
+	}
+	if !strings.Contains(plain(m), "termy 1.0") {
+		t.Errorf("the hello screen's answer is lost:\n%s", plain(m))
+	}
+}
+
 // TestIndexRelabeledFromDetail checks the index is told its tags may have
 // changed while a repository's screen is shown, and waits again: else it
 // would never be told again.
