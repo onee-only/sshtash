@@ -353,7 +353,14 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			for i, r := range msg.repos {
 				items[i] = item{repo: r, tags: msg.tags[r.Path]}
 			}
-			return m, m.list.SetItems(items)
+			cmd := m.list.SetItems(items)
+			// The list keeps the cursor where it was on its page, past the
+			// end of a listing shorter than the one before: none would be
+			// selected. The last is.
+			if n := len(items); n > 0 && m.list.Index() >= n {
+				m.list.Select(n - 1)
+			}
+			return m, cmd
 		}
 		return m, nil
 

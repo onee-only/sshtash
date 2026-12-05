@@ -6,6 +6,7 @@ package index
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -83,6 +84,39 @@ func TestNoOpenWhileLoading(t *testing.T) {
 	h.Press("enter")
 	if h.Len() != 1 {
 		t.Fatal("enter once listed opened nothing")
+	}
+}
+
+// TestShrunkListingSelects checks a listing shorter than the one before,
+// reloaded or filtered, leaves one selected: the last, if the one under the
+// cursor is gone.
+func TestShrunkListingSelects(t *testing.T) {
+	n := 5
+	load := func(_ context.Context, o metadata.ListOptions) ([]metadata.Repo, error) {
+		var rs []metadata.Repo
+		for i := range n {
+			if name := fmt.Sprintf("r%d", i); strings.Contains(name, o.Query) {
+				rs = append(rs, metadata.Repo{Name: name, Path: name})
+			}
+		}
+		return rs, nil
+	}
+	for _, shrink := range [][]string{{"r"}, {":", "1", "enter"}} {
+		n = 5
+		m := New(load)
+		m.SetSize(100, 30)
+		m = drive.Run(m, m.Init())
+		m = drive.Press(m, "down", "down", "down", "down") // on r4
+		n = 2
+		m = drive.Press(m, shrink...)
+		_, cmd := m.Update(drive.Key("enter"))
+		if cmd == nil {
+			t.Errorf("%v: nothing selected once the listing shrank", shrink)
+			continue
+		}
+		if sel, ok := cmd().(SelectedMsg); !ok || sel.Repo.Name != "r1" {
+			t.Errorf("%v: enter opened %+v, want r1", shrink, sel)
+		}
 	}
 }
 
