@@ -147,7 +147,9 @@ func (h *Host) Start(ctx context.Context) error {
 	}
 	for _, p := range h.enabled {
 		if err := p.start(); err != nil {
-			_ = h.Stop(context.Background()) //nolint:contextcheck // stopping what started, at once
+			stopping, cancel := context.WithTimeout(context.Background(), failedStopTimeout)
+			_ = h.Stop(stopping) //nolint:contextcheck // stopping what started, at once
+			cancel()
 			return fmt.Errorf("plugin %s: %w", p.name, err)
 		}
 		p.log.Info("Plugin started", "mode", h.opts.Mode)
@@ -178,9 +180,9 @@ func (h *Host) prepare() error {
 	if err != nil {
 		return fmt.Errorf("pluginhost: the plugins' database: %w", err)
 	}
+	h.db = db
 	for _, p := range h.enabled {
 		p.db, p.dir = db, filepath.Join(data, "plugins", p.name)
-	h.db = db
 		if err := os.MkdirAll(p.dir, 0o750); err != nil {
 			return fmt.Errorf("pluginhost: %w", err)
 		}
@@ -230,18 +232,23 @@ func (h *Host) reconcile() {
 	}
 }
 
+// failedStopTimeout is how long the plugins started are given to stop,
+// as one of them fails to start.
+const failedStopTimeout = 10 * time.Second
+
 // Stop stops the plugins: their context is done, what they run in Host.Go
 // after is not run, and Stop waits for what they run to return, or for ctx
-// to be done, which it returns then. Either way, what was made for them
-// for the while is removed.
+// to be done, which it returns then. What was opened and made for them is
+// closed and removed as what they run has returned: at once, or, if ctx
+// is done first, once it has.
 func (h *Host) Stop(ctx context.Context) error {
 	if !h.started {
 		return nil
 	}
 	h.cancel()
-	defer h.release()
 	select {
 	case <-h.tasks.Close():
+		h.release()
 		return nil
 	case <-ctx.Done():
 		for _, p := range h.enabled {
@@ -249,6 +256,11 @@ func (h *Host) Stop(ctx context.Context) error {
 				p.log.Warn("Plugin did not stop in time", "running", n)
 			}
 		}
+		// Not from under what still runs.
+		go func() {
+			<-h.tasks.Done()
+			h.release()
+		}()
 		return ctx.Err()
 	}
 }

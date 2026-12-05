@@ -191,6 +191,12 @@ func run(ctx context.Context, cfg config.Config, dir string) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.Server.ShutdownTimeout))
 	defer cancel()
 	err = s.Shutdown(shutdownCtx) //nolint:contextcheck
+	// The sessions' changes to the repositories, the TUI's that run on
+	// with the sessions ended among them, are done before the catalog is
+	// closed; the plugins', stopping next, are refused from now.
+	if err := manage.Close(shutdownCtx); err != nil { //nolint:contextcheck // as for the server's shutdown
+		log.Warn("Changes to the repositories still being made after the shutdown timeout were left")
+	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		// Stopped all the same: what was cut is the clients'.

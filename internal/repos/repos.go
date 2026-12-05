@@ -25,6 +25,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/tasks"
 )
 
 // ErrStorageLeft is returned, wrapped, by Delete when the repository left
@@ -42,6 +43,37 @@ type Manager struct {
 	// changed is told of each repository changed, by its Path, and what of
 	// it; nil for nobody.
 	changed func(id string, what Changes)
+	// writes counts the changes being made, for Close: the Manager's
+	// copies (see WithChanged) share it.
+	writes *tasks.Group
+}
+
+// ErrClosed is a change asked of a Manager once it is closed.
+var ErrClosed = errors.New("repos: closed: sshtash is stopping")
+
+// start counts a change in, as it starts: refused once m is closed.
+func (m *Manager) start() (end func(), err error) {
+	end, ok := m.writes.Start()
+	if !ok {
+		return nil, ErrClosed
+	}
+	return end, nil
+}
+
+// Close has no change start any more, and waits for those being made to
+// be done, or for ctx to be, whose error it returns then: so that the
+// catalog may be closed. Its copies (see WithChanged) are closed with it.
+// A nil Manager has none.
+func (m *Manager) Close(ctx context.Context) error {
+	if m == nil {
+		return nil
+	}
+	select {
+	case <-m.writes.Close():
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Changes is what of a repository changed.
@@ -63,7 +95,7 @@ func (c Changes) Has(what Changes) bool { return c&what != 0 }
 // New returns a Manager over the catalog repos, storing repositories in the
 // pool's filesystem: the one the catalog's paths are opened in.
 func New(repos *metadata.Service, pool *git.Pool) *Manager {
-	return &Manager{repos: repos, pool: pool, fs: pool.FS(), now: time.Now, newID: randomID}
+	return &Manager{repos: repos, pool: pool, fs: pool.FS(), now: time.Now, newID: randomID, writes: &tasks.Group{}}
 }
 
 // WithChanged has changed told of each repository the Manager makes,
@@ -95,6 +127,11 @@ type Change struct {
 // metadata.ErrInvalid, and a taken name metadata.ErrExists; either way
 // nothing is created.
 func (m *Manager) Create(ctx context.Context, c Change) (metadata.Repo, error) {
+	end, err := m.start()
+	if err != nil {
+		return metadata.Repo{}, err
+	}
+	defer end()
 	now, name := m.now(), c.Name
 	repo := metadata.Repo{Name: name, Description: c.Description, Private: c.Private, Created: now, LastUpdate: now}
 	// A name already taken is refused before making the storage; the
@@ -107,7 +144,6 @@ func (m *Manager) Create(ctx context.Context, c Change) (metadata.Repo, error) {
 
 	// A fresh id is all but certain to be free (128 random bits), but Init
 	// never takes over a path that is taken: another id is drawn then.
-	var err error
 	for range idAttempts {
 		repo.Path = m.newID() + ".git"
 		if err = git.Init(m.fs, repo.Path); !errors.Is(err, git.ErrExists) {
@@ -132,6 +168,11 @@ func (m *Manager) Create(ctx context.Context, c Change) (metadata.Repo, error) {
 // repository's last update for one, is kept as it is then, whatever changed
 // it since it was last read.
 func (m *Manager) Update(ctx context.Context, name string, c Change) (metadata.Repo, error) {
+	end, err := m.start()
+	if err != nil {
+		return metadata.Repo{}, err
+	}
+	defer end()
 	repo, err := m.repos.Modify(ctx, name, func(r metadata.Repo) (metadata.Repo, error) {
 		r.Name, r.Description, r.Private = c.Name, c.Description, c.Private
 		return r, nil
@@ -149,6 +190,11 @@ func (m *Manager) Update(ctx context.Context, name string, c Change) (metadata.R
 // If write reports it changed the repository, even as it failed, its
 // LastUpdate is now, and changed is told.
 func (m *Manager) Write(ctx context.Context, repo metadata.Repo, write func(r *git.Repository) (changed bool, err error)) error {
+	end, err := m.start()
+	if err != nil {
+		return err
+	}
+	defer end()
 	unlock, err := m.pool.Lock(ctx, repo.Path)
 	if err != nil {
 		return err
@@ -206,6 +252,11 @@ const renameAttempts = 3
 // (see git.Pool.Lock). A missing repository is metadata.ErrNotFound; storage
 // that could not be removed is ErrStorageLeft.
 func (m *Manager) Delete(ctx context.Context, name string) error {
+	end, err := m.start()
+	if err != nil {
+		return err
+	}
+	defer end()
 	var repo metadata.Repo
 	var unlock func()
 	for i := 0; ; i++ {

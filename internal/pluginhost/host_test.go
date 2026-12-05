@@ -223,15 +223,20 @@ func TestLifecycle(t *testing.T) {
 }
 
 // TestStopTimesOut checks Stop gives up on a task that does not end with
-// its context, saying so, and runs none started after.
+// its context, saying so, and runs none started after; what the task has
+// of the host, its store and its directory, it keeps until it returns.
 func TestStopTimesOut(t *testing.T) {
 	w := newWorld(t)
 	release := make(chan struct{})
-	defer close(release)
+	stored := make(chan error, 1)
 	var host api.Host
 	p := &fake{start: func(_ context.Context, h api.Host) (plugin.Hooks, error) {
 		host = h
-		h.Go("stuck", func(context.Context) error { <-release; return nil })
+		h.Go("stuck", func(context.Context) error {
+			<-release
+			stored <- h.KV().Update(func(b api.Bucket) error { return b.Put([]byte("k"), []byte("v")) })
+			return nil
+		})
 		return plugin.Hooks{}, nil
 	}}
 	h := start(t, w, map[string]any{"a": map[string]any{}}, manifest("a", p))
@@ -246,6 +251,10 @@ func TestStopTimesOut(t *testing.T) {
 	case <-ran:
 		t.Error("a task started once stopped ran")
 	case <-time.After(20 * time.Millisecond):
+	}
+	close(release)
+	if err := <-stored; err != nil {
+		t.Errorf("the stuck task, let go, could not write to its store: %v", err)
 	}
 }
 

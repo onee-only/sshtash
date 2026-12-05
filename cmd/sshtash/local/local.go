@@ -7,6 +7,7 @@ package local
 import (
 	"context"
 	"io"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/log/v2"
@@ -22,6 +23,10 @@ import (
 	"github.com/onee-only/sshtash/plugin"
 	"github.com/onee-only/sshtash/plugin/api"
 )
+
+// closeTimeout is how long, as the TUI ends, the changes it was making
+// are waited for.
+const closeTimeout = 30 * time.Second
 
 // NewCmd returns the "local" subcommand.
 func NewCmd() *cobra.Command {
@@ -66,7 +71,11 @@ func NewCmd() *cobra.Command {
 			if err := plugins.Start(cmd.Context()); err != nil {
 				return err
 			}
-			defer func() { _ = plugins.Stop(context.Background()) }() //nolint:contextcheck // stopping, whatever ended the command
+			defer func() { //nolint:contextcheck // stopping, whatever ended the command
+				stopping, cancel := context.WithTimeout(context.Background(), closeTimeout)
+				defer cancel()
+				_ = plugins.Stop(stopping)
+			}()
 
 			m := frontend.New(frontend.Options{
 				Context: cmd.Context(),
@@ -87,6 +96,11 @@ func NewCmd() *cobra.Command {
 				tea.WithContext(cmd.Context()),
 			)
 			_, err = p.Run()
+			// What the TUI was changing is done before the catalog is
+			// closed.
+			closing, cancel := context.WithTimeout(context.Background(), closeTimeout) //nolint:contextcheck // stopping, whatever ended the command
+			defer cancel()
+			_ = plugins.Manager().Close(closing)
 			return err
 		},
 	}

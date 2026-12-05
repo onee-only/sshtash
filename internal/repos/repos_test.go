@@ -510,3 +510,47 @@ func TestDeleteRenamedWhileWaiting(t *testing.T) {
 		t.Errorf("the one named a since: %v, stored %v", err, exists(fs, c.Path))
 	}
 }
+
+// TestClose checks Close waits for the changes being made, of the Manager
+// and its copies, and has none start after.
+func TestClose(t *testing.T) {
+	m, _, _ := setup(t)
+	repo, err := m.Create(t.Context(), repos.Change{Name: "proj"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := m.WithChanged(func(string, repos.Changes) {})
+	writing, release := make(chan struct{}), make(chan struct{})
+	wrote := make(chan error, 1)
+	go func() {
+		wrote <- told.Write(t.Context(), repo, func(*git.Repository) (bool, error) {
+			close(writing)
+			<-release
+			return false, nil
+		})
+	}()
+	<-writing
+	closed := make(chan error, 1)
+	go func() { closed <- m.Close(t.Context()) }()
+	select {
+	case err := <-closed:
+		t.Fatalf("closed with a change being made: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if _, err := told.Create(t.Context(), repos.Change{Name: "late"}); !errors.Is(err, repos.ErrClosed) {
+		t.Errorf("a change after Close: %v", err)
+	}
+	close(release)
+	if err := <-wrote; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-closed; err != nil {
+		t.Errorf("Close: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := (*repos.Manager)(nil).Close(ctx); err != nil {
+		t.Errorf("a nil Manager: %v", err)
+	}
+}
