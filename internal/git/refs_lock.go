@@ -20,6 +20,10 @@ import (
 type lockedRefs struct {
 	*filesystem.Storage
 	mu *sync.RWMutex
+	// seen is the packs the storage was last indexed against, for its
+	// reads to find a repack's (see repack.go); nil for a push's, whose
+	// reads are of what it receives.
+	seen *packsSeen
 }
 
 func (s lockedRefs) SetReference(ref *plumbing.Reference) error {

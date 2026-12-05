@@ -93,7 +93,7 @@ func open(fsys billy.Filesystem, rel string, k *kin) (*Repository, error) {
 		worktree = nil
 	}
 
-	storer := lockedRefs{Storage: newStorage(dotgit, objectCacheSize), mu: &k.refs}
+	storer := lockedRefs{Storage: newStorage(dotgit, objectCacheSize), mu: &k.refs, seen: &packsSeen{}}
 	gr, err := gogit.Open(storer, worktree)
 	if err != nil {
 		return nil, errors.Join(ErrOpen, err)
