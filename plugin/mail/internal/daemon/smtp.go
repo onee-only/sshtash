@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,11 @@ import (
 // to.
 const maxRecipients = 10
 
+// maxReading is how many messages are read and taken at once, each up to
+// MaxSize in memory: one more waits its turn, as long as its client may
+// be waited on.
+const maxReading = 8
+
 var (
 	errNoRelay = &smtp.SMTPError{Code: 550, EnhancedCode: smtp.EnhancedCode{5, 7, 1}, Message: "Not a domain mail is taken for here"}
 	errNoRepo  = &smtp.SMTPError{Code: 550, EnhancedCode: smtp.EnhancedCode{5, 1, 1}, Message: "No such repository"}
@@ -29,6 +35,7 @@ var (
 	errTooBig  = &smtp.SMTPError{Code: 552, EnhancedCode: smtp.EnhancedCode{5, 3, 4}, Message: "Message too large"}
 	errNoRcpt  = &smtp.SMTPError{Code: 554, EnhancedCode: smtp.EnhancedCode{5, 5, 1}, Message: "No valid recipients"}
 	errTemp    = &smtp.SMTPError{Code: 451, EnhancedCode: smtp.EnhancedCode{4, 3, 0}, Message: "Could not take the message now: try again later"}
+	errBusy    = &smtp.SMTPError{Code: 451, EnhancedCode: smtp.EnhancedCode{4, 3, 2}, Message: "Too busy to take the message now: try again later"}
 )
 
 // newSMTP is the daemon's SMTP (or LMTP) server.
@@ -91,6 +98,16 @@ func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
 func (s *session) Data(r io.Reader) error {
 	if len(s.to) == 0 {
 		return errNoRcpt
+	}
+	wait := time.NewTimer(time.Duration(s.d.conf.SMTP.Timeout))
+	defer wait.Stop()
+	select {
+	case s.d.reading <- struct{}{}:
+		defer func() { <-s.d.reading }()
+	case <-wait.C:
+		return errBusy
+	case <-s.ctx.Done():
+		return errTemp
 	}
 	var b bytes.Buffer
 	n, err := io.Copy(&b, io.LimitReader(r, int64(s.d.conf.MaxSize)+1))
@@ -162,17 +179,38 @@ func (d *Daemon) recipient(to string) (rcpt, error) {
 	return r, err
 }
 
-// limitListener is l, taking at most max connections from one address at
-// once: those over it are closed as they come.
+// limitListener is l, taking at most max connections from one source at
+// once (see source), and total from all: those over either are closed as
+// they come.
 type limitListener struct {
 	net.Listener
-	max  int
-	mu   sync.Mutex
-	open map[string]int
+	max, total int
+	mu         sync.Mutex
+	open       map[string]int
+	all        int
 }
 
-func limit(l net.Listener, perHost int) net.Listener {
-	return &limitListener{Listener: l, max: perHost, open: map[string]int{}}
+func limit(l net.Listener, perSource, total int) net.Listener {
+	return &limitListener{Listener: l, max: perSource, total: total, open: map[string]int{}}
+}
+
+// source is whom a connection from addr is counted against: its IP
+// address, or an IPv6 address's /64, which one host may have all of.
+func source(addr net.Addr) string {
+	host, _, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return addr.String()
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	ip = ip.Unmap()
+	if ip.Is6() {
+		p, _ := ip.Prefix(64)
+		return p.String()
+	}
+	return ip.String()
 }
 
 func (l *limitListener) Accept() (net.Conn, error) {
@@ -181,20 +219,23 @@ func (l *limitListener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		host, _, _ := net.SplitHostPort(c.RemoteAddr().String())
+		src := source(c.RemoteAddr())
 		l.mu.Lock()
-		if l.open[host] >= l.max {
+		if l.open[src] >= l.max || l.all >= l.total {
 			l.mu.Unlock()
-			_, _ = io.WriteString(c, "421 4.7.0 Too many connections from you\r\n")
+			_ = c.SetWriteDeadline(time.Now().Add(time.Second))
+			_, _ = io.WriteString(c, "421 4.7.0 Too many connections: try again later\r\n")
 			_ = c.Close()
 			continue
 		}
-		l.open[host]++
+		l.open[src]++
+		l.all++
 		l.mu.Unlock()
 		return &limitConn{Conn: c, done: func() {
 			l.mu.Lock()
-			if l.open[host]--; l.open[host] <= 0 {
-				delete(l.open, host)
+			l.all--
+			if l.open[src]--; l.open[src] <= 0 {
+				delete(l.open, src)
 			}
 			l.mu.Unlock()
 		}}, nil

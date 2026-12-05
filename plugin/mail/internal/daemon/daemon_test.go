@@ -705,7 +705,7 @@ func TestSMTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := f.d.newSMTP(false)
-	go func() { _ = s.Serve(limit(l, 2)) }()
+	go func() { _ = s.Serve(limit(l, 2, 4)) }()
 	defer func() { _ = s.Close() }()
 
 	c, err := smtp.Dial(l.Addr().String())

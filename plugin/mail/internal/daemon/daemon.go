@@ -49,6 +49,9 @@ type Daemon struct {
 	tlsConfig *tls.Config
 
 	wake chan struct{} // the outbox is to be looked at
+	// reading holds a slot for each message being read and taken, over
+	// SMTP or LMTP: so many at most are in memory at once.
+	reading chan struct{}
 }
 
 // New is the daemon of conf, its store opened.
@@ -56,7 +59,7 @@ func New(conf *Config, log *slog.Logger) (*Daemon, error) {
 	d := &Daemon{
 		conf: conf, feed: remote.NewFeed(), log: log, ctx: context.Background(),
 		resolver: net.DefaultResolver, now: time.Now, http: &http.Client{Timeout: hookTimeout},
-		wake: make(chan struct{}, 1),
+		wake: make(chan struct{}, 1), reading: make(chan struct{}, maxReading),
 	}
 	d.send = d.smarthost
 	if s := conf.Send; s != nil && s.DKIM != nil {
@@ -120,7 +123,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			closeAll()
 			return fmt.Errorf("smtp.listen: %w", err)
 		}
-		listeners = append(listeners, limit(l, d.conf.SMTP.MaxConnections))
+		listeners = append(listeners, limit(l, d.conf.SMTP.MaxConnections, d.conf.SMTP.MaxTotal))
 	}
 	var lmtp net.Listener
 	if d.conf.SMTP.LMTP != "" {

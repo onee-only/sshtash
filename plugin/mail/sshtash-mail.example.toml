@@ -36,7 +36,8 @@ listen = ":25"
 # lmtp = "unix:///run/sshtash/lmtp.sock"   # or "127.0.0.1:2525"
 # tls_cert = "certs/forge.example.pem"     # STARTTLS over SMTP
 # tls_key = "certs/forge.example.key"
-# max_connections = 10        # from one address at once
+# max_connections = 10        # from one address (an IPv6 /64) at once
+# max_total_connections = 100 # from all of them at once
 # timeout = "5m"              # a client's silence, at most
 
 # How mail goes out: through a mail server that sends it on, over

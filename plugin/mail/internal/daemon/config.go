@@ -64,8 +64,11 @@ type SMTP struct {
 	// TLSCert and TLSKey, PEM files, offer STARTTLS over SMTP.
 	TLSCert pluginapi.Path `toml:"tls_cert"`
 	TLSKey  pluginapi.Path `toml:"tls_key"`
-	// MaxConnections is how many connections one address may have at once.
+	// MaxConnections is how many connections one address may have at once
+	// (one IPv6 /64, which one host may have all of), and MaxTotal how
+	// many all of them may.
 	MaxConnections int `toml:"max_connections"`
+	MaxTotal       int `toml:"max_total_connections"`
 	// Timeout is how long a connection may wait on its client.
 	Timeout pluginapi.Duration `toml:"timeout"`
 }
@@ -110,7 +113,7 @@ type Notify struct {
 func defaults() Config {
 	return Config{
 		MaxSize: 10 << 20,
-		SMTP:    SMTP{MaxConnections: 10, Timeout: pluginapi.Duration(5 * time.Minute)},
+		SMTP:    SMTP{MaxConnections: 10, MaxTotal: 100, Timeout: pluginapi.Duration(5 * time.Minute)},
 	}
 }
 
@@ -181,6 +184,8 @@ func (c *Config) Validate() error {
 		return errors.New("smtp: tls_cert and tls_key go together")
 	case c.SMTP.MaxConnections < 1:
 		return errors.New("smtp.max_connections is under 1")
+	case c.SMTP.MaxTotal < c.SMTP.MaxConnections:
+		return errors.New("smtp.max_total_connections is under smtp.max_connections")
 	case c.SMTP.Timeout <= 0:
 		return errors.New("smtp.timeout is not positive")
 	}
