@@ -5,8 +5,10 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -205,21 +207,49 @@ func TestSessionlessConn(t *testing.T) {
 		t.Error("a connection without a session stayed")
 	}
 
+	// A session open that asks for nothing is no session to stay for.
+	unasked, err := f.dial(anonymous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unasked.Close() }()
+	if _, err := unasked.NewSession(); err != nil {
+		t.Fatal(err)
+	}
+	if !closedWithin(unasked, 5*time.Second) {
+		t.Error("a connection whose session asked for nothing stayed")
+	}
+
 	c, err := f.dial(anonymous)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = c.Close() }()
-	s, err := c.NewSession()
-	if err != nil {
-		t.Fatal(err)
-	}
+	s, _ := openTUIOn(t, c)
 	if closedWithin(c, 4*idle) {
-		t.Fatal("closed with a session open")
+		t.Fatal("closed with a session running")
 	}
 	_ = s.Close()
 	if !closedWithin(c, 5*time.Second) {
 		t.Error("a connection whose session ended stayed")
+	}
+}
+
+// TestEnvLimit checks a session may set so many variables, and no more.
+func TestEnvLimit(t *testing.T) {
+	f := start(t)
+	s, _ := f.session(t, anonymous)
+	for i := range maxEnv {
+		if err := s.Setenv(fmt.Sprintf("V%d", i), "x"); err != nil {
+			t.Fatalf("variable %d: %v", i, err)
+		}
+	}
+	if err := s.Setenv("ONE_MORE", "x"); err == nil {
+		t.Error("a variable over the limit was set")
+	}
+	s2, _ := f.session(t, anonymous)
+	if err := s2.Setenv("BIG", strings.Repeat("x", maxEnvSize)); err == nil {
+		t.Error("a variable over its size was set")
 	}
 }
 

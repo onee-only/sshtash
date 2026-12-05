@@ -145,6 +145,7 @@ func New(opts Options) (*Server, error) {
 				return conn
 			}
 			srv.ChannelHandlers = map[string]ssh.ChannelHandler{"session": sessions.handle}
+			srv.SessionRequestCallback = started
 			return nil
 		},
 		wish.WithMiddleware(

@@ -15,7 +15,9 @@ import (
 )
 
 // conns keeps the sessions of each connection: how many it may have open at
-// once, and how long it may stay without any.
+// once, and how long it may stay without any running. A session runs once
+// it asks for a shell or a command: one only open is no session the
+// connection may stay for, nor one that may be held open unasked.
 type conns struct {
 	// max is how many sessions a connection may have open at once; zero is
 	// no limit.
@@ -28,13 +30,18 @@ type conns struct {
 // connKey is the connection context's key for its *connSessions.
 type connKey struct{}
 
+// startKey is a session context's key for the func that tells its
+// connection the session runs.
+type startKey struct{}
+
 // connSessions are a connection's sessions.
 type connSessions struct {
-	conn   net.Conn
-	mu     sync.Mutex
-	open   int
-	timer  *time.Timer // closes the connection while it has no session
-	closed bool        // the connection is: the timer is not set again
+	conn    net.Conn
+	mu      sync.Mutex
+	open    int         // sessions open
+	running int         // of them, those that run
+	timer   *time.Timer // closes the connection while no session runs
+	closed  bool        // the connection is: the timer is not set again
 }
 
 // track starts keeping conn's sessions, in its context ctx. A connection
@@ -59,8 +66,10 @@ func (c *conns) track(ctx ssh.Context, conn net.Conn) {
 
 // handle is the handler of session channels: it refuses one over the
 // limit, and runs the others, each in a context of its own (see
-// sessionContext).
+// sessionContext), their requests limited (see limitedChannel).
 func (c *conns) handle(srv *ssh.Server, conn *gossh.ServerConn, ch gossh.NewChannel, ctx ssh.Context) {
+	sctx := newSessionContext(ctx)
+	defer sctx.cancel()
 	s, _ := ctx.Value(connKey{}).(*connSessions)
 	if s != nil {
 		s.mu.Lock()
@@ -70,21 +79,75 @@ func (c *conns) handle(srv *ssh.Server, conn *gossh.ServerConn, ch gossh.NewChan
 			return
 		}
 		s.open++
-		if s.timer != nil {
-			s.timer.Stop()
-		}
 		s.mu.Unlock()
+		var once sync.Once
+		started := false
+		sctx.SetValue(startKey{}, func() {
+			once.Do(func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				started = true
+				if s.running++; s.timer != nil {
+					s.timer.Stop()
+				}
+			})
+		})
 		defer func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			if s.open--; s.open == 0 && s.timer != nil && !s.closed {
-				s.timer.Reset(c.idle)
+			s.open--
+			if started {
+				if s.running--; s.running == 0 && s.timer != nil && !s.closed {
+					s.timer.Reset(c.idle)
+				}
 			}
 		}()
 	}
-	sctx := newSessionContext(ctx)
-	defer sctx.cancel()
-	ssh.DefaultSessionHandler(srv, conn, ch, sctx)
+	ssh.DefaultSessionHandler(srv, conn, limitedChannel{ch}, sctx)
+}
+
+// started tells sess's connection it runs: it asked for a shell or a
+// command (see ssh.Server.SessionRequestCallback). It is let.
+func started(sess ssh.Session, _ string) bool {
+	if f, ok := sess.Context().Value(startKey{}).(func()); ok {
+		f()
+	}
+	return true
+}
+
+// A session may set at most maxEnv variables, each of at most maxEnvSize
+// bytes: more are refused.
+const (
+	maxEnv     = 64
+	maxEnvSize = 4 << 10
+)
+
+// limitedChannel is a session channel whose requests to set variables
+// are limited: the ssh package keeps every one.
+type limitedChannel struct{ gossh.NewChannel }
+
+func (c limitedChannel) Accept() (gossh.Channel, <-chan *gossh.Request, error) {
+	ch, reqs, err := c.NewChannel.Accept()
+	if err != nil {
+		return ch, reqs, err
+	}
+	out := make(chan *gossh.Request)
+	go func() {
+		defer close(out)
+		env := 0
+		for r := range reqs {
+			if r.Type == "env" {
+				if env++; env > maxEnv || len(r.Payload) > maxEnvSize {
+					if r.WantReply {
+						_ = r.Reply(false, nil)
+					}
+					continue
+				}
+			}
+			out <- r
+		}
+	}()
+	return ch, out, nil
 }
 
 // sessionContext is a session's context. The ssh package gives every

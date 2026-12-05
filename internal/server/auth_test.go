@@ -100,3 +100,41 @@ func TestIdentify(t *testing.T) {
 		t.Errorf("without a policy: %s, want anonymous", got)
 	}
 }
+
+// recordingContext is an ssh.Context that records what is kept in it.
+// Only what the auth handlers may use is there: anything else panics.
+type recordingContext struct {
+	ssh.Context
+	perms *ssh.Permissions
+	set   []any
+}
+
+func (c *recordingContext) SetValue(key, _ any) { c.set = append(c.set, key) }
+func (c *recordingContext) Value(any) any       { return nil }
+func (c *recordingContext) Permissions() *ssh.Permissions {
+	return c.perms
+}
+
+// TestAuthKeepsNothing checks the auth handlers keep nothing of the key
+// they are asked about: a client may ask about a key without proving it
+// has it, then get in another way, and only the key it proved is the
+// session's (CVE-2024-45337). The ssh package keeps the key proven; were
+// a handler to keep the one asked about, the admin's could be had by
+// asking.
+func TestAuthKeepsNothing(t *testing.T) {
+	admin := newClientKey(t)
+	srv := &ssh.Server{}
+	if err := authenticate(srv); err != nil {
+		t.Fatal(err)
+	}
+	ctx := &recordingContext{perms: &ssh.Permissions{Permissions: &gossh.Permissions{}}}
+	if !srv.PublicKeyHandler(ctx, admin.signer.PublicKey()) {
+		t.Error("a key refused")
+	}
+	if !srv.KeyboardInteractiveHandler(ctx, nil) {
+		t.Error("keyboard-interactive refused")
+	}
+	if len(ctx.set) > 0 || len(ctx.perms.Extensions) > 0 || len(ctx.perms.CriticalOptions) > 0 {
+		t.Errorf("the handlers kept %v, %+v", ctx.set, ctx.perms)
+	}
+}
