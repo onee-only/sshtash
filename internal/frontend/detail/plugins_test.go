@@ -100,6 +100,46 @@ func withFakeTabs(v api.Viewer, seen *tui.TabContext) func(*Model) {
 	}
 }
 
+// sizedTab is a fake tab that counts the times it is sized.
+type sizedTab struct {
+	fakeTab
+	sized *int
+}
+
+func (s sizedTab) SetSize(w, h int) tui.Tab {
+	*s.sized++
+	s.fakeTab = s.fakeTab.SetSize(w, h).(fakeTab)
+	return s
+}
+
+func (s sizedTab) Update(msg tea.Msg) (tui.Tab, tea.Cmd) {
+	t, cmd := s.fakeTab.Update(msg)
+	s.fakeTab = t.(fakeTab)
+	return s, cmd
+}
+
+// TestSizedOnlyOnResize checks the components are sized as their size
+// changes, and not on every message.
+func TestSizedOnlyOnResize(t *testing.T) {
+	sized := 0
+	m := newModel(t, builder(git_util.FileTree), metadata.Repo{Name: "r", Path: "repo"}, func(m *Model) {
+		*m = m.WithTabs(func(context.Context, tui.TabContext) []tui.Tab {
+			return []tui.Tab{sizedTab{fakeTab{title: "A"}, &sized}}
+		}, api.Viewer{})
+	})
+	m = switchTo(m, tabCode)
+	sized = 0
+	if m = drive.Press(m, "j", "j", "k"); sized != 0 {
+		t.Errorf("keys sized the tab %d times", sized)
+	}
+	if m = drive.Send(m, tea.WindowSizeMsg{Width: 120, Height: 30}); sized != 1 {
+		t.Errorf("a resize sized the tab %d times, want once", sized)
+	}
+	if drive.Send(m, tea.WindowSizeMsg{Width: 120, Height: 31}); sized != 2 {
+		t.Errorf("a resize of the height sized the tab %d times in all, want twice", sized)
+	}
+}
+
 // TestPluginTabs checks the plugins' tabs are offered after the screen's
 // own, are told of the revision and the repository, take the keys the
 // screen does not, and alone get their own replies.

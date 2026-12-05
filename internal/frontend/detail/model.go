@@ -146,6 +146,7 @@ type Model struct {
 	contentH  int    // height available to the active tab's content
 	header    string // headerView rendered for headerFor
 	headerFor int    // the width header was rendered at (0 = not yet)
+	sizedFor  [2]int // the width and content height the components were last sized to
 }
 
 // New builds the detail screen for repo, in the session's ctx. The repository
@@ -207,18 +208,15 @@ func (m *Model) SetSize(width, height int) {
 	m.width = width
 	m.height = height
 	m.layout()
-	m.picker = m.picker.SetHeight(m.contentH).SetWidth(m.width)
 }
 
 // Update handles messages for the detail screen. After every message the
 // layout is recomputed (the control row and the bar under it can change
-// height with state), each list's scroll offset is adjusted to keep its
-// cursor in view, and the background renders the new state needs are
-// started.
+// height with state), the components resized if that changed what they
+// have, and the background renders the new state needs are started.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	m, cmd := m.update(msg)
 	m.layout()
-	m.picker = m.picker.SetHeight(m.contentH).SetWidth(m.width)
 	return m, tea.Batch(cmd, m.renderCmds())
 }
 
@@ -502,6 +500,14 @@ func (m *Model) layout() {
 	top := lipgloss.Height(m.header) + 2 + controlRowHeight + m.barHeight()
 	// One blank line above and below the content, and the footer.
 	m.contentH = max(m.height-top-m.footer.Height(m.hints()...)-2, 1)
+	// The components keep their cursors in view as they change: they are
+	// sized again only as their size does, which costs each a layout (the
+	// Manage tab's, a rendering whole).
+	sized := [2]int{m.width, m.contentH}
+	if sized == m.sizedFor {
+		return
+	}
+	m.sizedFor = sized
 	m.readme = m.readme.SetSize(m.width, m.contentH)
 	m.file = m.file.SetSize(m.maxWidth(), m.contentH)
 	m.diff = m.diff.SetSize(m.maxWidth(), m.contentH)
@@ -514,4 +520,5 @@ func (m *Model) layout() {
 			m.plugins[i].tab = m.plugins[i].tab.SetSize(m.maxWidth(), m.contentH)
 		}
 	}
+	m.picker = m.picker.SetHeight(m.contentH).SetWidth(m.width)
 }
