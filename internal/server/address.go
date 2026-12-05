@@ -102,15 +102,20 @@ func (g *gitServer) raw(sess ssh.Session, t address.Target) error {
 		}
 		return errNotFound
 	}
+	// Watched from now, as a fetch is: a client kept waiting for its turn
+	// is told the server is busy.
+	watch := watchGit(sess, g.idle)
+	defer watch.done()
 	// Written at the client's pace, as a fetch is: as many at once.
 	release, err := git.AcquireServe(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil // the watch ended the session, and said why
+		}
 		return err
 	}
 	defer release()
 
-	watch := watchGit(sess, g.idle)
-	defer watch.done()
 	// Not closed: an error is written after it, and the session's end
 	// ends it.
 	out := watch.out(stdout{sess})

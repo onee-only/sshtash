@@ -5,6 +5,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -47,6 +48,30 @@ func TestRaw(t *testing.T) {
 	}
 	if out, errOut, status := f.runAs(t, f.admin.auth(), "hidden --raw", ""); status != 0 || out != "README.md\nmain.go\n" {
 		t.Errorf("the admin's hidden --raw: status %d, stdout %q, stderr %q", status, out, errOut)
+	}
+}
+
+// TestRawBusy checks that with every slot of the fetches' taken, a file
+// asked for is waited for under the watch, and the client told the server
+// is busy, but the admin's is written, on the slot kept for the admin.
+func TestRawBusy(t *testing.T) {
+	f := startWith(t, func(o *Options) { o.GitIdleTimeout = 50 * time.Millisecond })
+	// Every slot, as many as are free: one is taken at once while there is.
+	for {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		release, err := git.AcquireServe(ctx)
+		cancel()
+		if err != nil {
+			break
+		}
+		defer release()
+	}
+	// Without the watch, this waits for good: the test times out.
+	if out, errOut, status := f.run(t, "tagged --path=version.txt --raw", ""); status != 1 || out != "" || strings.TrimSpace(errOut) != "sshtash: the server is busy; try again later" {
+		t.Errorf("status %d, stdout %q, stderr %q; want 1 and told the server is busy", status, out, errOut)
+	}
+	if out, errOut, status := f.runAs(t, f.admin.auth(), "tagged --path=version.txt --raw", ""); status != 0 || out != "0.2.0\n" {
+		t.Errorf("the admin's: status %d, stdout %q, stderr %q", status, out, errOut)
 	}
 }
 
