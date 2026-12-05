@@ -260,7 +260,8 @@ func TestPush(t *testing.T) {
 	}
 }
 
-// TestTrust checks a host met is trusted, its line added to known_hosts.
+// TestTrust checks a host met is trusted, its line added to known_hosts;
+// but not if it offers another key than the one shown, met again since.
 func TestTrust(t *testing.T) {
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", plugin_util.Linear)
@@ -269,7 +270,19 @@ func TestTrust(t *testing.T) {
 	j := job{id: repo.Path, push: p.ID}
 	_ = m.store.setState(j, State{Err: "unknown", Unknown: "host.example"})
 	_ = m.store.setPending(Pending{Host: "host.example", Fingerprint: "SHA256:x", Line: "host.example ssh-ed25519 AAAA"})
-	if err := m.trust(repo.Path, "host.example"); err != nil {
+	// Shown SHA256:x, the admin trusts it; met again first, it offered
+	// another key.
+	_ = m.store.setPending(Pending{Host: "host.example", Fingerprint: "SHA256:y", Line: "host.example ssh-ed25519 BBBB"})
+	for _, fp := range []string{"SHA256:x", ""} {
+		if err := m.trust(repo.Path, "host.example", fp); err == nil {
+			t.Errorf("trusted the key %q, the host offering another", fp)
+		}
+	}
+	if raw, _ := os.ReadFile(string(m.conf.KnownHosts)); len(raw) != 0 {
+		t.Errorf("known_hosts %q, trusting none", raw)
+	}
+	_ = m.store.setPending(Pending{Host: "host.example", Fingerprint: "SHA256:x", Line: "host.example ssh-ed25519 AAAA"})
+	if err := m.trust(repo.Path, "host.example", "SHA256:x"); err != nil {
 		t.Fatal(err)
 	}
 	if raw, _ := os.ReadFile(string(m.conf.KnownHosts)); string(raw) != "host.example ssh-ed25519 AAAA\n" {
@@ -278,7 +291,7 @@ func TestTrust(t *testing.T) {
 	if pending := must(m.store.pending()); len(pending) != 0 {
 		t.Errorf("still pending: %v", pending)
 	}
-	if err := m.trust(repo.Path, "host.example"); err == nil {
+	if err := m.trust(repo.Path, "host.example", "SHA256:x"); err == nil {
 		t.Error("trusted what is not pending")
 	}
 }
@@ -476,7 +489,7 @@ func TestSSH(t *testing.T) {
 		t.Fatalf("pending %+v", pending)
 	}
 
-	if err := m.trust(repo.Path, st.Unknown); err != nil {
+	if err := m.trust(repo.Path, st.Unknown, pending[0].Fingerprint); err != nil {
 		t.Fatal(err)
 	}
 	settle(t, h, m)
@@ -584,7 +597,7 @@ func TestTabPullInterval(t *testing.T) {
 	}
 	tab = drive.Press(tab, "enter", "enter")
 	if p := must(m.store.mirrors(repo.Path)).Pull; p == nil || time.Duration(p.Interval) != 72*time.Hour {
-		t.Fatalf("saved interval %+v, want 3 days", p)
+		t.Fatalf("saved interval %+v, want 3 days:\n%s", p, ansi.Strip(tab.View()))
 	}
 
 	// An interval under the minimum is refused. Minutes is first, one left
@@ -593,7 +606,7 @@ func TestTabPullInterval(t *testing.T) {
 	tab = drive.Press(h.Tabs("proj2", api.Viewer{Admin: true})[0].SetSize(100, 30), "m")
 	tab = drive.Send(tab, tea.PasteMsg{Content: up.URL})
 	tab = drive.Press(tab, "tab", "tab", "1", "tab", "left") // one minute, under the five
-	if v := ansi.Strip(tab.View()); !strings.Contains(v, "under") {
+	if v := ansi.Strip(tab.View()); !strings.Contains(v, "The interval is under") {
 		t.Errorf("an interval of a minute is not refused:\n%s", v)
 	}
 }

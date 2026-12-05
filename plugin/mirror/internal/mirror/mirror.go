@@ -426,16 +426,21 @@ func (m *Mirror) remote(url, cred string) (api.Remote, error) {
 	return rem, nil
 }
 
-// trust trusts the pending host, and syncs the repository id's mirrors
-// that met it.
-func (m *Mirror) trust(id api.RepoID, host string) error {
+// trust trusts the pending host, by the key of fingerprint the admin was
+// shown, and syncs the repository id's mirrors that met it. A host that
+// offered another key since, met again, is not trusted: it is that key
+// that would be.
+func (m *Mirror) trust(id api.RepoID, host, fingerprint string) error {
 	pending, err := m.store.pending()
 	if err != nil {
 		return err
 	}
 	i := slices.IndexFunc(pending, func(p Pending) bool { return p.Host == host })
-	if i < 0 {
+	switch {
+	case i < 0:
 		return fmt.Errorf("%s is not waiting to be trusted", host)
+	case fingerprint == "" || pending[i].Fingerprint != fingerprint:
+		return fmt.Errorf("%s offers another key than the one shown, %s: look at it again", host, pending[i].Fingerprint)
 	}
 	m.known.Lock()
 	err = appendLine(string(m.conf.KnownHosts), pending[i].Line)

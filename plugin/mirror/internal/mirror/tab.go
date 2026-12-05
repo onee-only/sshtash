@@ -180,7 +180,7 @@ func (t *tab) listKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "t":
 		if ok && st.Unknown != "" {
 			t.note = "Trusted " + st.Unknown + "."
-			if err := t.m.trust(j.id, st.Unknown); err != nil {
+			if err := t.m.trust(j.id, st.Unknown, t.pending[st.Unknown].Fingerprint); err != nil {
 				t.note = "Could not trust it: " + err.Error()
 			}
 			t.reload()
@@ -542,8 +542,8 @@ func (t *tab) formKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "enter":
 		return f.enter()
 	case "ctrl+t":
-		if host := f.unknownHost(); host != "" && !f.checking {
-			if err := t.m.trust(t.repo.Path, host); err != nil {
+		if host, fingerprint := f.unknownHost(); host != "" && !f.checking {
+			if err := t.m.trust(t.repo.Path, host, fingerprint); err != nil {
 				t.note = "Could not trust it: " + err.Error()
 				return nil
 			}
@@ -701,16 +701,17 @@ func (f *form) checked(msg checkedMsg) {
 	}
 }
 
-// unknownHost is the host the check met and does not know, if it did.
-func (f *form) unknownHost() string {
+// unknownHost is the host the check met and does not know, if it did, and
+// the fingerprint of the key it offered.
+func (f *form) unknownHost() (host, fingerprint string) {
 	if f.result == nil {
-		return ""
+		return "", ""
 	}
 	var unknown *api.UnknownHostError
 	if errors.As(f.result.err, &unknown) {
-		return unknown.Host
+		return unknown.Host, unknown.Fingerprint
 	}
-	return ""
+	return "", ""
 }
 
 func (f *form) hints() []tui.Hint {
@@ -722,7 +723,7 @@ func (f *form) hints() []tui.Hint {
 		}
 	}
 	hints := []tui.Hint{tui.Bind("enter", enter)}
-	if f.unknownHost() != "" {
+	if host, _ := f.unknownHost(); host != "" {
 		hints = append(hints, tui.Bind("ctrl+t", "trust host"))
 	}
 	hints = append(hints, tui.Bind("tab", "next"))
