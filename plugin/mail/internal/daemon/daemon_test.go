@@ -832,4 +832,15 @@ func TestConfig(t *testing.T) {
 			t.Errorf("%q: %v, want %q", body, err, want)
 		}
 	}
+	// Whoever reaches an http socket is the admin: on loopback alone.
+	for sock, ok := range map[string]bool{
+		"http://127.0.0.1:8025": true, "http://[::1]:8025": true, "http://localhost:8025": true, "http://127.8.9.1:8025": true,
+		"http://0.0.0.0:8025": false, "http://:8025": false, "http://[::]:8025": false, "http://192.0.2.1:8025": false,
+		"http://mail.example:8025": false,
+	} {
+		_, err := Load(write(strings.Replace(base, "unix:///tmp/m.sock", sock, 1)))
+		if (err == nil) != ok {
+			t.Errorf("socket %s: %v", sock, err)
+		}
+	}
 }

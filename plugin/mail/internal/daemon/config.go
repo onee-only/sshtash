@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,10 +21,21 @@ import (
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
 )
 
+// loopback reports whether host is a loopback address, or localhost.
+func loopback(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
+}
+
 // Config is sshtash-mail's configuration file.
 type Config struct {
 	// Socket is where sshtash asks the daemon: "unix:///path", as the
-	// plugin's endpoint says.
+	// plugin's endpoint says, or "http://host:port" on a loopback address
+	// alone: whoever reaches it may do all the admin does, and is not
+	// asked who they are.
 	Socket string `toml:"socket"`
 	// Data is where the mail is kept: every message, as it came.
 	Data pluginapi.Path `toml:"data"`
@@ -177,8 +189,12 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("admins: %q is not an address", a)
 		}
 	}
-	if u, err := url.Parse(c.Socket); err != nil || (u.Scheme != "unix" && u.Scheme != "http") {
+	u, err := url.Parse(c.Socket)
+	switch {
+	case err != nil || (u.Scheme != "unix" && u.Scheme != "http"):
 		return fmt.Errorf("socket %q is not unix:///path (or http://host:port)", c.Socket)
+	case u.Scheme == "http" && !loopback(u.Hostname()):
+		return fmt.Errorf("socket %q is not on a loopback address: whoever reached it would be the admin; use unix:///path, or http://127.0.0.1:port", c.Socket)
 	}
 	if s := c.Send; s != nil {
 		if s.TLS == "" {

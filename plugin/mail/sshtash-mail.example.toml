@@ -12,7 +12,9 @@
 # Relative paths are relative to this file's directory.
 
 # Where sshtash asks: the plugin's endpoint. The socket is made for this
-# daemon's user alone: run sshtash as the same user.
+# daemon's user alone: run sshtash as the same user. http://127.0.0.1:port
+# is taken too, on a loopback address alone: whoever reaches it is the
+# admin.
 socket = "unix:///run/sshtash/mail.sock"
 # Where the mail is kept: raw/ every message taken, sent/ every message
 # sent, as they were, and mail.db what they are of.
