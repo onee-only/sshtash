@@ -12,6 +12,7 @@ import (
 	"github.com/go-git/go-git/v6/plumbing"
 	"github.com/go-git/go-git/v6/plumbing/cache"
 	"github.com/go-git/go-git/v6/plumbing/transport"
+	"github.com/go-git/go-git/v6/storage"
 )
 
 // UploadPack serves one git-upload-pack exchange, the server side of a clone,
@@ -80,13 +81,26 @@ func (r *Repository) ReceivePackChecked(ctx context.Context, in io.Reader, out i
 	defer func() { _ = push.Close() }()
 	err = transport.ReceivePack(ctx, push, io.NopCloser(in), out,
 		&transport.ReceivePackRequest{GitProtocol: gitProtocol})
-	if errors.Is(err, ErrRefused) {
-		// The client was told; refusing a ref is no failure of the push.
-		// (receive-pack returns the first ref's error only: this is it.)
-		err = nil
+	// receive-pack returns the first ref's error alone, which may be the
+	// client's (told to it, and no failure of the push) while a later ref
+	// failed to be written; the storage keeps those, every one.
+	if err == nil || clientError(err) || errors.Is(push.failed, err) {
+		err = push.failed
+	} else {
+		err = errors.Join(err, push.failed)
 	}
 	// Whatever was written, however far the push got.
 	return errors.Join(err, r.kin.reindex())
+}
+
+// clientError reports whether err, a ref's in a push, is the client's: a
+// ref refused, named as none may be, changed meanwhile or not as it says,
+// or to point at what it did not send. The client is told; it is no
+// failure of the server.
+func clientError(err error) bool {
+	return errors.Is(err, ErrRefused) || errors.Is(err, storage.ErrReferenceHasChanged) ||
+		errors.Is(err, transport.ErrUpdateReference) || errors.Is(err, transport.ErrMissingObject) ||
+		errors.Is(err, transport.ErrFunnyRefname)
 }
 
 // pushStorage is a storage of its own to receive a push through. It guards
@@ -114,6 +128,9 @@ type pushStorage struct {
 	reindexed error
 
 	check RefCheck // asked about each ref before it is changed, if not nil
+	// failed is what failed of writing the refs that is no client's (see
+	// clientError).
+	failed error
 	// protectHead refuses deleting the branch HEAD points at, as a push
 	// may not leave a repository without a default branch; a mirror fetch,
 	// following its remote, clears it.
@@ -153,46 +170,54 @@ type refusal struct{ err error }
 func (r refusal) Error() string   { return r.err.Error() }
 func (r refusal) Unwrap() []error { return []error{r.err, ErrRefused} }
 
+// fail is err, of writing a ref, kept if it is no client's.
+func (s *pushStorage) fail(err error) error {
+	if err != nil && !clientError(err) {
+		s.failed = errors.Join(s.failed, err)
+	}
+	return err
+}
+
 // SetReference creates a ref: receive-pack updates through
 // CheckAndSetReference.
 func (s *pushStorage) SetReference(ref *plumbing.Reference) error {
 	if err := s.reindex(); err != nil {
-		return err
+		return s.fail(err)
 	}
 	if err := s.allow(ref.Name(), plumbing.ZeroHash, ref.Hash()); err != nil {
-		return err
+		return s.fail(err)
 	}
-	return s.lockedRefs.SetReference(ref)
+	return s.fail(s.lockedRefs.SetReference(ref))
 }
 
 func (s *pushStorage) CheckAndSetReference(ref, old *plumbing.Reference) error {
 	if err := s.reindex(); err != nil {
-		return err
+		return s.fail(err)
 	}
 	from := plumbing.ZeroHash
 	if old != nil {
 		from = old.Hash()
 	}
 	if err := s.allow(ref.Name(), from, ref.Hash()); err != nil {
-		return err
+		return s.fail(err)
 	}
-	return s.lockedRefs.CheckAndSetReference(ref, old)
+	return s.fail(s.lockedRefs.CheckAndSetReference(ref, old))
 }
 
 func (s *pushStorage) RemoveReference(name plumbing.ReferenceName) error {
 	if err := s.head(name); err != nil {
-		return err
+		return s.fail(err)
 	}
 	if s.check != nil {
 		current, err := s.Reference(name)
 		if err != nil {
-			return err
+			return s.fail(err)
 		}
 		if err := s.allow(name, current.Hash(), plumbing.ZeroHash); err != nil {
-			return err
+			return s.fail(err)
 		}
 	}
-	return s.lockedRefs.RemoveReference(name)
+	return s.fail(s.lockedRefs.RemoveReference(name))
 }
 
 // ErrHeadDeletion is what deleting the branch HEAD points at fails with: a

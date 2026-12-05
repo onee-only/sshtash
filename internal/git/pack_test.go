@@ -367,3 +367,57 @@ func TestReceivePackHeadDeletion(t *testing.T) {
 		t.Errorf("the other branch stayed: %v", err)
 	}
 }
+
+// failingFS is fs, failing to remove what ends with name.
+type failingFS struct {
+	billy.Filesystem
+	name string
+}
+
+var errDisk = errors.New("the disk failed")
+
+func (f failingFS) Chroot(p string) (billy.Filesystem, error) {
+	c, err := f.Filesystem.Chroot(p)
+	if err != nil {
+		return nil, err
+	}
+	return failingFS{c, f.name}, nil
+}
+
+func (f failingFS) Remove(p string) error {
+	if strings.HasSuffix(p, f.name) {
+		return errDisk
+	}
+	return f.Filesystem.Remove(p)
+}
+
+// TestReceivePackFailure checks a ref that could not be written fails the
+// push, though the first ref was the client's to be refused; and a push
+// whose refs are only refused does not fail.
+func TestReceivePackFailure(t *testing.T) {
+	fs := memfs.New()
+	if err := git_util.Tagged(fs, "repo").Err(); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Open(failingFS{fs, "v0.2.0"}, "repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(u RefUpdate) error {
+		if u.Name == "refs/tags/v0.1.0" {
+			return errors.New("tags stay")
+		}
+		return nil
+	}
+	c := startPack(t, func(ctx context.Context, in io.Reader, out io.WriteCloser, proto string) error {
+		return r.ReceivePackChecked(ctx, in, out, proto, check)
+	}, "")
+	refs := advertised(c.lines(t))
+	one, two := refs["refs/tags/v0.1.0"], refs["refs/tags/v0.2.0"]
+	zero := plumbing.ZeroHash.String()
+	c.send(t, one+" "+zero+" refs/tags/v0.1.0\x00report-status", two+" "+zero+" refs/tags/v0.2.0", "")
+	c.lines(t)
+	if err := <-c.done; !errors.Is(err, errDisk) {
+		t.Errorf("ReceivePackChecked = %v, want the disk's failure", err)
+	}
+}

@@ -55,12 +55,25 @@ const (
 	binarySniffLen = 8000
 )
 
-// renameOptions finds renames as git does by default, within renameLimit.
-var renameOptions = &object.DiffTreeOptions{
-	DetectRenames: true,
-	RenameScore:   60,
-	RenameLimit:   renameLimit,
-}
+// renameBytes caps how large the added and deleted blobs may be, all
+// together, for renames to be found by content, which reads them all in
+// memory at once: past it, only exact renames are. A variable, for the
+// tests.
+var renameBytes int64 = 64 << 20
+
+// renameOptions finds renames as git does by default, within renameLimit;
+// exactRenames, only those of a blob the same under a new path.
+var (
+	renameOptions = &object.DiffTreeOptions{
+		DetectRenames: true,
+		RenameScore:   60,
+		RenameLimit:   renameLimit,
+	}
+	exactRenames = &object.DiffTreeOptions{
+		DetectRenames:    true,
+		OnlyExactRenames: true,
+	}
+)
 
 // ChangeStatus is what a commit did to a file.
 type ChangeStatus int
@@ -247,7 +260,10 @@ func (r *Repository) Compare(ctx context.Context, base, head string, mergeBase b
 	if err != nil {
 		return Comparison{}, err
 	}
-	changes, err := object.DiffTreeWithOptions(ctx, fromTree, tree, renameOptions)
+	changes, err := object.DiffTreeWithOptions(ctx, fromTree, tree, &object.DiffTreeOptions{})
+	if err == nil {
+		changes, err = object.DetectRenames(changes, r.renameOptions(changes))
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return Comparison{}, ctx.Err()
@@ -265,6 +281,39 @@ func (r *Repository) Compare(ctx context.Context, base, head string, mergeBase b
 	sort.Slice(cmp.Changes, func(i, j int) bool { return cmp.Changes[i].Path() < cmp.Changes[j].Path() })
 	r.compares.put(key, cmp)
 	return cmp, nil
+}
+
+// renameOptions is how renames are found among changes: by content, unless
+// the blobs added and deleted are over renameBytes, all together, or their
+// sizes cannot be read.
+func (r *Repository) renameOptions(changes object.Changes) *object.DiffTreeOptions {
+	var total int64
+	for _, ch := range changes {
+		action, err := ch.Action()
+		if err != nil {
+			return exactRenames
+		}
+		var e object.ChangeEntry
+		switch action {
+		case merkletrie.Insert:
+			e = ch.To
+		case merkletrie.Delete:
+			e = ch.From
+		default:
+			continue
+		}
+		if !e.TreeEntry.Mode.IsFile() {
+			continue
+		}
+		size, err := r.repo.Storer.EncodedObjectSize(e.TreeEntry.Hash)
+		if err != nil {
+			return exactRenames
+		}
+		if total += size; total > renameBytes {
+			return exactRenames
+		}
+	}
+	return renameOptions
 }
 
 // mergeBase is the commit where b's history and h's meet, or the zero hash

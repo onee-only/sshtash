@@ -345,3 +345,49 @@ func TestCompareCancelled(t *testing.T) {
 		t.Errorf("Compare with a done ctx: %v, want context.Canceled", err)
 	}
 }
+
+// TestRenamesBounded checks renames are found by content while what was
+// added and deleted is small enough to read, and past that only those
+// whose content is the same.
+func TestRenamesBounded(t *testing.T) {
+	var text, edited strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&text, "line %d\n", i)
+		if i == 20 {
+			edited.WriteString("line 20 edited\n")
+			continue
+		}
+		fmt.Fprintf(&edited, "line %d\n", i)
+	}
+	r := openBuilt(t, func(fs billy.Filesystem, rel string) *git_util.Builder {
+		return git_util.NewBareRepo(fs, rel).
+			Write("edited.txt", text.String()).
+			Write("same.txt", "the same, moved\n").
+			Commit("write").
+			Remove("edited.txt").
+			Write("renamed.txt", edited.String()).
+			Move("same.txt", "moved.txt").
+			Commit("move")
+	})
+	list := func() string {
+		r.compares = newLRU[Comparison](comparesCacheSize)
+		changes, err := r.Changes(t.Context(), "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, c := range changes {
+			got = append(got, c.Status.Letter()+" "+c.From+" -> "+c.To)
+		}
+		return strings.Join(got, ", ")
+	}
+	if got, want := list(), "R same.txt -> moved.txt, R edited.txt -> renamed.txt"; got != want {
+		t.Errorf("small: %s, want %s", got, want)
+	}
+	old := renameBytes
+	renameBytes = 100
+	t.Cleanup(func() { renameBytes = old })
+	if got, want := list(), "D edited.txt -> , R same.txt -> moved.txt, A  -> renamed.txt"; got != want {
+		t.Errorf("past renameBytes: %s, want %s", got, want)
+	}
+}
