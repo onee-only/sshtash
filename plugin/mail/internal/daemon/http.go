@@ -401,7 +401,7 @@ func (d *Daemon) postHide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.change(w, asked{repo: req.Repo, num: req.Num, admin: true}, api.Hid, func(tx *bolt.Tx, _ repoRec, t *threadRec) error {
-		from := t.Author.Addr
+		from, verified := t.Author.Addr, t.Verified
 		if req.Message == "" {
 			t.Hidden = req.Hidden
 		} else {
@@ -409,10 +409,13 @@ func (d *Daemon) postHide(w http.ResponseWriter, r *http.Request) {
 			if i < 0 {
 				return fmt.Errorf("%w: no such message", errNotFound)
 			}
-			t.Messages[i].Hidden, from = req.Hidden, t.Messages[i].From.Addr
+			t.Messages[i].Hidden = req.Hidden
+			from, verified = t.Messages[i].From.Addr, t.Messages[i].Verified
 		}
-		if d.conf.isAdmin(from) {
-			return nil // the admin is not blocked
+		if d.conf.isAdmin(from) || !verified {
+			// The admin is not blocked; nor is whoever a message not
+			// verified says it is from, which anyone may say.
+			return nil
 		}
 		s, err := getSender(tx, from)
 		if err != nil {

@@ -440,6 +440,23 @@ func TestRecipients(t *testing.T) {
 			t.Errorf("%s: %+v", addr, r)
 		}
 	}
+
+	// A repository named bounces is mailed as any other; a bounce is to
+	// a token sendMail makes.
+	f.repos(api.Repo{ID: "id-proj", Name: "proj", Public: true}, api.Repo{ID: "id-b", Name: "bounces", Public: true})
+	f.accepts("id-b", api.AcceptsAll)
+	f.deliver(f.mail("A <a@example.org>", "One", "", "x\n"), "bounces@forge.example")
+	for addr, want := range map[string]rcpt{
+		"bounces@forge.example":                          {Repo: "id-b", Name: "bounces"},
+		"bounces+1@forge.example":                        {Repo: "id-b", Name: "bounces", Num: 1},
+		"bounces+0123456789ABCDEF01234567@forge.example": {Bounce: "0123456789abcdef01234567"},
+	} {
+		r, err := f.d.recipient(addr)
+		want.Addr = addr
+		if err != nil || r != want {
+			t.Errorf("%s: %+v, %v; want %+v", addr, r, err, want)
+		}
+	}
 }
 
 // refused gives the daemon raw, to the addresses to, as deliver does, and
@@ -597,6 +614,18 @@ func TestHide(t *testing.T) {
 	f.deliver(f.mail("S <spammer@example.org>", "Sorry", "Message-ID: <s3@example.org>\n", "really\n"), "proj@forge.example")
 	if l := f.list(api.Issue, false); len(l) != 2 {
 		t.Errorf("after unblocking %+v", l)
+	}
+
+	// A message not verified, marked spam, blocks not whom it says it is
+	// from: anyone may say so.
+	f.deliver([]byte("From: Alice <alice@example.org>\r\nSubject: Forged\r\nMessage-ID: <f@x>\r\n\r\nspam\r\n"), "proj@forge.example")
+	num := f.list(api.Issue, true)[0].Num
+	if code := f.call(http.MethodPost, api.PathHide, api.HideRequest{Repo: "id-proj", Num: num, Hidden: api.Spam}, nil); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	f.deliver(f.mail("Alice <alice@example.org>", "Real", "Message-ID: <real@example.org>\n", "hi\n"), "proj@forge.example")
+	if l := f.list(api.Issue, false); len(l) != 3 || l[0].Title != "Real" {
+		t.Errorf("Alice blocked by a forgery: %+v", l)
 	}
 }
 

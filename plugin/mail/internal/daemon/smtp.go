@@ -6,6 +6,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net"
@@ -137,8 +138,8 @@ func (d *Daemon) recipient(to string) (rcpt, error) {
 		return rcpt{}, errNoRelay
 	}
 	parts := strings.Split(local, "+")
-	if strings.EqualFold(parts[0], "bounces") && len(parts) == 2 {
-		return rcpt{Addr: to, Bounce: parts[1]}, nil
+	if strings.EqualFold(parts[0], "bounces") && len(parts) == 2 && isToken(parts[1]) {
+		return rcpt{Addr: to, Bounce: strings.ToLower(parts[1])}, nil
 	}
 	r := rcpt{Addr: to, Name: parts[0]}
 	for _, p := range parts[1:] {
@@ -177,6 +178,17 @@ func (d *Daemon) recipient(to string) (rcpt, error) {
 		return rcpt{}, errTemp
 	}
 	return r, err
+}
+
+// isToken reports whether s is a token sendMail makes: 12 bytes in hex.
+// What is not is no bounce: a repository named bounces may be mailed at
+// bounces+<n>, as any other.
+func isToken(s string) bool {
+	if len(s) != 24 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
 }
 
 // limitListener is l, taking at most max connections from one source at
