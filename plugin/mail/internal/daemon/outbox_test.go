@@ -4,12 +4,14 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -20,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/emersion/go-msgauth/dkim"
 	"github.com/emersion/go-smtp"
 	bolt "go.etcd.io/bbolt"
 )
@@ -335,3 +338,42 @@ func TestRefusedCounts(t *testing.T) {
 		})
 	}
 }
+
+// TestSignOversigns checks a field put over one signed, or in where the
+// mail had none, breaks the signature, and one not signed does not.
+func TestSignOversigns(t *testing.T) {
+	f := newFixture(t, nil)
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.d.signer, f.d.conf.Send.DKIM = key, &DKIM{Selector: "s"}
+	record := "v=DKIM1; k=ed25519; p=" + base64.StdEncoding.EncodeToString(pub)
+	raw := "From: proj <proj+1@forge.example>\r\nReply-To: <proj+1@forge.example>\r\nTo: <alice@example.org>\r\n" +
+		"Subject: Re: Crash\r\nDate: Sat, 05 Dec 2026 10:00:00 +0000\r\nMessage-ID: <n1@forge.example>\r\n" +
+		"MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nIt is fixed.\r\n"
+	out, err := f.d.sign([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifies := func(raw []byte) bool {
+		vs, err := dkim.VerifyWithOptions(bytes.NewReader(raw), &dkim.VerifyOptions{
+			LookupTXT: func(domain string) ([]string, error) {
+				if domain != "s._domainkey.forge.example" {
+					return nil, errors.New("no such record")
+				}
+				return []string{record}, nil
+			},
+		})
+		return err == nil && len(vs) == 1 && vs[0].Err == nil
+	}
+	if !verifies(out) || !verifies(append([]byte("X-Other: ok\r\n"), out...)) {
+		t.Fatal("the signature does not verify, or a field not signed broke it")
+	}
+	for _, k := range []string{"From", "Sender", "Reply-To", "To", "Cc", "Subject", "Date", "Message-ID", "In-Reply-To", "References", "Content-Type"} {
+		if verifies(append([]byte(k+": <mallory@example.net>\r\n"), out...)) {
+			t.Errorf("%s put over the mail's: still verifies", k)
+		}
+	}
+}
+

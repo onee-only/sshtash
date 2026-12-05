@@ -242,6 +242,18 @@ func loadSigner(path string) (crypto.Signer, error) {
 	return nil, errors.New(path + ": not a PKCS#8 or PKCS#1 private key")
 }
 
+// signedFields are the fields a signature is of, each listed twice: once
+// more than a mail has them, so that one put over it breaks the signature
+// (RFC 6376, 8.15), as one put in where the mail had none does. Not
+// List-Unsubscribe, which sendMail puts on after signing.
+var signedFields = func() []string {
+	k := []string{
+		"From", "Sender", "Reply-To", "To", "Cc", "Subject", "Date", "Message-ID", "In-Reply-To", "References",
+		"List-Id", "List-Post", "Auto-Submitted", "MIME-Version", "Content-Type", "Content-Transfer-Encoding",
+	}
+	return append(k, k...)
+}()
+
 // sign signs raw with DKIM, if the daemon is to.
 func (d *Daemon) sign(raw []byte) ([]byte, error) {
 	if d.signer == nil {
@@ -251,7 +263,7 @@ func (d *Daemon) sign(raw []byte) ([]byte, error) {
 	err := dkim.Sign(&b, bytes.NewReader(raw), &dkim.SignOptions{
 		Domain: d.conf.Domain, Selector: d.conf.Send.DKIM.Selector, Signer: d.signer,
 		HeaderCanonicalization: dkim.CanonicalizationRelaxed, BodyCanonicalization: dkim.CanonicalizationRelaxed,
-		HeaderKeys: []string{"From", "To", "Subject", "Date", "Message-ID", "In-Reply-To", "References", "List-Id"},
+		HeaderKeys: signedFields,
 	})
 	return b.Bytes(), err
 }
