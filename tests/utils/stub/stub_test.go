@@ -11,6 +11,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/metadata/storetest"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
@@ -173,4 +174,10 @@ func TestMemStoreFoldsCase(t *testing.T) {
 func replace(ctx context.Context, s metadata.Store, name string, r metadata.Repo) error {
 	_, err := s.Modify(ctx, name, func(metadata.Repo) (metadata.Repo, error) { return r, nil })
 	return err
+}
+
+// TestMemStore checks the stub's store keeps the Store contract, as
+// BoltStore does.
+func TestMemStore(t *testing.T) {
+	storetest.Run(t, func(*testing.T) metadata.Store { return newMemStore() })
 }

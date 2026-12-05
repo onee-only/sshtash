@@ -8,6 +8,8 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
+
+	"github.com/onee-only/sshtash/tests/utils/require"
 )
 
 // TestNotices checks the notices are Go's, then those of the modules the
@@ -73,9 +75,7 @@ func TestVersion(t *testing.T) {
 // with, with every plugin and on the systems it is built for, has its
 // notice kept, and the standard library has.
 func TestCredited(t *testing.T) {
-	if _, err := exec.LookPath("go"); err != nil {
-		t.Skip("no go to list the modules with")
-	}
+	require.Binaries(t, "go")
 	texts := credits()
 	if strings.TrimSpace(texts[std]) == "" {
 		t.Error("no notice of the standard library")

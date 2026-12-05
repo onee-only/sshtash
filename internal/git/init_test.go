@@ -16,6 +16,8 @@ import (
 	"github.com/go-git/go-billy/v6/memfs"
 	"github.com/go-git/go-billy/v6/osfs"
 	"github.com/go-git/go-billy/v6/util"
+
+	"github.com/onee-only/sshtash/tests/utils/require"
 )
 
 // TestInit checks that Init makes an empty bare repository Open reads, with
@@ -114,12 +116,7 @@ func TestInitFailsClean(t *testing.T) {
 // TestInitIsGit checks that git itself takes what Init makes on disk for a
 // bare repository on the default branch.
 func TestInitIsGit(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		if os.Getenv("SSHTASH_REQUIRE_GIT") != "" {
-			t.Fatal("git is required but not installed")
-		}
-		t.Skip("git is not installed")
-	}
+	require.Binaries(t, "git")
 	root := t.TempDir()
 	if err := Init(osfs.New(root, osfs.WithBoundOS()), "new.git"); err != nil {
 		t.Fatalf("Init: %v", err)
@@ -130,7 +127,7 @@ func TestInitIsGit(t *testing.T) {
 		"symbolic-ref HEAD":              "refs/heads/" + DefaultBranch,
 	} {
 		cmd := exec.Command("git", append([]string{"--git-dir", gitDir}, strings.Fields(args)...)...)
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "HOME="+root)
+		cmd.Env = append(require.GitEnv(), "GIT_CONFIG_NOSYSTEM=1", "HOME="+root)
 		out, err := cmd.CombinedOutput()
 		if got := strings.TrimSpace(string(out)); err != nil || got != want {
 			t.Errorf("git %s = %q, %v; want %q", args, got, err, want)

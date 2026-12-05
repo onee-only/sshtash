@@ -120,9 +120,12 @@ func TestIdleNoticeOwnSession(t *testing.T) {
 	used.waitFor(t, shows("Your TTY:"))
 
 	done := make(chan error, 1)
-	go func() { done <- waitEnd(t, idle) }()
+	go func() { done <- idle.Wait() }() // not t's: no Fatal off its goroutine
+	deadline := time.After(10 * time.Second)
 	for {
 		select {
+		case <-deadline:
+			t.Fatal("the idle session did not end")
 		case err := <-done:
 			if err != nil {
 				t.Errorf("the idle session ended with %v, want a clean exit", err)

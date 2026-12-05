@@ -8,14 +8,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/onee-only/sshtash/tests/utils/require"
 )
 
 // TestNoScreen checks sshtash-mail is built with nothing of the screen,
 // which it has none of: it imports plugin/api, not plugin or plugin/tui.
 func TestNoScreen(t *testing.T) {
-	if _, err := exec.LookPath("go"); err != nil {
-		t.Skip("no go to list the packages with")
-	}
+	require.Binaries(t, "go")
 	cmd := exec.Command("go", "list", "-deps", "-tags", "plugin_all", ".")
 	cmd.Env = append(cmd.Environ(), "GOFLAGS=")
 	out, err := cmd.Output()

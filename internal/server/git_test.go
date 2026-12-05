@@ -30,15 +30,11 @@ import (
 	"github.com/onee-only/sshtash/plugin"
 	"github.com/onee-only/sshtash/plugin/api"
 	"github.com/onee-only/sshtash/plugin/tui"
+	"github.com/onee-only/sshtash/tests/utils/require"
 )
 
-// requireGit is the environment variable that makes a missing git or ssh
-// fail the tests that run them, rather than skip them: set it to 1 where
-// they must run, so that they cannot pass by not running.
-const requireGit = "SSHTASH_REQUIRE_GIT"
-
 // gitClient runs the git and ssh binaries against a fixture server, skipping
-// the test when either is missing (failing it if requireGit is set). It
+// the test when either is missing (failing it if require.Env is set). It
 // authenticates with a key of its own, as ssh in batch mode cannot without
 // one: anonymously, unless the server takes the key for the admin's.
 type gitClient struct {
@@ -55,14 +51,7 @@ func newGitClient(t *testing.T, f *fixture) *gitClient {
 // newGitClientWith is a gitClient authenticating with key.
 func newGitClientWith(t *testing.T, f *fixture, key clientKey) *gitClient {
 	t.Helper()
-	for _, bin := range []string{"git", "ssh"} {
-		if _, err := exec.LookPath(bin); err != nil {
-			if os.Getenv(requireGit) == "1" {
-				t.Fatalf("%s not installed, and %s=1", bin, requireGit)
-			}
-			t.Skipf("%s not installed (set %s=1 to fail instead)", bin, requireGit)
-		}
-	}
+	require.Binaries(t, "git", "ssh")
 	_, port, err := net.SplitHostPort(f.addr)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +60,7 @@ func newGitClientWith(t *testing.T, f *fixture, key clientKey) *gitClient {
 	sshCmd := "ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=no" +
 		" -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR" +
 		" -o IdentitiesOnly=yes -i " + key.path + " -p " + port
-	env := append(os.Environ(),
+	env := append(require.GitEnv(),
 		"GIT_SSH_COMMAND="+sshCmd,
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_CONFIG_GLOBAL=/dev/null",

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/tests/utils/require"
 )
 
 func TestParse(t *testing.T) {
@@ -65,9 +66,10 @@ func TestArgsReadBack(t *testing.T) {
 // TestCommand checks the command for a Target, run by a POSIX shell, gives
 // ssh the words that, joined and split as the server does, read back as it.
 func TestCommand(t *testing.T) {
+	require.Binaries(t, "sh")
 	sh, err := exec.LookPath("sh")
 	if err != nil {
-		t.Skip("no sh")
+		t.Fatal(err)
 	}
 	cases := []struct {
 		host string

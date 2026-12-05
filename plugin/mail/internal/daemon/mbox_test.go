@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
+	"github.com/onee-only/sshtash/tests/utils/require"
 )
 
 // mbox asks the daemon for thread num as an mbox: its answer's status and
@@ -93,18 +94,13 @@ func TestMbox(t *testing.T) {
 // checks the commits it makes have the messages want.
 func gitAm(t *testing.T, mbox string, want []string) {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		if os.Getenv("SSHTASH_REQUIRE_GIT") != "" {
-			t.Fatal("git is required")
-		}
-		t.Skip("no git")
-	}
+	require.Binaries(t, "git")
 	dir := t.TempDir()
 	run := func(stdin string, args ...string) string {
 		t.Helper()
 		cmd := exec.Command("git", args...)
 		cmd.Dir, cmd.Stdin = dir, strings.NewReader(stdin)
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		cmd.Env = append(require.GitEnv(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.org", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.org")
 		out, err := cmd.CombinedOutput()
 		if err != nil {

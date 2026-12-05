@@ -5,6 +5,7 @@ package stub
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"sync"
 	"time"
@@ -18,12 +19,15 @@ import (
 type memStore struct {
 	mu    sync.RWMutex
 	repos map[string]metadata.Repo
+	// byPath is the name of the repository at each path: the one written
+	// there last, as BoltStore's index has it.
+	byPath map[string]string
 }
 
 var _ metadata.Store = (*memStore)(nil)
 
 func newMemStore() *memStore {
-	return &memStore{repos: make(map[string]metadata.Repo)}
+	return &memStore{repos: make(map[string]metadata.Repo), byPath: make(map[string]string)}
 }
 
 func (m *memStore) List(ctx context.Context, opts metadata.ListOptions) ([]metadata.Repo, error) {
@@ -102,10 +106,8 @@ func (m *memStore) GetByPath(ctx context.Context, path string) (metadata.Repo, e
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	for _, r := range m.repos {
-		if r.Path == path {
-			return r, nil
-		}
+	if name, ok := m.byPath[path]; ok {
+		return m.repos[name], nil
 	}
 	return metadata.Repo{}, metadata.ErrNotFound
 }
@@ -145,14 +147,36 @@ func (m *memStore) taken(name, but string) bool {
 	return false
 }
 
+// errNoName refuses a repository with no name, as BoltStore does.
+var errNoName = errors.New("stub: repository name is required")
+
 func (m *memStore) Create(_ context.Context, repo metadata.Repo) error {
+	if repo.Name == "" {
+		return errNoName
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.taken(repo.Name, "") {
 		return metadata.ErrExists
 	}
-	m.repos[repo.Name] = repo
+	m.put(repo)
 	return nil
+}
+
+// put keeps repo, and indexes it by its path.
+func (m *memStore) put(repo metadata.Repo) {
+	m.repos[repo.Name] = repo
+	if repo.Path != "" {
+		m.byPath[repo.Path] = repo.Name
+	}
+}
+
+// remove forgets r: its path too, unless another was written there since.
+func (m *memStore) remove(r metadata.Repo) {
+	delete(m.repos, r.Name)
+	if m.byPath[r.Path] == r.Name {
+		delete(m.byPath, r.Path)
+	}
 }
 
 func (m *memStore) Modify(_ context.Context, name string, change func(metadata.Repo) (metadata.Repo, error)) (metadata.Repo, error) {
@@ -166,11 +190,14 @@ func (m *memStore) Modify(_ context.Context, name string, change func(metadata.R
 	if err != nil {
 		return metadata.Repo{}, err
 	}
+	if repo.Name == "" {
+		return metadata.Repo{}, errNoName
+	}
 	if repo.Name != prev.Name && m.taken(repo.Name, prev.Name) {
 		return metadata.Repo{}, metadata.ErrExists
 	}
-	delete(m.repos, prev.Name)
-	m.repos[repo.Name] = repo
+	m.remove(prev)
+	m.put(repo)
 	return repo, nil
 }
 
@@ -184,6 +211,6 @@ func (m *memStore) Delete(_ context.Context, name, path string) error {
 	if path != "" && r.Path != path {
 		return metadata.ErrNotFound
 	}
-	delete(m.repos, r.Name)
+	m.remove(r)
 	return nil
 }

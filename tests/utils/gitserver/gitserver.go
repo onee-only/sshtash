@@ -21,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/go-git/go-billy/v6"
 	"github.com/go-git/go-billy/v6/memfs"
@@ -105,7 +106,9 @@ func (s *Server) HTTPS(t testing.TB, user, password string) (repoURL string, ca 
 }
 
 // SSH serves the repository over ssh, to client alone, with a host key of
-// its own, until the test ends; it returns its address, host:port.
+// its own, until the test ends; it returns its address, host:port. As the
+// test ends, the connections still open are closed, and what they run
+// stopped.
 func (s *Server) SSH(t testing.TB, client gossh.PublicKey) string {
 	t.Helper()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -127,8 +130,28 @@ func (s *Server) SSH(t testing.TB, client gossh.PublicKey) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var wg sync.WaitGroup
-	t.Cleanup(func() { _ = l.Close(); wg.Wait() })
+	ctx, cancel := context.WithCancel(context.Background())
+	var (
+		wg    sync.WaitGroup
+		mu    sync.Mutex
+		conns = map[net.Conn]struct{}{}
+	)
+	t.Cleanup(func() {
+		cancel()
+		_ = l.Close()
+		mu.Lock()
+		for c := range conns {
+			_ = c.Close()
+		}
+		mu.Unlock()
+		done := make(chan struct{})
+		go func() { wg.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("gitserver: connections still served after they were closed")
+		}
+	})
 	b := s.backend()
 	wg.Go(func() {
 		for {
@@ -136,14 +159,22 @@ func (s *Server) SSH(t testing.TB, client gossh.PublicKey) string {
 			if err != nil {
 				return
 			}
-			wg.Go(func() { serveSSH(c, conf, b) })
+			mu.Lock()
+			conns[c] = struct{}{}
+			mu.Unlock()
+			wg.Go(func() {
+				serveSSH(ctx, c, conf, b)
+				mu.Lock()
+				delete(conns, c)
+				mu.Unlock()
+			})
 		}
 	})
 	return l.Addr().String()
 }
 
-// serveSSH serves the git commands of the connection c.
-func serveSSH(c net.Conn, conf *gossh.ServerConfig, b *backend.Backend) {
+// serveSSH serves the git commands of the connection c, in ctx.
+func serveSSH(ctx context.Context, c net.Conn, conf *gossh.ServerConfig, b *backend.Backend) {
 	defer func() { _ = c.Close() }()
 	sc, chans, reqs, err := gossh.NewServerConn(c, conf)
 	if err != nil {
@@ -158,11 +189,11 @@ func serveSSH(c net.Conn, conf *gossh.ServerConfig, b *backend.Backend) {
 		if err != nil {
 			return
 		}
-		wg.Go(func() { serveChannel(ch, reqs, b) })
+		wg.Go(func() { serveChannel(ctx, ch, reqs, b) })
 	}
 }
 
-func serveChannel(ch gossh.Channel, reqs <-chan *gossh.Request, b *backend.Backend) {
+func serveChannel(ctx context.Context, ch gossh.Channel, reqs <-chan *gossh.Request, b *backend.Backend) {
 	defer func() { _ = ch.Close() }()
 	for req := range reqs {
 		if req.Type != "exec" || len(req.Payload) < 4 {
@@ -171,7 +202,7 @@ func serveChannel(ch gossh.Channel, reqs <-chan *gossh.Request, b *backend.Backe
 		}
 		_ = req.Reply(true, nil)
 		svc, path, _ := strings.Cut(string(req.Payload[4:]), " ")
-		err := b.Serve(context.Background(), io.NopCloser(ch), nopCloser{ch}, &backend.Request{
+		err := b.Serve(ctx, io.NopCloser(ch), nopCloser{ch}, &backend.Request{
 			URL: &url.URL{Path: strings.Trim(path, "'")}, Service: svc,
 		})
 		status := make([]byte, 4)

@@ -146,7 +146,20 @@ func serve(t *testing.T, opts Options) *fixture {
 	}
 	go func() { _ = srv.Serve(l) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	return &fixture{srv: srv, addr: l.Addr().String()}
+	f := &fixture{srv: srv, addr: l.Addr().String()}
+	// Serving, once a client gets in: a Shutdown or Close before Serve has
+	// begun races with it in the ssh package.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		c, err := f.dial()
+		if err == nil {
+			_ = c.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the server does not serve: %v", err)
+		}
+	}
+	return f
 }
 
 // anonymous is how a client without a key authenticates: by
@@ -577,24 +590,34 @@ func TestStopWaitsForGit(t *testing.T) {
 		},
 		"Close": (*Server).Close,
 	} {
-		f := start(t)
-		end, _ := f.srv.git.running.Start() // as a command still recording its push
-		stopped := make(chan struct{})
-		go func() { _ = stop(f.srv); close(stopped) }()
-		select {
-		case <-stopped:
-			t.Errorf("%s returned with a command running", name)
-		case <-time.After(200 * time.Millisecond):
-		}
-		if _, ok := f.srv.git.running.Start(); ok {
-			t.Errorf("a command started as %s waited", name)
-		}
-		end()
-		select {
-		case <-stopped:
-		case <-time.After(5 * time.Second):
-			t.Errorf("%s did not return once the command was done", name)
-		}
+		t.Run(name, func(t *testing.T) {
+			f := start(t)
+			end, _ := f.srv.git.running.Start() // as a command still recording its push
+			stopped := make(chan struct{})
+			go func() { _ = stop(f.srv); close(stopped) }()
+			// Stopping, once no command may start: it waits then.
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+				started, ok := f.srv.git.running.Start()
+				if !ok {
+					break
+				}
+				started()
+				if time.Now().After(deadline) {
+					t.Fatalf("a command may start as %s waits", name)
+				}
+			}
+			select {
+			case <-stopped:
+				t.Errorf("%s returned with a command running", name)
+			case <-time.After(50 * time.Millisecond):
+			}
+			end()
+			select {
+			case <-stopped:
+			case <-time.After(5 * time.Second):
+				t.Errorf("%s did not return once the command was done", name)
+			}
+		})
 	}
 }
 
