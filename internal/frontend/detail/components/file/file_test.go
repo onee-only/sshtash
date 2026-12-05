@@ -433,6 +433,37 @@ func TestMarkdownRendersInBackground(t *testing.T) {
 	}
 }
 
+// TestRendersOneAtATimeAcrossRevisions checks the render under way holds
+// up the next one even as the file is loaded at another revision, and the
+// one for that revision runs once it is done.
+func TestRendersOneAtATimeAcrossRevisions(t *testing.T) {
+	r, commits := repo(t, func(fs billy.Filesystem, rel string) *git_util.Builder {
+		return git_util.NewBareRepo(fs, rel).Write("a.md", "*one*\n").Commit("one").Write("a.md", "*two*\n").Commit("two")
+	})
+	h := newHost(t, r).show("a.md", commits[0].Hash) // "two"
+	h, first := h.Update(drive.Key("r"))
+	if first == nil {
+		t.Fatal("r started no render")
+	}
+	// The screen pins another revision while it runs.
+	h.m = h.m.Unload()
+	var load tea.Cmd
+	h.m, load = h.m.Load(r, commits[1].Hash)
+	var work tea.Cmd
+	h.m, _ = h.m.Update(load())
+	h.m, work = h.m.Work()
+	for _, msg := range drive.Replies(work) { // a second render's, if it ran
+		h.m, _ = h.m.Update(msg)
+	}
+	if !strings.Contains(view(h), "Rendering…") {
+		t.Fatalf("a second render ran beside the first:\n%s", view(h))
+	}
+	h = drive.Run(h, first) // dropped: the one for this revision runs
+	if v := view(h); strings.Contains(v, "Rendering…") || strings.Contains(v, "*one*") || !strings.Contains(v, "one") {
+		t.Errorf("not rendered at the revision shown:\n%s", v)
+	}
+}
+
 // countingHighlighter counts the highlights asked for and paints with
 // paint.
 type countingHighlighter struct {

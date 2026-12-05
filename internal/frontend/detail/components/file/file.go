@@ -165,6 +165,11 @@ type Model struct {
 	painting key
 	blameJob job.Job
 	blaming  string
+	// The Markdown render in flight, and its job: not the content's, so
+	// that dropping the content (Unload) does not forget it. It cannot be
+	// stopped, and the next is not started until it is done.
+	mdDoing key
+	mdJob   job.Job
 }
 
 // content is a file as loaded at one revision, with what is made from it in
@@ -184,8 +189,6 @@ type content struct {
 	color   key      // what colored was painted for (also set when painting failed)
 	md      string   // the rendered Markdown, for mdKey
 	mdKey   key      // what md was rendered at
-	mdDoing key      // the render in flight
-	mdJob   job.Job  // its job
 
 	hunks    []git.BlameHunk // the blame, once blamed
 	blamed   bool            // the blame has arrived (hunks or blameErr)
