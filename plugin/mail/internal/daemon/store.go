@@ -101,6 +101,10 @@ type msgRef struct {
 	Hidden    api.Hidden      `json:"hidden,omitempty"`
 	Version   int             `json:"version,omitempty"`
 	Index     int             `json:"index,omitempty"`
+	// Digest is the SHA-256 of the message as it came, without what the
+	// daemon put over it: another with its Message-ID and this is it,
+	// sent again. "" for one kept before it was kept.
+	Digest string `json:"digest,omitempty"`
 }
 
 // versionRec is a version of a series: its cover letter's hash, and its

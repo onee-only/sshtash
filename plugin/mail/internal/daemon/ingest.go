@@ -6,6 +6,8 @@ package daemon
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -72,22 +74,30 @@ const (
 // threads of the repositories it is to, mailing and telling of it as it
 // should.
 func (d *Daemon) ingest(ctx context.Context, env envelope, raw []byte) error {
-	m, perr := message.Parse(raw)
-	var a auth
-	if perr == nil {
-		a = check(ctx, d.resolver, raw, m, env.IP, env.Helo, env.MailFrom)
-		taken, refused, err := d.taken(env.Rcpts, m, a)
-		if err != nil {
-			return err
-		}
-		if len(taken) == 0 {
-			d.log.Info("Refused a message", "from", env.MailFrom, "why", refused[0])
-			return &smtp.SMTPError{Code: 550, EnhancedCode: smtp.EnhancedCode{5, 7, 1}, Message: refused[0]}
-		}
-		if len(refused) > 0 {
-			d.log.Info("Refused a message for some of its recipients", "from", env.MailFrom, "why", strings.Join(refused, "; "))
-		}
-		env.Rcpts = taken
+	m, err := message.Parse(raw)
+	if err != nil {
+		// Unread, it could be taken by no repository: nor be any's.
+		d.log.Info("Refused a message that could not be read", "from", env.MailFrom, "error", err)
+		return errUnread
+	}
+	a := check(ctx, d.resolver, raw, m, env.IP, env.Helo, env.MailFrom)
+	taken, refused, err := d.taken(env.Rcpts, m, a)
+	if err != nil {
+		return err
+	}
+	if len(taken) == 0 {
+		d.log.Info("Refused a message", "from", env.MailFrom, "why", refused[0])
+		return &smtp.SMTPError{Code: 550, EnhancedCode: smtp.EnhancedCode{5, 7, 1}, Message: refused[0]}
+	}
+	if len(refused) > 0 {
+		d.log.Info("Refused a message for some of its recipients", "from", env.MailFrom, "why", strings.Join(refused, "; "))
+	}
+	env.Rcpts = taken
+
+	sum := sha256.Sum256(raw)
+	digest := hex.EncodeToString(sum[:])
+	if again, err := d.sentAgain(env.Rcpts, m, digest); err != nil || again {
+		return err // had already, every recipient: not kept again
 	}
 	received := d.now()
 	trace := fmt.Sprintf("Received: from %s (%s) by %s (sshtash-mail) with %s; %s\r\nAuthentication-Results: %s\r\n",
@@ -99,10 +109,6 @@ func (d *Daemon) ingest(ctx context.Context, env envelope, raw []byte) error {
 		return fmt.Errorf("could not keep the message: %w", err)
 	}
 	log := d.log.With("message", hash[:12], "from", env.MailFrom)
-	if perr != nil {
-		log.Warn("Kept a message that could not be read", "error", perr)
-		return nil
-	}
 	for _, r := range env.Rcpts {
 		if r.Bounce != "" {
 			d.bounced(r.Bounce, m)
@@ -116,7 +122,7 @@ func (d *Daemon) ingest(ctx context.Context, env envelope, raw []byte) error {
 			if r.Bounce != "" {
 				continue
 			}
-			ev, err := d.file(tx, r, m, a, hash, received)
+			ev, err := d.file(tx, r, m, a, hash, digest, received)
 			if err != nil {
 				return err
 			}
@@ -135,6 +141,52 @@ func (d *Daemon) ingest(ctx context.Context, env envelope, raw []byte) error {
 	}
 	d.wakeOutbox()
 	return nil
+}
+
+// errUnread refuses a message that could not be read.
+var errUnread = &smtp.SMTPError{Code: 550, EnhancedCode: smtp.EnhancedCode{5, 6, 0}, Message: "The message could not be read"}
+
+// sentAgain reports whether every recipient but a bounce's has had m, the
+// message of digest, already.
+func (d *Daemon) sentAgain(rcpts []rcpt, m *message.Message, digest string) (bool, error) {
+	again := false
+	err := d.store.db.View(func(tx *bolt.Tx) error {
+		for _, r := range rcpts {
+			if r.Bounce != "" || r.Unsubscribe {
+				return nil
+			}
+			ok, err := sentAgain(tx, r.Repo, m.MessageID, digest)
+			if err != nil || !ok {
+				return err
+			}
+		}
+		again = true
+		return nil
+	})
+	return again && len(rcpts) > 0, err
+}
+
+// sentAgain reports whether the repository repo has had the message of
+// digest, Message-ID id, already: a message of that Message-ID that is it,
+// or is one kept before its digest was; or one known by the digest.
+func sentAgain(tx *bolt.Tx, repo, id, digest string) (bool, error) {
+	if threadOf(tx, repo, "sha256:"+digest) != 0 {
+		return true, nil
+	}
+	num := threadOf(tx, repo, id)
+	if id == "" || num == 0 {
+		return false, nil
+	}
+	t, ok, err := getThread(tx, repo, num)
+	if err != nil || !ok {
+		return false, err
+	}
+	for _, ref := range t.Messages {
+		if ref.MessageID == id {
+			return ref.Digest == "" || ref.Digest == digest, nil
+		}
+	}
+	return false, nil
 }
 
 func ipString(ip net.IP) string {
@@ -206,7 +258,7 @@ func refuses(tx *bolt.Tx, r rcpt, m *message.Message, admin, verified bool) (str
 	return repo.Name + " takes no new issues or patches by mail", nil
 }
 
-func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash string, received time.Time) (*api.Event, error) {
+func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash, digest string, received time.Time) (*api.Event, error) {
 	repo, ok, err := getRepo(tx, r.Repo)
 	if err != nil || !ok || repo.Gone || !repo.Public {
 		return nil, err // made private, or gone, since the RCPT
@@ -215,11 +267,14 @@ func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash stri
 		return nil, d.unsubscribe(tx, r, m, a)
 	}
 	id := m.MessageID
-	if id == "" {
-		id = "sha256:" + hash
-	}
-	if threadOf(tx, r.Repo, id) != 0 {
+	switch again, err := sentAgain(tx, r.Repo, id, digest); {
+	case err != nil:
+		return nil, err
+	case again:
 		return nil, nil // had already: sent again
+	case id == "" || threadOf(tx, r.Repo, id) != 0:
+		// Another's Message-ID, or none: it is known by what it is.
+		id = "sha256:" + digest
 	}
 	admin := a.Verified && d.conf.isAdmin(m.From.Addr)
 	sender, err := getSender(tx, m.From.Addr)
@@ -240,7 +295,7 @@ func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash stri
 
 	ref := msgRef{
 		Hash: hash, MessageID: id, Kind: api.Comment, From: m.From, Date: m.Date, Received: received,
-		Subject: m.Subject, Verified: a.Verified, Admin: admin, Hidden: hidden,
+		Subject: m.Subject, Verified: a.Verified, Admin: admin, Hidden: hidden, Digest: digest,
 	}
 	if ref.Date.IsZero() {
 		ref.Date = received

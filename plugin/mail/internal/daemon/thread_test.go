@@ -140,3 +140,46 @@ func TestThreadLarge(t *testing.T) {
 	}
 }
 
+// TestUnread checks a message that cannot be read is refused, and kept
+// nowhere: it could not be checked against what its repository takes.
+func TestUnread(t *testing.T) {
+	f := newFixture(t, nil)
+	unread := []byte("From: x@elsewhere.example\r\nnot a header at all\r\nSubject: x\r\n\r\nx\r\n")
+	for _, a := range []api.Accepts{api.AcceptsAll, api.AcceptsNone} {
+		f.accepts("id-proj", a)
+		if se := f.refused(unread, "proj@forge.example"); se == nil || se != errUnread {
+			t.Errorf("taking %s, refused with %v", a, se)
+		}
+	}
+	if n := f.kept(); n != 0 {
+		t.Errorf("kept %d", n)
+	}
+}
+
+// TestSentAgain checks a message sent again is filed once and kept once;
+// and another with its Message-ID, sent first, does not have it dropped.
+func TestSentAgain(t *testing.T) {
+	f := newFixture(t, nil)
+	issue := f.mail("Alice <alice@example.org>", "Crash", "Message-ID: <a@example.org>\n", "It crashes.\n")
+	f.deliver(issue, "proj@forge.example")
+	f.deliver(issue, "proj@forge.example")
+	if th, _ := f.thread(true); len(th.Messages) != 1 || f.kept() != 1 {
+		t.Errorf("sent again: %d messages, %d kept", len(th.Messages), f.kept())
+	}
+
+	// Mallory knows the Message-ID Bob's reply will have, and sends hers
+	// with it first.
+	reply := func(from, body string) []byte {
+		return f.mail(from, "Re: Crash", "Message-ID: <b@example.org>\nIn-Reply-To: <a@example.org>\n", body)
+	}
+	f.deliver(reply("Mallory <mallory@elsewhere.example>", "Ignore this.\n"), "proj@forge.example")
+	f.deliver(reply("Bob <bob@example.org>", "Me too.\n"), "proj@forge.example")
+	th, _ := f.thread(true)
+	var texts []string
+	for _, m := range th.Messages {
+		texts = append(texts, strings.TrimSpace(m.Text))
+	}
+	if len(texts) != 3 || texts[2] != "Me too." || !th.Messages[2].Verified {
+		t.Errorf("Bob's reply, its Message-ID taken: %q", texts)
+	}
+}
