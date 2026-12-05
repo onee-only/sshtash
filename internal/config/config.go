@@ -117,8 +117,8 @@ type Server struct {
 // "sshtash local".
 type Storage struct {
 	// Data is the directory the catalog (sshtash.db) and the repositories
-	// (repos/) are kept in. Empty, fixture repositories are served from
-	// memory, and every change is lost on exit.
+	// (repos/) are kept in, created if missing. It is needed: set here or
+	// by --data.
 	Data string `toml:"data"`
 }
 
@@ -297,8 +297,8 @@ func (c Config) Validate() error {
 }
 
 // HostKeyPath is the server's private key: Server.HostKey, or else
-// host_ed25519 in the data directory, or, without one, .ssh/id_ed25519
-// where sshtash runs.
+// host_ed25519 in the data directory. With neither it is "": nothing where
+// sshtash runs is taken for the key.
 func (c Config) HostKeyPath() string {
 	switch {
 	case c.Server.HostKey != "":
@@ -306,7 +306,7 @@ func (c Config) HostKeyPath() string {
 	case c.Storage.Data != "":
 		return filepath.Join(c.Storage.Data, "host_ed25519")
 	}
-	return filepath.Join(".ssh", "id_ed25519")
+	return ""
 }
 
 // ListensEverywhere reports whether the server listens on every address

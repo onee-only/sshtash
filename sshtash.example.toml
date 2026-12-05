@@ -1,6 +1,7 @@
 # sshtash configuration. Run with: sshtash serve --config sshtash.toml
-# (or SSHTASH_CONFIG=sshtash.toml). Every key is optional; the values below
-# are the defaults. Flags given on the command line override the file.
+# (or SSHTASH_CONFIG=sshtash.toml). Every key is optional but [storage]
+# data, which is needed here or by --data; the values below are the
+# defaults. Flags given on the command line override the file.
 # Relative paths are relative to this file's directory.
 
 # Where the source of the sshtash you run is, shown on its first screen.
@@ -14,8 +15,7 @@ host = "localhost"
 port = 23234
 
 # The server's private key, created there if missing. Left out, it is
-# host_ed25519 in the data directory below, or, without one, .ssh/id_ed25519
-# where sshtash runs.
+# host_ed25519 in the data directory below.
 # host_key = "keys/host_ed25519"
 
 # How clients reach the server, as host:port, for the clone addresses
@@ -49,9 +49,8 @@ idle_timeout = "30m"
 git_idle_timeout = "1m"
 
 [storage]
-# Where the catalog (sshtash.db) and the repositories (repos/) are kept.
-# Left out, fixture repositories are served from memory and every change
-# is lost on exit.
+# Where the catalog (sshtash.db) and the repositories (repos/) are kept,
+# created if missing. It has no default: set it here, or give --data.
 # data = "/var/lib/sshtash"
 
 [access]

@@ -190,10 +190,10 @@ func TestLimitsZero(t *testing.T) {
 }
 
 // TestHostKeyPath checks the host key is the one set, else in the data
-// directory, else under .ssh.
+// directory, else none: never a key where sshtash runs.
 func TestHostKeyPath(t *testing.T) {
 	c := config.Default()
-	if got := c.HostKeyPath(); got != filepath.Join(".ssh", "id_ed25519") {
+	if got := c.HostKeyPath(); got != "" {
 		t.Errorf("without data: %s", got)
 	}
 	c.Storage.Data = "/srv/sshtash"
@@ -225,6 +225,23 @@ func TestExample(t *testing.T) {
 	}
 	if want := config.Default(); !reflect.DeepEqual(c, want) {
 		t.Errorf("the example says\n%+v\nwant the defaults\n%+v", c, want)
+	}
+}
+
+// TestDev checks the development file loads, keeping the host key and the
+// data under .temp at the repository's root.
+func TestDev(t *testing.T) {
+	root := filepath.Join("..", "..")
+	c, err := config.Load(filepath.Join(root, "tests", "sshtash.dev.toml"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	temp := filepath.Join(root, ".temp")
+	if want := filepath.Join(temp, ".ssh", "id_ed25519"); c.HostKeyPath() != want {
+		t.Errorf("HostKeyPath = %s, want %s", c.HostKeyPath(), want)
+	}
+	if want := filepath.Join(temp, "data"); c.Storage.Data != want {
+		t.Errorf("data = %s, want %s", c.Storage.Data, want)
 	}
 }
 

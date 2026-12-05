@@ -11,6 +11,6 @@
 *.out
 coverage.*
 
-# SSH host keys (generated at runtime)
-/.ssh/
+# Development host key and data (make local, make serve)
+/.temp/
 

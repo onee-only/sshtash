@@ -4,6 +4,7 @@
 package storage_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -62,16 +63,11 @@ func TestLocked(t *testing.T) {
 	}
 }
 
-// TestStub checks no data directory serves the in-memory fixtures.
-func TestStub(t *testing.T) {
-	st, err := storage.Open("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Errorf("Close: %v", err)
-	}
-	if repos, err := st.Store.List(t.Context(), metadata.ListOptions{}); err != nil || len(repos) == 0 {
-		t.Errorf("List = %d repositories, %v; want the fixtures", len(repos), err)
+// TestNoData checks no data directory is refused: nothing is served from
+// anywhere else.
+func TestNoData(t *testing.T) {
+	if st, err := storage.Open(""); !errors.Is(err, storage.ErrNoData) {
+		_ = st.Close()
+		t.Errorf("Open(\"\") = %v, want ErrNoData", err)
 	}
 }

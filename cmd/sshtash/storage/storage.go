@@ -3,10 +3,11 @@
 
 // Package storage opens what the subcommands serve: the catalog and the
 // filesystem its repositories are stored in, on disk under a data
-// directory, or else the in-memory stub.
+// directory.
 package storage
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,7 +17,6 @@ import (
 	bolt "go.etcd.io/bbolt"
 
 	"github.com/onee-only/sshtash/internal/metadata"
-	"github.com/onee-only/sshtash/tests/utils/stub"
 )
 
 // Storage is an open catalog and the filesystem its paths are relative to.
@@ -38,19 +38,17 @@ func (s Storage) Close() error {
 }
 
 // FlagUsage describes the --data flag.
-const FlagUsage = "directory to keep the catalog (sshtash.db) and the repositories (repos/) in; " +
-	"without it, fixture repositories are served from memory and every change is lost on exit"
+const FlagUsage = "directory to keep the catalog (sshtash.db) and the repositories (repos/) in, created if missing"
+
+// ErrNoData is Open given no data directory.
+var ErrNoData = errors.New("storage: no data directory: set [storage] data in the configuration file, or --data")
 
 // Open opens the catalog and the repositories under the directory data,
 // creating them if missing: the catalog in data/sshtash.db, the repositories
-// in data/repos. With data "", it builds the in-memory stub instead.
+// in data/repos. Without data, it is ErrNoData.
 func Open(data string) (Storage, error) {
 	if data == "" {
-		fs, store, err := stub.Build()
-		if err != nil {
-			return Storage{}, err
-		}
-		return Storage{FS: fs, Store: store}, nil
+		return Storage{}, ErrNoData
 	}
 	root := filepath.Join(data, "repos")
 	if err := os.MkdirAll(root, 0o750); err != nil {

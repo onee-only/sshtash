@@ -45,7 +45,7 @@ func NewCmd() *cobra.Command {
 	f := cmd.Flags()
 	f.String("host", d.Server.Host, "host to listen on")
 	f.Int("port", d.Server.Port, "port to listen on")
-	f.String("host-key", "", "path to the SSH host key, created if missing (default: host_ed25519 in the data directory, or .ssh/id_ed25519 without one)")
+	f.String("host-key", "", "path to the SSH host key, created if missing (default: host_ed25519 in the data directory)")
 	f.String("public-addr", "", "host:port clients reach the server at, for clone addresses (default: where it listens)")
 	f.String("data", "", storage.FlagUsage)
 	return cmd
@@ -78,9 +78,8 @@ func Configure(cmd *cobra.Command) (config.Config, error) {
 
 // run serves as cfg says, read from a file in dir ("" for none).
 func run(ctx context.Context, cfg config.Config, dir string) error {
-	// The catalog and the repositories, on disk under the data directory or
-	// else the in-memory stub. One metadata service is shared across all
-	// sessions.
+	// The catalog and the repositories, on disk under the data directory.
+	// One metadata service is shared across all sessions.
 	st, err := storage.Open(cfg.Storage.Data) //nolint:contextcheck // one-time startup; no request context exists yet
 	if err != nil {
 		return err

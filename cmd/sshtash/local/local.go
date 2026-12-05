@@ -32,8 +32,8 @@ func NewCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// The catalog and the repositories, on disk under the data
-			// directory or else the in-memory stub. The same filesystem the catalog points
-			// into is what the detail screen opens repositories from.
+			// directory. The same filesystem the catalog points into is
+			// what the detail screen opens repositories from.
 			cfg, err := conf.Load(cmd)
 			if err != nil {
 				return err

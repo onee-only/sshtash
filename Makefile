@@ -29,18 +29,18 @@ plugins-known:
 		test -f plugin/$$p/register.go || { echo "PLUGINS: no plugin $$p (no plugin/$$p/register.go)" >&2; exit 1; }; \
 	done
 
-# CONFIG=file runs with that configuration file; DATA=dir keeps the
-# repositories in dir, over what the file says.
-RUN_FLAGS = $(if $(CONFIG),--config $(CONFIG)) $(if $(DATA),--data $(DATA))
+# CONFIG=file runs with that configuration file, by default
+# tests/sshtash.dev.toml: the host key and the data under .temp/, and
+# loopback is the admin. DATA=dir keeps the repositories in dir, over what
+# the file says.
+DEV_CONFIG := tests/sshtash.dev.toml
+RUN_FLAGS = --config $(or $(CONFIG),$(DEV_CONFIG)) $(if $(DATA),--data $(DATA))
 
-local: build ## Build and run the local TUI (CONFIG=file, DATA=dir)
+local: build ## Build and run the local TUI (CONFIG=file, default tests/sshtash.dev.toml; DATA=dir)
 	./$(BIN_DIR)/$(BINARY) local $(RUN_FLAGS)
 
-# Without CONFIG, serve with tests/sshtash.dev.toml: loopback is the admin.
-DEV_CONFIG := tests/sshtash.dev.toml
-
 serve: build ## Build and run the SSH server (CONFIG=file, default tests/sshtash.dev.toml; DATA=dir)
-	./$(BIN_DIR)/$(BINARY) serve --config $(or $(CONFIG),$(DEV_CONFIG)) $(if $(DATA),--data $(DATA))
+	./$(BIN_DIR)/$(BINARY) serve $(RUN_FLAGS)
 
 run: plugins-known ## Run without producing a binary (pass ARGS=..., PLUGINS=...)
 	go run $(TAGS) $(PKG) $(ARGS)
