@@ -103,8 +103,8 @@ func (m *memStore) Modify(_ context.Context, name string, change func(Repo) (Rep
 	return repo, nil
 }
 
-func (m *memStore) Delete(_ context.Context, name string) error {
-	if _, ok := m.repos[name]; !ok {
+func (m *memStore) Delete(_ context.Context, name, path string) error {
+	if r, ok := m.repos[name]; !ok || (path != "" && r.Path != path) {
 		return ErrNotFound
 	}
 	delete(m.repos, name)

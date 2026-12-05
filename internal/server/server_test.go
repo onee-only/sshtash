@@ -66,7 +66,7 @@ func (catalog) Create(context.Context, metadata.Repo) error { return nil }
 func (catalog) Modify(_ context.Context, _ string, change func(metadata.Repo) (metadata.Repo, error)) (metadata.Repo, error) {
 	return change(metadata.Repo{})
 }
-func (catalog) Delete(context.Context, string) error { return nil }
+func (catalog) Delete(context.Context, string, string) error { return nil }
 
 // fixture is a running server over four repositories, each catalogued under
 // a name that is not its path: "team/linear", "tagged" and "empty", and

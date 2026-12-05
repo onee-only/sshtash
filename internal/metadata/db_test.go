@@ -241,7 +241,7 @@ func TestBoltDelete(t *testing.T) {
 	mustCreate(t, store, Repo{Name: "a", LastUpdate: time.Now()})
 	mustCreate(t, store, Repo{Name: "b", LastUpdate: time.Now()})
 
-	if err := store.Delete(ctx, "a"); err != nil {
+	if err := store.Delete(ctx, "a", ""); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if _, err := store.Get(ctx, "a"); !errors.Is(err, ErrNotFound) {
@@ -256,7 +256,7 @@ func TestBoltDelete(t *testing.T) {
 		t.Fatalf("List after delete = %+v, want only b", repos)
 	}
 
-	if err := store.Delete(ctx, "missing"); !errors.Is(err, ErrNotFound) {
+	if err := store.Delete(ctx, "missing", ""); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Delete(missing) err = %v, want ErrNotFound", err)
 	}
 }
@@ -371,7 +371,7 @@ func TestBoltUpdateRenames(t *testing.T) {
 		}
 		assertOrder(t, repos, "c", "b", "a")
 	}
-	if err := store.Delete(ctx, "a"); err != nil {
+	if err := store.Delete(ctx, "a", ""); err != nil {
 		t.Fatalf("Delete(a): %v", err)
 	}
 
@@ -471,7 +471,7 @@ func TestBoltGetByPath(t *testing.T) {
 	if r, err := store.GetByPath(ctx, "x.git"); err != nil || r.Name != "renamed" {
 		t.Errorf("after a rename: %+v, %v", r, err)
 	}
-	if err := store.Delete(ctx, "renamed"); err != nil {
+	if err := store.Delete(ctx, "renamed", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.GetByPath(ctx, "x.git"); !errors.Is(err, ErrNotFound) {
@@ -549,7 +549,7 @@ func TestBoltNamesFoldCase(t *testing.T) {
 	if got, err := store.Modify(ctx, "widget", rename("widget")); err != nil || got.Name != "widget" {
 		t.Errorf("renaming Widget to widget = %+v, %v", got, err)
 	}
-	if err := store.Delete(ctx, "OTHER"); err != nil {
+	if err := store.Delete(ctx, "OTHER", ""); err != nil {
 		t.Errorf("Delete(OTHER): %v", err)
 	}
 

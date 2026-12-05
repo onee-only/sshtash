@@ -140,9 +140,10 @@ type Store interface {
 	// repository, ErrExists if it is renamed to a name another repository
 	// has, in any case, and change's error if it fails, changing nothing.
 	Modify(ctx context.Context, name string, change func(Repo) (Repo, error)) (Repo, error)
-	// Delete removes the repository with the given name (as Get finds it).
-	// Deleting a name that does not exist returns ErrNotFound.
-	Delete(ctx context.Context, name string) error
+	// Delete removes the repository with the given name (as Get finds it),
+	// if path is "" or its Path. Deleting a name that does not exist, or is
+	// that of a repository at another path, returns ErrNotFound.
+	Delete(ctx context.Context, name, path string) error
 }
 
 // Service is the application-facing view over the metadata Store. The frontend
@@ -251,7 +252,14 @@ func (s *Service) Misnamed(ctx context.Context) (invalid []string, clashing [][]
 // Delete removes the repository named name from the catalog, or returns
 // ErrNotFound.
 func (s *Service) Delete(ctx context.Context, name string) error {
-	return s.store.Delete(ctx, name)
+	return s.store.Delete(ctx, name, "")
+}
+
+// DeleteAt removes the repository named name from the catalog if it is
+// the one stored at path, or returns ErrNotFound: as one checks and
+// deletes, it cannot become another's by a rename between.
+func (s *Service) DeleteAt(ctx context.Context, name, path string) error {
+	return s.store.Delete(ctx, name, path)
 }
 
 // validate reports whether repo's name and description are valid.

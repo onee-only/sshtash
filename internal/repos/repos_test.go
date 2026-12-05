@@ -511,6 +511,56 @@ func TestDeleteRenamedWhileWaiting(t *testing.T) {
 	}
 }
 
+// renamingStore renames, as its first Delete starts, the repository being
+// deleted away and another to its name: as a rename between Delete's
+// check and its deletion would.
+type renamingStore struct {
+	metadata.Store
+	once sync.Once
+}
+
+func (s *renamingStore) Delete(ctx context.Context, name, path string) error {
+	s.once.Do(func() {
+		rename := func(from, to string) {
+			_, _ = s.Modify(ctx, from, func(r metadata.Repo) (metadata.Repo, error) { r.Name = to; return r, nil })
+		}
+		rename(name, "moved")
+		rename("other", name)
+	})
+	return s.Store.Delete(ctx, name, path)
+}
+
+// TestDeleteRenamedAsDeleted checks a repository renamed as it is deleted,
+// another taking its name, leaves the other in the catalog, and stored.
+func TestDeleteRenamedAsDeleted(t *testing.T) {
+	store, err := metadata.OpenBolt(filepath.Join(t.TempDir(), "sshtash.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	svc := metadata.NewService(&renamingStore{Store: store})
+	fs := memfs.New()
+	m := repos.New(svc, git.NewPool(fs, 0))
+	ctx := t.Context()
+	a, err := m.Create(ctx, repos.Change{Name: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := m.Create(ctx, repos.Change{Name: "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Delete(ctx, "a"); err == nil {
+		t.Error("deleted, renamed as it was")
+	}
+	if got, err := svc.Get(ctx, "a"); err != nil || got.Path != other.Path || !exists(fs, other.Path) {
+		t.Errorf("the one named a since: %+v, %v, stored %v", got, err, exists(fs, other.Path))
+	}
+	if got, err := svc.Get(ctx, "moved"); err != nil || got.Path != a.Path || !exists(fs, a.Path) {
+		t.Errorf("the one renamed: %+v, %v, stored %v", got, err, exists(fs, a.Path))
+	}
+}
+
 // TestClose checks Close waits for the changes being made, of the Manager
 // and its copies, and has none start after.
 func TestClose(t *testing.T) {

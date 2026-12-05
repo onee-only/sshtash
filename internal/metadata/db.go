@@ -273,13 +273,16 @@ func (s *BoltStore) Modify(_ context.Context, name string, change func(Repo) (Re
 	return repo, nil
 }
 
-// Delete removes the repository with the given name (as Get finds it) and
-// its index entries.
-func (s *BoltStore) Delete(_ context.Context, name string) error {
+// Delete removes the repository with the given name (as Get finds it), if
+// path is "" or its Path, and its index entries.
+func (s *BoltStore) Delete(_ context.Context, name, path string) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		r, err := lookup(tx, name)
 		if err != nil {
 			return err
+		}
+		if path != "" && r.Path != path {
+			return fmt.Errorf("%w: %s is stored elsewhere", ErrNotFound, name)
 		}
 		return remove(tx, r)
 	})

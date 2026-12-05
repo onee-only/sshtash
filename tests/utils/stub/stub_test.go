@@ -139,10 +139,10 @@ func TestMemStoreWrites(t *testing.T) {
 	if _, err := m.Get(ctx, "a"); !errors.Is(err, metadata.ErrNotFound) {
 		t.Errorf("Get(a) after the rename err = %v, want ErrNotFound", err)
 	}
-	if err := m.Delete(ctx, "c"); err != nil {
+	if err := m.Delete(ctx, "c", ""); err != nil {
 		t.Fatalf("Delete(c): %v", err)
 	}
-	if err := m.Delete(ctx, "c"); !errors.Is(err, metadata.ErrNotFound) {
+	if err := m.Delete(ctx, "c", ""); !errors.Is(err, metadata.ErrNotFound) {
 		t.Errorf("Delete(c) again err = %v, want ErrNotFound", err)
 	}
 }
@@ -164,7 +164,7 @@ func TestMemStoreFoldsCase(t *testing.T) {
 	if err := replace(ctx, m, "widget", metadata.Repo{Name: "widget"}); err != nil {
 		t.Errorf("renaming Widget to widget: %v", err)
 	}
-	if err := m.Delete(ctx, "WIDGET"); err != nil {
+	if err := m.Delete(ctx, "WIDGET", ""); err != nil {
 		t.Errorf("Delete(WIDGET): %v", err)
 	}
 }

@@ -283,7 +283,9 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 		}
 	}
 	defer unlock()
-	if err := m.repos.Delete(ctx, name); err != nil {
+	// Only if it is the one locked still: renamed since, the name may be
+	// another's, which is not to be taken out of the catalog.
+	if err := m.repos.DeleteAt(ctx, name, repo.Path); err != nil {
 		return err
 	}
 	m.pool.Forget(repo.Path)

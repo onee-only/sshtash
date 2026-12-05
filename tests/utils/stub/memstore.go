@@ -174,12 +174,15 @@ func (m *memStore) Modify(_ context.Context, name string, change func(metadata.R
 	return repo, nil
 }
 
-func (m *memStore) Delete(_ context.Context, name string) error {
+func (m *memStore) Delete(_ context.Context, name, path string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, err := m.lookup(name)
 	if err != nil {
 		return err
+	}
+	if path != "" && r.Path != path {
+		return metadata.ErrNotFound
 	}
 	delete(m.repos, r.Name)
 	return nil
