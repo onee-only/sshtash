@@ -41,19 +41,51 @@ func acquireWork(ctx context.Context) (release func(), err error) {
 	return acquire(ctx, workSlots)
 }
 
-// acquire waits for one of slots, giving up when ctx is done. The caller
-// calls release when it is finished.
+// spareWork and sparePack are a slot each kept for the admin, past
+// workSlots and packSlots: however many anonymous fetches and blames are
+// under way, the admin's are never all held up behind them.
+var (
+	spareWork = make(chan struct{}, 1)
+	sparePack = make(chan struct{}, 1)
+)
+
+// ReservedKey is the context key under which true lets a wait for a slot
+// take the one kept for the admin too (see Reserved).
+type ReservedKey struct{}
+
+// Reserved is ctx, whose waits for a slot may take the one kept for the
+// admin too.
+func Reserved(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ReservedKey{}, true)
+}
+
+// acquire waits for one of slots, or the one kept for the admin if ctx is
+// Reserved, giving up when ctx is done. The caller calls release when it
+// is finished.
 func acquire(ctx context.Context, slots chan struct{}) (release func(), err error) {
+	var spare chan struct{} // nil, never ready, unless ctx is Reserved
+	if reserved, _ := ctx.Value(ReservedKey{}).(bool); reserved {
+		switch slots {
+		case workSlots:
+			spare = spareWork
+		case packSlots:
+			spare = sparePack
+		}
+	}
+	var got chan struct{}
 	select {
 	case slots <- struct{}{}:
+		got = slots
+	case spare <- struct{}{}:
+		got = spare
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 	if err := ctx.Err(); err != nil {
-		<-slots
+		<-got
 		return nil, err
 	}
-	return func() { <-slots }, nil
+	return func() { <-got }, nil
 }
 
 // lru is a small least-recently-used cache of finished results, for work
