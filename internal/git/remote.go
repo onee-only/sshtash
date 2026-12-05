@@ -140,6 +140,10 @@ func ParseRemoteURL(raw string) (Endpoint, error) {
 	if u.Path == "" || u.Path == "/" {
 		return Endpoint{}, fmt.Errorf("%w: no repository path", ErrRemoteURL)
 	}
+	// What a query says may be a token, which the URL, shown, would show.
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return Endpoint{}, fmt.Errorf("%w: a query or a fragment: credentials go apart, not in the URL", ErrRemoteURL)
+	}
 	return Endpoint{Scheme: u.Scheme, Host: u.Hostname()}, nil
 }
 
@@ -150,6 +154,9 @@ const dialTimeout = 30 * time.Second
 // options, and how much more may be read.
 type connection struct {
 	opts []client.Option
+	// done lets go of what the connection keeps once it is done with:
+	// the idle connections of its HTTP transport, made for it alone.
+	done func()
 
 	// left is how many more bytes may be read from the remote, when
 	// limited; ErrTooLarge once they are read.
@@ -164,7 +171,7 @@ func connect(rem Remote, maxRead int64) (*connection, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &connection{limited: maxRead > 0}
+	c := &connection{limited: maxRead > 0, done: func() {}}
 	c.left.Store(maxRead)
 	dialer := &net.Dialer{Timeout: dialTimeout}
 	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -194,13 +201,16 @@ func connect(rem Remote, maxRead int64) (*connection, error) {
 		if err != nil {
 			return nil, err
 		}
-		hc := &http.Client{Transport: &http.Transport{
+		tr := &http.Transport{
 			Proxy:               http.ProxyFromEnvironment,
 			DialContext:         dial,
 			TLSClientConfig:     tlsConf,
 			TLSHandshakeTimeout: dialTimeout,
 			ForceAttemptHTTP2:   true,
-		}}
+			IdleConnTimeout:     dialTimeout,
+		}
+		hc := &http.Client{Transport: tr}
+		c.done = tr.CloseIdleConnections
 		c.opts = []client.Option{client.WithHTTPClient(hc), client.WithRedirectPolicy(client.FollowInitialRedirects), refuse}
 		if basic != nil {
 			c.opts = append(c.opts, client.WithHTTPAuth(&xhttp.BasicAuth{Username: basic.user, Password: basic.password}))

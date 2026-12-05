@@ -12,9 +12,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-git/go-billy/v6"
 	"github.com/go-git/go-billy/v6/memfs"
@@ -97,6 +99,7 @@ func TestParseRemoteURL(t *testing.T) {
 	for _, raw := range []string{
 		"https://me:token@github.com/x", "https://me@github.com/x", "ssh://me:pw@h/x",
 		"file:///etc", "/srv/repo.git", "git://h/x", "https://github.com", "",
+		"https://h/x.git?token=secret", "https://h/x.git?", "https://h/x.git#frag",
 	} {
 		if _, err := ParseRemoteURL(raw); !errors.Is(err, ErrRemoteURL) {
 			t.Errorf("%s: %v, want ErrRemoteURL", raw, err)
@@ -377,5 +380,31 @@ func TestRedirectDropsCredentials(t *testing.T) {
 	}
 	if leaked {
 		t.Error("the credentials followed the redirect")
+	}
+}
+
+// TestRemoteLetsGo checks what reaching a remote over https opens is let
+// go of as it is done: its connections, and the goroutines that keep
+// them, do not pile up.
+func TestRemoteLetsGo(t *testing.T) {
+	up := newUpstream(t, git_util.LinearHistory)
+	base, ca := up.https(t, "", "")
+	rem := Remote{URL: base + gitserver.Path, CABundle: ca}
+	if _, err := LsRemote(t.Context(), rem); err != nil {
+		t.Fatal(err)
+	}
+	before := runtime.NumGoroutine()
+	for range 20 {
+		if _, err := LsRemote(t.Context(), rem); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What closes winds down on its own: wait for it a while.
+	deadline := time.Now().Add(5 * time.Second)
+	for runtime.NumGoroutine() > before+4 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if after := runtime.NumGoroutine(); after > before+4 {
+		t.Errorf("%d goroutines before, %d after 20 more", before, after)
 	}
 }

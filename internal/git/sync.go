@@ -71,12 +71,18 @@ func refspecs(force bool) []config.RefSpec {
 // nothing of them is kept.
 const remoteName = "sshtash"
 
+// maxListed is how much LsRemote and Push read from a remote at most: its
+// refs, and what it says of a push. A remote that says more is
+// ErrTooLarge.
+const maxListed = 32 << 20
+
 // LsRemote lists the refs rem has. An empty remote has none.
 func LsRemote(ctx context.Context, rem Remote) ([]RemoteRef, error) {
-	c, err := connect(rem, 0)
+	c, err := connect(rem, maxListed)
 	if err != nil {
 		return nil, err
 	}
+	defer c.done()
 	return c.list(ctx, rem)
 }
 
@@ -160,10 +166,11 @@ func (r *Repository) Push(ctx context.Context, rem Remote, opts SyncOptions) ([]
 	if len(local) == 0 {
 		return nil, ErrLocalEmpty
 	}
-	c, err := connect(rem, 0)
+	c, err := connect(rem, maxListed)
 	if err != nil {
 		return nil, err
 	}
+	defer c.done()
 	listed, err := c.list(ctx, rem)
 	if err != nil {
 		return nil, err
@@ -267,6 +274,7 @@ func (r *Repository) Fetch(ctx context.Context, rem Remote, opts SyncOptions) ([
 	if err != nil {
 		return nil, err
 	}
+	defer c.done()
 	listed, err := c.list(ctx, rem)
 	if err != nil {
 		return nil, err
