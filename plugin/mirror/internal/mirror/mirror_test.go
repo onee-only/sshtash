@@ -712,3 +712,47 @@ func TestRemovePull(t *testing.T) {
 		t.Error("the sync state is kept")
 	}
 }
+
+// TestTabOnScreen checks the Mirror tab's form works on the screen a
+// session opens: while it is typing, it takes the keys the screen would
+// otherwise, q among them, and a paste; and the mirror it saves is listed
+// there.
+func TestTabOnScreen(t *testing.T) {
+	up := serve(t, git_util.Tagged, "u", "p")
+	h := plugin_util.New(t)
+	repo := h.AddRepo("proj", plugin_util.Linear)
+	h.SetMode(api.Local)
+	m, _ := started(t, h, pushTable(t, up))
+
+	l := h.Screen("proj", api.Viewer{Admin: true}, 100, 30)
+	plain := l.View
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		if !l.Until(func(string) bool { return ok() }, 10*time.Second) {
+			t.Fatalf("waited in vain until %s:\n%s", what, plain())
+		}
+	}
+	until("the screen has loaded, Mirror in its tab bar", func() bool {
+		return strings.Contains(plain(), "README    Code    History    Mirror") && strings.Contains(plain(), "now with docs")
+	})
+	l.Press("tab", "tab", "tab", "a")
+	until("the form is shown", func() bool { return strings.Contains(plain(), "Add a push mirror") })
+	l.Press("q", "backspace")
+	l.Send(tea.PasteMsg{Content: up.URL})
+	until("the form takes the paste", func() bool {
+		return strings.Contains(plain(), up.URL) && strings.Contains(plain(), "‹ tok ›")
+	})
+	if l.Left() {
+		t.Fatal("q in the form left the screen")
+	}
+	l.Press("enter")
+	until("the remote is checked", func() bool { return strings.Contains(plain(), "enter saves.") })
+	l.Press("enter")
+	until("the mirror is saved, and listed", func() bool {
+		ms, err := m.store.mirrors(repo.Path)
+		return err == nil && len(ms.Pushes) == 1 && strings.Contains(plain(), up.URL) && !strings.Contains(plain(), "‹ tok ›")
+	})
+	if ms := must(m.store.mirrors(repo.Path))(t); ms.Pushes[0].URL != up.URL {
+		t.Errorf("saved %+v", ms.Pushes)
+	}
+}

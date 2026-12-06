@@ -20,15 +20,19 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/go-git/go-billy/v6"
 	"github.com/go-git/go-billy/v6/osfs"
 
+	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/pluginhost"
 	"github.com/onee-only/sshtash/plugin"
 	"github.com/onee-only/sshtash/plugin/api"
 	"github.com/onee-only/sshtash/plugin/tui"
+	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
@@ -207,6 +211,60 @@ func (h *Harness) Tabs(name string, v api.Viewer) []tui.Tab {
 		h.t.Fatal(err)
 	}
 	return h.host.Tabs(context.Background(), tui.TabContext{Repo: repo, Viewer: v})
+}
+
+// Screen is the screen of a repository, as a session opens it, driven live:
+// its tabs' commands that wait for a change wait, as in a session, and the
+// messages of the rest are delivered as they come, as Until asks for them.
+type Screen struct {
+	l *drive.Live[detail.Model]
+}
+
+// Screen opens the screen of the repository named name, for v: its own
+// tabs, then the plugin's, sized w by h. It is stopped as the test ends.
+func (h *Harness) Screen(name string, v api.Viewer, w, height int) *Screen {
+	h.t.Helper()
+	repo, err := h.svc.Get(context.Background(), name)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	open := func(repo metadata.Repo) (detail.Git, error) {
+		r, err := h.pool.Open(repo.Path)
+		if err != nil {
+			return nil, err
+		}
+		return r, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m := detail.New(ctx, repo, open, "ssh://example/"+repo.Path, true).
+		WithTabs(h.host.Tabs, v).
+		WithLabels(h.host.Labels, h.host.Relabeled, v)
+	m.SetSize(w, height)
+	s := &Screen{l: drive.Start(m, m.Init())}
+	h.t.Cleanup(func() { s.l.Model().Stop(); cancel() })
+	return s
+}
+
+// View is what the screen shows, as text, without its styles.
+func (s *Screen) View() string { return ansi.Strip(s.l.Model().View()) }
+
+// Press sends key presses, as drive.Press does.
+func (s *Screen) Press(keys ...string) { s.l.Press(keys...) }
+
+// Send delivers msg to the screen now.
+func (s *Screen) Send(msg tea.Msg) { s.l.Send(msg) }
+
+// Until delivers the messages the screen's commands yield until ok says
+// what it shows is as the test waits for it to be; false if it is not
+// within d.
+func (s *Screen) Until(ok func(view string) bool, d time.Duration) bool {
+	return s.l.Until(func(detail.Model) bool { return ok(s.View()) }, d)
+}
+
+// Left reports whether the screen has said the session is to leave it, as
+// esc or q does with nothing to step back from.
+func (s *Screen) Left() bool {
+	return s.l.Saw(func(msg tea.Msg) bool { _, ok := msg.(detail.BackMsg); return ok })
 }
 
 // Relabeled reports whether do has the plugin say its labels changed

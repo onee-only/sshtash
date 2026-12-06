@@ -610,3 +610,55 @@ func TestAccepts(t *testing.T) {
 		t.Error("set to what is not a choice")
 	}
 }
+
+// TestIssuesOnScreen checks the Issues tab works on the screen a session
+// opens, not only on its own: it is in the tab bar, its replies reach it
+// there, a mail that comes shows in it, and esc out of a thread steps back
+// to the list, not off the screen.
+func TestIssuesOnScreen(t *testing.T) {
+	s := serve(t)
+	s.mail(t, "From: Carol <carol@elsewhere.example>\nSubject: Crash on start\nMessage-ID: <c@x>\n\nIt crashes when\nit starts.\n")
+	s.wait(t, func() bool {
+		l := s.h.Labels("proj", api.Viewer{})
+		return len(l) > 0 && strings.HasPrefix(l[0].Tag, "1 issue")
+	}, "the issue was counted")
+
+	l := s.h.Screen("proj", api.Viewer{Admin: true}, 120, 40)
+	shows := func(want ...string) func(string) bool {
+		return func(v string) bool {
+			for _, w := range want {
+				if !strings.Contains(v, w) {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	until := func(what string, ok func(string) bool) {
+		t.Helper()
+		if !l.Until(ok, 10*time.Second) {
+			t.Fatalf("waited in vain until %s:\n%s", what, l.View())
+		}
+	}
+	until("the screen has loaded, Issues in its tab bar", shows("README    Code    History    Issues    Patches", "now with docs"))
+	l.Press("tab", "tab", "tab")
+	until("the Issues tab lists the issue", shows("#1", "Crash on start"))
+
+	s.mail(t, "From: Dan <dan@elsewhere.example>\nSubject: Slow to stop\nMessage-ID: <d@x>\n\nIt is slow.\n")
+	until("the new issue shows", shows("#2", "Slow to stop", "Crash on start"))
+
+	l.Press("j")
+	l.Press("enter")
+	until("the thread is shown", shows("Reply by mail: proj+1@forge.example", "It crashes when"))
+	l.Press("esc")
+	until("esc steps back to the list", func(v string) bool {
+		return shows("Crash on start", "Slow to stop")(v) && !strings.Contains(v, "Reply by mail")
+	})
+	if l.Left() {
+		t.Fatal("esc out of a thread left the screen")
+	}
+	l.Press("esc")
+	if !l.Until(func(string) bool { return l.Left() }, 10*time.Second) {
+		t.Error("esc on the list did not leave the screen")
+	}
+}
