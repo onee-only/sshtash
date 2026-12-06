@@ -56,3 +56,30 @@ func TestValidateDescription(t *testing.T) {
 		}
 	}
 }
+
+// FuzzNames checks a name a client gives names a repository only as it is
+// written, and its clone address reads back as it; and that a description
+// that may be shown is one line of printable characters.
+func FuzzNames(f *testing.F) {
+	for _, s := range []string{"project", "/a/../b.git", "git-x", "a.GIT", "_a-b.c", "é", "x\x1b[2J"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		if name := NameOf(s); name != "" && ValidateName(name) == nil && strings.Contains(name, "/") {
+			t.Errorf("NameOf(%q) = %q, valid, with a /", s, name)
+		}
+		if ValidateName(s) == nil {
+			for _, addr := range []string{s, "/" + s, s + ".git", "/" + s + ".git", "/" + s + ".GIT"} {
+				if got := NameOf(addr); got != s {
+					t.Errorf("NameOf(%q) = %q, want %q", addr, got, s)
+				}
+			}
+			if strings.HasPrefix(strings.ToLower(s), "git-") {
+				t.Errorf("%q is valid, though a git command's", s)
+			}
+		}
+		if ValidateDescription(s) == nil && strings.ContainsFunc(s, func(r rune) bool { return r < ' ' || r == 0x7f || r >= 0x80 && r < 0xa0 }) {
+			t.Errorf("description %q is valid, with a control character", s)
+		}
+	})
+}
