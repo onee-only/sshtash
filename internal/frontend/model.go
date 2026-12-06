@@ -17,15 +17,16 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/assets/license"
-	"github.com/onee-only/sshtash/internal/address"
 	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/frontend/hello"
 	"github.com/onee-only/sshtash/internal/frontend/index"
 	"github.com/onee-only/sshtash/internal/frontend/licenses"
+	"github.com/onee-only/sshtash/internal/frontend/utils/limits"
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
-	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
-	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/internal/server/conn/access"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
+	"github.com/onee-only/sshtash/internal/utils/address"
 )
 
 // Options configures a new Model. Transport layers (local terminal / SSH PTY)
@@ -85,6 +86,11 @@ type Options struct {
 	// and the index: a repository's screen, at what it names. Nil opens
 	// the hello screen.
 	Target *address.Target
+
+	// FileSize is how large a file is read to be shown or diffed, or a
+	// README to be rendered, and RenderSize how large Markdown is
+	// rendered, or text highlighted: each without a bound at 0.
+	FileSize, RenderSize int64
 }
 
 // Manager changes the catalog; *repos.Manager is one. Its methods block, and
@@ -150,6 +156,7 @@ type Model struct {
 	relabeled  detail.Relabeled
 	settings   detail.SettingMaker
 	private    bool // the viewer is the admin (Options.Private)
+	limits     limits.Limits
 
 	// target is where the UI opens, nil at the hello screen (see
 	// Options.Target); listed, whether the index has been started.
@@ -223,11 +230,15 @@ func New(opts Options) Model {
 		settings:   opts.Settings,
 		private:    private,
 		remoteAddr: opts.RemoteAddr,
-		target:     opts.Target,
-		greeted:    opts.Target == nil, // by Init
-		svc:        svc,
-		dark:       true,
-		tooSmall:   lipgloss.NewStyle().Foreground(palette.Red).Align(lipgloss.Center),
+		limits: limits.Limits{
+			FileSize:   opts.FileSize,
+			RenderSize: opts.RenderSize,
+		},
+		target:   opts.Target,
+		greeted:  opts.Target == nil, // by Init
+		svc:      svc,
+		dark:     true,
+		tooSmall: lipgloss.NewStyle().Foreground(palette.Red).Align(lipgloss.Center),
 	}
 }
 
@@ -399,7 +410,7 @@ func (m Model) openDetail(repo metadata.Repo, t detail.Target) (tea.Model, tea.C
 		return m, nil
 	}
 	m.detail.Stop() // the screen open before, if one is
-	m.detail = detail.New(m.ctx, repo, m.open, m.addrOf(repo), m.dark).WithTarget(t)
+	m.detail = detail.New(m.ctx, repo, m.open, m.addrOf(repo), m.dark, m.limits).WithTarget(t)
 	if m.manage != nil {
 		m.detail = m.detail.WithEditor(m.manage)
 		if m.settings != nil {
@@ -407,10 +418,10 @@ func (m Model) openDetail(repo metadata.Repo, t detail.Target) (tea.Model, tea.C
 		}
 	}
 	if m.tabs != nil {
-		m.detail = m.detail.WithTabs(m.tabs, api.Viewer{Admin: m.private})
+		m.detail = m.detail.WithTabs(m.tabs, access.Viewer{Admin: m.private})
 	}
 	if m.labels != nil {
-		m.detail = m.detail.WithLabels(m.labels, m.relabeled, api.Viewer{Admin: m.private})
+		m.detail = m.detail.WithLabels(m.labels, m.relabeled, access.Viewer{Admin: m.private})
 	}
 	m.detail.SetSize(m.width, m.height)
 	m.screen = screenDetail
@@ -523,7 +534,7 @@ func tagger(labels detail.LabelMaker, admin bool) index.Tagger {
 	}
 	return func(ctx context.Context, repos []metadata.Repo) map[string][]string {
 		out := map[string][]string{}
-		for path, ls := range labels(ctx, repos, api.Viewer{Admin: admin}) {
+		for path, ls := range labels(ctx, repos, access.Viewer{Admin: admin}) {
 			for _, l := range ls {
 				if l.Tag != "" {
 					out[path] = append(out[path], l.Tag)

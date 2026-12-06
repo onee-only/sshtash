@@ -18,20 +18,63 @@ import (
 	"github.com/go-git/go-git/v6/storage/memory"
 
 	"github.com/onee-only/sshtash/internal/git/remote"
-	"github.com/onee-only/sshtash/plugin/api"
 )
 
-// What a sync is given and returns is the API's.
+// A remote, and how to reach it, are remote's.
 type (
-	Remote      = api.Remote
-	RemoteRef   = api.RemoteRef
-	SyncOptions = api.SyncOptions
-	RefResult   = api.RefResult
+	Remote              = remote.Remote
+	Auth                = remote.Auth
+	BasicAuth           = remote.BasicAuth
+	KeyAuth             = remote.KeyAuth
+	Endpoint            = remote.Endpoint
+	UnknownHostError    = remote.UnknownHostError
+	HostKeyChangedError = remote.HostKeyChangedError
 )
 
 var (
-	ErrRemoteEmpty = api.ErrRemoteEmpty
-	ErrLocalEmpty  = api.ErrLocalEmpty
+	// HTTPBasic and SSHKey are a Remote's Auth (see remote's).
+	HTTPBasic = remote.HTTPBasic
+	SSHKey    = remote.SSHKey
+	// ErrRemoteURL is a URL that is no Remote's.
+	ErrRemoteURL = remote.ErrRemoteURL
+)
+
+// RemoteRef is a ref a remote has: Hash, or Target for a symbolic one
+// (HEAD, most often).
+type RemoteRef struct {
+	Name, Hash, Target string
+}
+
+// SyncOptions is how Push and Fetch bring the branches and tags of one
+// repository to the other.
+type SyncOptions struct {
+	// Force changes a ref that has moved elsewhere than ahead: a branch
+	// rewritten, a tag moved. Without it, such a ref is left, and said so.
+	Force bool
+	// Prune deletes the refs the other repository does not have.
+	Prune bool
+	// MaxSize is how much Fetch may read from the remote, 0 for no limit:
+	// over it, nothing is fetched (ErrTooLarge).
+	MaxSize int64
+	// FollowHead has Fetch point HEAD where the remote's does.
+	FollowHead bool
+}
+
+// RefResult is what became of a ref Push or Fetch was to change: Old is
+// where it was, New where it is now ("" for absent). Err says why it is not
+// where it was to be, "" if it is.
+type RefResult struct {
+	Name, Old, New string
+	Err            string
+}
+
+var (
+	// ErrRemoteEmpty is a fetch from a remote with no refs, which is not
+	// made, so a mirror of it is not emptied.
+	ErrRemoteEmpty = errors.New("git: the remote repository is empty")
+	// ErrLocalEmpty is a push of a repository with no branches or tags,
+	// which is not made, so the remote is not emptied.
+	ErrLocalEmpty = errors.New("git: the repository has no branches or tags to push")
 )
 
 // mirrored is the refs that are synced: the branches and the tags.

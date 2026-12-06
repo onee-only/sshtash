@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
 )
 
 // BenchmarkView draws a page of repositories whose descriptions run far past

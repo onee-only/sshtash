@@ -6,7 +6,7 @@
 // gen writes the dependencies' notices, as gocredits finds them in the
 // module cache: credits.json, which sshtash builds in, and CREDITS, the
 // same for people, both of every module sshtash's go.mod has; and
-// plugin/mail/CREDITS, of those sshtash-mail is built with alone. With
+// internal/plugin/mail/CREDITS, of those sshtash-mail is built with alone. With
 // -check, it writes nothing, and fails if any of them is not as it would
 // write it.
 //
@@ -39,7 +39,7 @@ const (
 // daemon is sshtash-mail's main package, and daemonOSes the systems what
 // it is built with is listed for: what it links differs by system.
 var (
-	daemon     = "./plugin/mail/cmd/sshtash-mail"
+	daemon     = "./internal/plugin/mail/cmd/sshtash-mail"
 	daemonOSes = []string{"linux", "darwin", "freebsd", "windows"}
 )
 
@@ -89,7 +89,7 @@ func run(check bool) error {
 	}{
 		{"credits.json", append(js, '\n')},
 		{"CREDITS", text(credits)},
-		{filepath.Join(root, "plugin", "mail", "CREDITS"), text(mail)},
+		{filepath.Join(root, "internal", "plugin", "mail", "CREDITS"), text(mail)},
 	}
 	var stale []string
 	for _, f := range files {

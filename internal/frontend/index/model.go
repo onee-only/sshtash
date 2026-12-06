@@ -21,9 +21,9 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/components/footer"
 	"github.com/onee-only/sshtash/internal/frontend/components/repoform"
+	"github.com/onee-only/sshtash/internal/frontend/utils/job"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
-	"github.com/onee-only/sshtash/internal/metadata"
-	"github.com/onee-only/sshtash/plugin/tui/job"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
 )
 
 // Loader returns the repositories to display per the given options (ordering,

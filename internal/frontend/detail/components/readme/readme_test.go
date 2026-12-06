@@ -17,11 +17,17 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/readme"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
-	"github.com/onee-only/sshtash/internal/frontend/detail/utils/markdown"
+	"github.com/onee-only/sshtash/internal/frontend/utils/limits"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
+
+// sizes are the screen's limits, the configuration's defaults.
+var sizes = limits.Limits{
+	FileSize:   git_util.FileSize,
+	RenderSize: git_util.RenderSize,
+}
 
 // repo builds a fixture and opens it, with its history newest first.
 func repo(t testing.TB, build func(billy.Filesystem, string) *git_util.Builder) (*git.Repository, []git.Commit) {
@@ -74,7 +80,7 @@ func (h host) at(rev string) host {
 
 // newHost is a 100×20 tab on r, dark, with its loads in ctx.
 func newHost(ctx context.Context, r browse.Reader) host {
-	return host{m: readme.New(ctx, readme.Styles{}).SetDark(true).SetSize(100, 20), r: r}
+	return host{m: readme.New(ctx, readme.Styles{}, sizes).SetDark(true).SetSize(100, 20), r: r}
 }
 
 // show is the tab on a fixture at rev.
@@ -257,7 +263,7 @@ func TestRendersOneAtATime(t *testing.T) {
 // TestTooLargeToRender checks a README too large to render is shown as
 // its text.
 func TestTooLargeToRender(t *testing.T) {
-	big := "# big\n\n" + strings.Repeat("a line of *text*\n", int(markdown.MaxBytes())/17+1)
+	big := "# big\n\n" + strings.Repeat("a line of *text*\n", int(git_util.RenderSize)/17+1)
 	r, commits := repo(t, withReadme(big))
 	v := view(show(t, r, commits[0].Hash))
 	if !strings.Contains(v, "README.md is too large to render") || !strings.Contains(v, "a line of *text*") {
@@ -380,12 +386,12 @@ func TestAbsent(t *testing.T) {
 
 // TestTooLarge checks a README over the size limit is reported by name.
 func TestTooLarge(t *testing.T) {
-	r, commits := repo(t, withReadme(strings.Repeat("a", int(browse.MaxBlobSize())+1)))
+	r, commits := repo(t, withReadme(strings.Repeat("a", int(git_util.FileSize)+1)))
 	h := show(t, r, commits[0].Hash)
 	if !strings.HasPrefix(view(h), "README.md is too large to display (") || h.m.Absent() {
 		t.Errorf("absent %v:\n%s", h.m.Absent(), view(h))
 	}
-	m, load := readme.New(t.Context(), readme.Styles{}).Load(r, commits[0].Hash)
+	m, load := readme.New(t.Context(), readme.Styles{}, sizes).Load(r, commits[0].Hash)
 	if m, _ = m.Update(load()); m.Absent() {
 		t.Fatal("absent")
 	}

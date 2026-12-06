@@ -14,7 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
-	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
 )
 
 // item adapts a metadata.Repo to the bubbles list.Item interface.

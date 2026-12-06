@@ -1,0 +1,83 @@
+# sshtash-mail: the mail plugin's daemon. It takes the mail sent to
+# sshtash's public repositories, as each takes it (set on its Manage tab:
+# nothing new, at first, but replies; issues; or issues and patches,
+# refusing the rest as it is sent), keeps every message as it came, files each
+# in its repository's issues and patches, mails it on to those who wrote to
+# its thread, and tells the admin's hooks of it. sshtash asks it, at the
+# socket, what there is.
+#
+#   go build -o bin/sshtash-mail ./internal/plugin/mail/cmd/sshtash-mail
+#   bin/sshtash-mail --config sshtash-mail.toml
+#
+# Relative paths are relative to where sshtash-mail runs.
+
+# Where sshtash asks: the plugin's endpoint. The socket is made for this
+# daemon's user alone: run sshtash as the same user. http://127.0.0.1:port
+# is taken too, on a loopback address alone: whoever reaches it is the
+# admin.
+socket = "unix:///run/sshtash/mail.sock"
+# Where the mail is kept: raw/ every message taken, sent/ every message
+# sent, as they were, and mail.db what they are of.
+data = "/var/lib/sshtash-mail"
+# The domain repositories are mailed at: <repo>@forge.example. Its MX
+# points at smtp.listen below, or at a mail server that hands the mail on
+# to smtp.lmtp.
+domain = "forge.example"
+# The admin's addresses. A verified message from one is the admin's.
+admins = ["me@example.org"]
+# max_size = "10MiB"          # one message, at most
+
+[smtp]
+# SMTP straight from the senders: checked with SPF and DKIM. Port 25
+# needs the rights to listen on it, and a network that lets it in.
+listen = ":25"
+# Or LMTP from a mail server that took the mail (Postfix, say): checked
+# with DKIM alone, where the mail came from being the server's.
+# lmtp = "unix:///run/sshtash/lmtp.sock"   # or "127.0.0.1:2525"
+# tls_cert = "certs/forge.example.pem"     # STARTTLS over SMTP
+# tls_key = "certs/forge.example.key"
+# max_connections = 10        # from one address (an IPv6 /64) at once
+# max_total_connections = 100 # from all of them at once
+# timeout = "5m"              # a client's silence, at most
+
+# How mail goes out: through a mail server that sends it on, over
+# submission. Without it nothing is mailed: no thread numbers sent back,
+# no replies mailed on. A message is mailed on to those who wrote to its
+# thread only if it is verified (DKIM or SPF of its From's domain); one
+# that is not is kept, and shown, marked unverified.
+# [send]
+# addr = "smtp.example.org:587"
+# tls = "starttls"            # or "tls" (465), or "none" (this host only)
+# username = "forge@example.org"
+# password_file = "secrets/smtp_password"
+# A DKIM key, for a server that does not sign what it sends: publish it at
+# <selector>._domainkey.<domain>.
+# [send.dkim]
+# selector = "sshtash"
+# key_file = "keys/dkim.pem"  # PKCS#8 (ed25519 or RSA) or PKCS#1
+
+# How much the daemon takes, and does at once. Each is at least 1.
+# [limits]
+# thread_messages = 1000      # messages a thread takes; past them, one is refused
+# patches = 1000              # patches a series may have; one of more is a comment
+# recipients = 10             # of the repositories' addresses, one message's
+# reading = 8                 # messages read and taken at once, each up to max_size
+# outbox_workers = 8          # mails and hooks sent at once
+# bounces = 3                 # bounces in a row that stop an address being mailed
+
+# Who is told of what comes, verified or not. A mail notify is mailed every
+# message; a webhook is posted, and a command given on its standard input,
+# an event as JSON (event, repo, num, kind, title, from, verified, version,
+# patches, excerpt, message_id, count, at): a series once its patches have
+# come (or 5 minutes on), comments a minute after the first, merged.
+# [[notify]]
+# mail = "me@example.org"
+#
+# [[notify]]
+# on = ["opened", "commented", "revised"]  # all if left out
+# kinds = ["issue", "patch"]               # both if left out
+# repos = ["proj"]                         # all if left out
+# webhook = "https://ntfy.example/sshtash"
+#
+# [[notify]]
+# exec = ["/usr/local/bin/sshtash-notify"]

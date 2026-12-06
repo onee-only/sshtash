@@ -21,12 +21,12 @@ build: plugins-known ## Build the binary into bin/ (PLUGINS="a b", or all)
 	go build $(TAGS) -o $(BIN_DIR)/$(BINARY) $(PKG)
 
 mail-daemon: ## Build the mail plugin's daemon, sshtash-mail, into bin/
-	go build -o $(BIN_DIR)/sshtash-mail ./plugin/mail/cmd/sshtash-mail
+	go build -o $(BIN_DIR)/sshtash-mail ./internal/plugin/mail/cmd/sshtash-mail
 
 # A tag that names no plugin would be ignored: refuse it instead.
 plugins-known:
 	@for p in $(filter-out all,$(PLUGINS)); do \
-		test -f plugin/$$p/register.go || { echo "PLUGINS: no plugin $$p (no plugin/$$p/register.go)" >&2; exit 1; }; \
+		test -f internal/plugin/$$p/register.go || { echo "PLUGINS: no plugin $$p (no internal/plugin/$$p/register.go)" >&2; exit 1; }; \
 	done
 
 # CONFIG=file runs with that configuration file, by default
@@ -62,7 +62,7 @@ vet: ## Run go vet, on every plugin too
 lint: $(GOLANGCI_LINT) credits-check licenses-check ## Run golangci-lint, and check the dependencies' licenses
 	$(GOLANGCI_LINT) run --build-tags plugin_all ./...
 
-credits: $(GOCREDITS) ## Write the dependencies' notices (assets/license, plugin/mail/CREDITS)
+credits: $(GOCREDITS) ## Write the dependencies' notices (assets/license, internal/plugin/mail/CREDITS)
 	GOCREDITS=$(abspath $(GOCREDITS)) go generate ./assets/license
 
 # The notices are as the dependencies are: make credits writes them anew.
@@ -73,7 +73,7 @@ credits-check: $(GOCREDITS)
 # than a notice (or none known). Its warnings, of assembly it cannot read,
 # are not shown.
 licenses-check: $(GO_LICENSES)
-	GOFLAGS=-tags=plugin_all $(GO_LICENSES) check $(PKG) ./plugin/mail/cmd/sshtash-mail \
+	GOFLAGS=-tags=plugin_all $(GO_LICENSES) check $(PKG) ./internal/plugin/mail/cmd/sshtash-mail \
 		--ignore github.com/onee-only/sshtash \
 		--disallowed_types=forbidden,restricted,reciprocal,unknown \
 		--logtostderr=false --stderrthreshold=ERROR --log_file=/dev/null

@@ -17,7 +17,7 @@ import (
 	"github.com/onee-only/sshtash/cmd/sshtash/utils/load"
 	"github.com/onee-only/sshtash/internal/frontend"
 	"github.com/onee-only/sshtash/internal/frontend/detail"
-	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
 )
 
 // closeTimeout is how long, as the TUI ends, the changes it was making
@@ -68,12 +68,14 @@ func NewCmd() *cobra.Command {
 				},
 				// Whoever runs sshtash locally has its data: they are the
 				// admin.
-				Private:   true,
-				Manage:    plugins.Manager(),
-				Tabs:      plugins.Tabs,
-				Labels:    plugins.Labels,
-				Relabeled: plugins.Relabeled,
-				Settings:  plugins.Settings,
+				Private:    true,
+				Manage:     plugins.Manager(),
+				Tabs:       plugins.Tabs,
+				Labels:     plugins.Labels,
+				Relabeled:  plugins.Relabeled,
+				Settings:   plugins.Settings,
+				FileSize:   int64(cfg.Limits.FileSize),
+				RenderSize: int64(cfg.Limits.RenderSize),
 			})
 			p := tea.NewProgram(
 				m,

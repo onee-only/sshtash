@@ -15,12 +15,18 @@ import (
 	"github.com/go-git/go-billy/v6/memfs"
 	"github.com/go-git/go-git/v6/plumbing"
 
-	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
+	"github.com/onee-only/sshtash/internal/frontend/utils/limits"
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
+
+// sizes are the screen's limits, the configuration's defaults.
+var sizes = limits.Limits{
+	FileSize:   git_util.FileSize,
+	RenderSize: git_util.RenderSize,
+}
 
 // fixture builds a repository at "repo" inside fs.
 type fixture func(fs billy.Filesystem) error
@@ -46,7 +52,7 @@ func newModelIn(t *testing.T, ctx context.Context, build fixture, repo metadata.
 		t.Fatalf("fixture: %v", err)
 	}
 	open := func(metadata.Repo) (Git, error) { return git.Open(fs, "repo") }
-	m := New(ctx, repo, open, "ssh://example/"+repo.Path, true)
+	m := New(ctx, repo, open, "ssh://example/"+repo.Path, true, sizes)
 	m.SetSize(100, 30)
 	for _, c := range configure {
 		c(&m)
@@ -170,7 +176,7 @@ func TestTipCommitLoaded(t *testing.T) {
 
 func TestOpenFailureIsReported(t *testing.T) {
 	open := func(metadata.Repo) (Git, error) { return nil, errors.New("disk on fire") }
-	m := New(context.Background(), metadata.Repo{Name: "broken", Path: "repo"}, open, "", true)
+	m := New(context.Background(), metadata.Repo{Name: "broken", Path: "repo"}, open, "", true, sizes)
 	m.SetSize(100, 30)
 	m = drive.Run(m, m.Init())
 	plain := plainView(m)
@@ -218,7 +224,7 @@ func TestHeadFailureIsReported(t *testing.T) {
 		r, err := git.Open(fs, "repo")
 		return brokenHead{r}, err
 	}
-	m := New(context.Background(), metadata.Repo{Name: "linear", Path: "repo"}, open, "", true)
+	m := New(context.Background(), metadata.Repo{Name: "linear", Path: "repo"}, open, "", true, sizes)
 	m.SetSize(100, 30)
 	m = drive.Run(m, m.Init())
 
@@ -440,12 +446,12 @@ func TestFallbackToTag(t *testing.T) {
 	}
 }
 
-// TestReadmeTooLarge checks that a README over browse.MaxBlobSize() is reported by
+// TestReadmeTooLarge checks that a README over git_util.FileSize is reported by
 // name instead of being rendered.
 func TestReadmeTooLarge(t *testing.T) {
 	m := newModel(t, func(fs billy.Filesystem) error {
 		return git_util.NewBareRepo(fs, "repo").
-			Write("README.md", strings.Repeat("a", int(browse.MaxBlobSize())+1)).
+			Write("README.md", strings.Repeat("a", int(git_util.FileSize)+1)).
 			Commit("huge readme").Err()
 	}, metadata.Repo{Name: "huge", Path: "repo"})
 

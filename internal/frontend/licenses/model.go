@@ -16,10 +16,10 @@ import (
 
 	"github.com/onee-only/sshtash/assets/license"
 	"github.com/onee-only/sshtash/internal/frontend/components/footer"
+	"github.com/onee-only/sshtash/internal/frontend/utils/cursor"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
-	"github.com/onee-only/sshtash/plugin/tui/cursor"
 )
 
 // BackMsg is emitted when the user leaves the list (esc or q).

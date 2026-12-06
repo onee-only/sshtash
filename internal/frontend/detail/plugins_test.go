@@ -12,9 +12,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/go-git/go-billy/v6"
 
-	"github.com/onee-only/sshtash/internal/metadata"
-	"github.com/onee-only/sshtash/plugin/api"
-	"github.com/onee-only/sshtash/plugin/tui"
+	"github.com/onee-only/sshtash/internal/frontend/ext"
+	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
+	"github.com/onee-only/sshtash/internal/server/conn/access"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
@@ -42,15 +43,15 @@ type started struct{}
 
 func (f fakeTab) Init() tea.Cmd            { return func() tea.Msg { return started{} } }
 func (f fakeTab) Title() string            { return f.title }
-func (f fakeTab) SetSize(w, h int) tui.Tab { f.width, f.height = w, h; return f }
-func (f fakeTab) Hints() []tui.Hint        { return []tui.Hint{tui.Bind("p", "ping")} }
+func (f fakeTab) SetSize(w, h int) ext.Tab { f.width, f.height = w, h; return f }
+func (f fakeTab) Hints() []keyhint.Binding { return []keyhint.Binding{keyhint.Bind("p", "ping")} }
 func (f fakeTab) Typing() bool             { return f.typing }
 func (f fakeTab) Nested() bool             { return f.nested }
 func (f fakeTab) View() string {
 	return f.title + " started=" + strconv.FormatBool(f.started) + " keys=" + strings.Join(f.keys, ",") + " pongs=" + itoa(f.pongs) + " rev=" + f.commit
 }
 
-func (f fakeTab) Update(msg tea.Msg) (tui.Tab, tea.Cmd) {
+func (f fakeTab) Update(msg tea.Msg) (ext.Tab, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		f.keys = append(f.keys, msg.String())
@@ -79,10 +80,10 @@ func (f fakeTab) Update(msg tea.Msg) (tui.Tab, tea.Cmd) {
 		f.started = true
 	case pong:
 		f.pongs = msg.n
-	case tui.RevMsg:
+	case ext.RevMsg:
 		f.revs++
 		f.commit = msg.Commit[:7]
-	case tui.RenamedMsg:
+	case ext.RenamedMsg:
 		f.renamedTo = msg.Repo.Name
 	}
 	return f, nil
@@ -91,11 +92,11 @@ func (f fakeTab) Update(msg tea.Msg) (tui.Tab, tea.Cmd) {
 func itoa(n int) string { return strings.Repeat("|", n) }
 
 // withFakeTabs has a model offer two plugin tabs, A and B.
-func withFakeTabs(v api.Viewer, seen *tui.TabContext) func(*Model) {
+func withFakeTabs(v access.Viewer, seen *ext.TabContext) func(*Model) {
 	return func(m *Model) {
-		*m = m.WithTabs(func(_ context.Context, tc tui.TabContext) []tui.Tab {
+		*m = m.WithTabs(func(_ context.Context, tc ext.TabContext) []ext.Tab {
 			*seen = tc
-			return []tui.Tab{fakeTab{title: "Alpha"}, fakeTab{title: "Beta"}}
+			return []ext.Tab{fakeTab{title: "Alpha"}, fakeTab{title: "Beta"}}
 		}, v)
 	}
 }
@@ -106,13 +107,13 @@ type sizedTab struct {
 	sized *int
 }
 
-func (s sizedTab) SetSize(w, h int) tui.Tab {
+func (s sizedTab) SetSize(w, h int) ext.Tab {
 	*s.sized++
 	s.fakeTab = s.fakeTab.SetSize(w, h).(fakeTab)
 	return s
 }
 
-func (s sizedTab) Update(msg tea.Msg) (tui.Tab, tea.Cmd) {
+func (s sizedTab) Update(msg tea.Msg) (ext.Tab, tea.Cmd) {
 	t, cmd := s.fakeTab.Update(msg)
 	s.fakeTab = t.(fakeTab)
 	return s, cmd
@@ -123,9 +124,9 @@ func (s sizedTab) Update(msg tea.Msg) (tui.Tab, tea.Cmd) {
 func TestSizedOnlyOnResize(t *testing.T) {
 	sized := 0
 	m := newModel(t, builder(git_util.FileTree), metadata.Repo{Name: "r", Path: "repo"}, func(m *Model) {
-		*m = m.WithTabs(func(context.Context, tui.TabContext) []tui.Tab {
-			return []tui.Tab{sizedTab{fakeTab{title: "A"}, &sized}}
-		}, api.Viewer{})
+		*m = m.WithTabs(func(context.Context, ext.TabContext) []ext.Tab {
+			return []ext.Tab{sizedTab{fakeTab{title: "A"}, &sized}}
+		}, access.Viewer{})
 	})
 	m = switchTo(m, tabCode)
 	sized = 0
@@ -144,9 +145,9 @@ func TestSizedOnlyOnResize(t *testing.T) {
 // own, are told of the revision and the repository, take the keys the
 // screen does not, and alone get their own replies.
 func TestPluginTabs(t *testing.T) {
-	var seen tui.TabContext
+	var seen ext.TabContext
 	repo := metadata.Repo{Name: "poem", Path: "repo"}
-	m := newModel(t, builder(git_util.LinearHistory), repo, withFakeTabs(api.Viewer{Admin: true}, &seen))
+	m := newModel(t, builder(git_util.LinearHistory), repo, withFakeTabs(access.Viewer{Admin: true}, &seen))
 	if seen.Repo.Name != "poem" || !seen.Viewer.Admin || !seen.Theme.Dark {
 		t.Errorf("the tabs were made with %+v", seen)
 	}
@@ -192,8 +193,8 @@ func TestPluginTabs(t *testing.T) {
 // TestPluginTabTyping checks a tab that is typing takes every key, esc
 // and q included, and its hints alone are shown.
 func TestPluginTabTyping(t *testing.T) {
-	var seen tui.TabContext
-	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "poem", Path: "repo"}, withFakeTabs(api.Viewer{}, &seen))
+	var seen ext.TabContext
+	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "poem", Path: "repo"}, withFakeTabs(access.Viewer{}, &seen))
 	m = drive.Press(m, "tab", "tab", "tab", "i", "q", "esc", "tab", "b")
 	if m.picker.IsOpen() || m.closed {
 		t.Fatal("a key went to the screen while the tab was typing")
@@ -213,8 +214,8 @@ func TestPluginTabTyping(t *testing.T) {
 // TestPluginTabNested checks a tab with a view open within it takes esc
 // and q, to step out of it, and the screen has them again once it has.
 func TestPluginTabNested(t *testing.T) {
-	var seen tui.TabContext
-	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "poem", Path: "repo"}, withFakeTabs(api.Viewer{}, &seen))
+	var seen ext.TabContext
+	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "poem", Path: "repo"}, withFakeTabs(access.Viewer{}, &seen))
 	m = drive.Press(m, "tab", "tab", "tab", "n", "esc", "n", "q")
 	if m.closed {
 		t.Fatal("esc or q left the screen while the tab was nested")
@@ -230,8 +231,8 @@ func TestPluginTabNested(t *testing.T) {
 // TestPluginTabRuntime checks what a tab asks of the runtime (the
 // clipboard) reaches it, rather than being taken for a reply.
 func TestPluginTabRuntime(t *testing.T) {
-	var seen tui.TabContext
-	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "poem", Path: "repo"}, withFakeTabs(api.Viewer{}, &seen))
+	var seen ext.TabContext
+	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "poem", Path: "repo"}, withFakeTabs(access.Viewer{}, &seen))
 	m = drive.Press(m, "tab", "tab", "tab")
 	_, cmd := m.Update(drive.Key("w"))
 	if cmd == nil {
@@ -250,9 +251,9 @@ func TestPluginTabRuntime(t *testing.T) {
 // TestPluginTabsEmpty checks an empty repository offers the plugins' tabs
 // too, started, taking their keys, though no revision is told them.
 func TestPluginTabsEmpty(t *testing.T) {
-	var seen tui.TabContext
+	var seen ext.TabContext
 	m := newModel(t, func(fs billy.Filesystem) error { return git_util.InitBareRepo(fs, "repo") },
-		metadata.Repo{Name: "empty", Path: "repo"}, withFakeTabs(api.Viewer{Admin: true}, &seen))
+		metadata.Repo{Name: "empty", Path: "repo"}, withFakeTabs(access.Viewer{Admin: true}, &seen))
 	if bar := lineWith(m, "Alpha"); !strings.Contains(bar, "Beta") {
 		t.Fatalf("no plugin tabs:\n%s", plainView(m))
 	}
@@ -270,11 +271,11 @@ func TestPluginTabsEmpty(t *testing.T) {
 func TestPluginNotes(t *testing.T) {
 	note := "Mirror of https://example.com/x.git"
 	var asked int
-	var seen api.Viewer
-	labels := func(_ context.Context, repos []metadata.Repo, v api.Viewer) map[string][]tui.Label {
+	var seen access.Viewer
+	labels := func(_ context.Context, repos []metadata.Repo, v access.Viewer) map[string][]ext.Label {
 		asked++
 		seen = v
-		return map[string][]tui.Label{repos[0].Path: {{Tag: "mirror", Note: note}, {Tag: "only-a-tag"}}}
+		return map[string][]ext.Label{repos[0].Path: {{Tag: "mirror", Note: note}, {Tag: "only-a-tag"}}}
 	}
 	waits := 0
 	relabeled := func(context.Context, tea.Msg) tea.Cmd { // no change comes, but what is sent
@@ -282,7 +283,7 @@ func TestPluginNotes(t *testing.T) {
 		return func() tea.Msg { return nil }
 	}
 	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "poem", Path: "repo"}, func(m *Model) {
-		*m = m.WithLabels(labels, relabeled, api.Viewer{Admin: true})
+		*m = m.WithLabels(labels, relabeled, access.Viewer{Admin: true})
 	})
 	if line := lineWith(m, "poem"); !strings.Contains(line, note) || strings.Contains(line, "only-a-tag") || asked != 1 || !seen.Admin {
 		t.Errorf("header %q, asked %d for %+v", line, asked, seen)
@@ -297,8 +298,8 @@ func TestPluginNotes(t *testing.T) {
 // TestPluginTabPaste checks what is pasted goes to the plugin tab shown,
 // while it is typing, and to it alone; and not at all when it is not.
 func TestPluginTabPaste(t *testing.T) {
-	var seen tui.TabContext
-	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "poem", Path: "repo"}, withFakeTabs(api.Viewer{}, &seen))
+	var seen ext.TabContext
+	m := newModel(t, builder(git_util.LinearHistory), metadata.Repo{Name: "poem", Path: "repo"}, withFakeTabs(access.Viewer{}, &seen))
 	m = drive.Press(m, "tab", "tab", "tab")
 	m = drive.Send(m, tea.PasteMsg{Content: "ignored"})
 	m = drive.Press(m, "i")

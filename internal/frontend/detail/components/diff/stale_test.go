@@ -17,7 +17,7 @@ import (
 func TestStaleFileDiff(t *testing.T) {
 	ra, ca := repo(t, git_util.ChangeKinds)
 	rb, cb := repo(t, git_util.LinearHistory)
-	m := diff.New(t.Context(), diff.Styles{}).SetSize(100, 20)
+	m := diff.New(t.Context(), diff.Styles{}, sizes).SetSize(100, 20)
 	m, cmd := m.Open(ra, ca[0].Hash, "", "")
 	m = drive.Run(m, cmd)
 	m, late := m.Work()
@@ -37,7 +37,7 @@ func TestStaleFileDiff(t *testing.T) {
 // open as it is: panned, it stays panned.
 func TestOtherFileDiff(t *testing.T) {
 	r, commits := repo(t, git_util.ChangeKinds)
-	m := diff.New(t.Context(), diff.Styles{}).SetSize(16, 20)
+	m := diff.New(t.Context(), diff.Styles{}, sizes).SetSize(16, 20)
 	m, cmd := m.Open(r, commits[0].Hash, "poem.txt", "")
 	m = drive.Run(m, cmd)
 	m, first := m.Work()

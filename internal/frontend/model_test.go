@@ -13,14 +13,14 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/onee-only/sshtash/assets/license"
-	"github.com/onee-only/sshtash/internal/address"
 	"github.com/onee-only/sshtash/internal/frontend/detail"
+	"github.com/onee-only/sshtash/internal/frontend/ext"
 	"github.com/onee-only/sshtash/internal/frontend/index"
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
-	"github.com/onee-only/sshtash/plugin/api"
-	"github.com/onee-only/sshtash/plugin/tui"
+	"github.com/onee-only/sshtash/internal/server/conn/access"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
+	"github.com/onee-only/sshtash/internal/utils/address"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	"github.com/onee-only/sshtash/tests/utils/stub"
 )
@@ -49,7 +49,7 @@ func openManagedWith(t *testing.T, wrap func(*repos.Manager) Manager) (Model, *r
 		t.Fatalf("stub: %v", err)
 	}
 	svc := metadata.NewService(store)
-	manage := repos.New(svc, git.NewPool(fs, 0))
+	manage := repos.New(svc, git.NewPool(fs, git.Limits{}))
 	m := New(Options{
 		Context: t.Context(),
 		Repos:   svc,
@@ -152,7 +152,7 @@ func TestPrivate(t *testing.T) {
 		t.Fatalf("stub: %v", err)
 	}
 	svc := metadata.NewService(store)
-	if _, err := repos.New(svc, git.NewPool(fs, 0)).Create(t.Context(), repos.Change{Name: "hidden-one", Private: true}); err != nil {
+	if _, err := repos.New(svc, git.NewPool(fs, git.Limits{})).Create(t.Context(), repos.Change{Name: "hidden-one", Private: true}); err != nil {
 		t.Fatal(err)
 	}
 	for _, private := range []bool{false, true} {
@@ -174,7 +174,7 @@ func TestPrivateSinceListed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stub: %v", err)
 	}
-	svc, pool := metadata.NewService(store), git.NewPool(fs, 0)
+	svc, pool := metadata.NewService(store), git.NewPool(fs, git.Limits{})
 	manage := repos.New(svc, pool)
 	if _, err := manage.Create(t.Context(), repos.Change{Name: "turning-private"}); err != nil {
 		t.Fatal(err)
@@ -306,12 +306,12 @@ func TestLabelsShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := metadata.NewService(store)
-	var viewers []api.Viewer
-	labels := func(_ context.Context, repos []metadata.Repo, v api.Viewer) map[string][]tui.Label {
+	var viewers []access.Viewer
+	labels := func(_ context.Context, repos []metadata.Repo, v access.Viewer) map[string][]ext.Label {
 		viewers = append(viewers, v)
-		out := map[string][]tui.Label{}
+		out := map[string][]ext.Label{}
 		for _, r := range repos {
-			out[r.Path] = []tui.Label{{Tag: "mirror", Note: "Mirror of https://example.com/" + r.Name}}
+			out[r.Path] = []ext.Label{{Tag: "mirror", Note: "Mirror of https://example.com/" + r.Name}}
 		}
 		return out
 	}
@@ -373,7 +373,7 @@ func openAt(t *testing.T, target address.Target, private bool) Model {
 		t.Fatalf("stub: %v", err)
 	}
 	svc := metadata.NewService(store)
-	if _, err := repos.New(svc, git.NewPool(fs, 0)).Create(t.Context(), repos.Change{Name: "Hidden", Private: true}); err != nil {
+	if _, err := repos.New(svc, git.NewPool(fs, git.Limits{})).Create(t.Context(), repos.Change{Name: "Hidden", Private: true}); err != nil {
 		t.Fatal(err)
 	}
 	m := New(Options{
@@ -454,7 +454,7 @@ func TestIndexRelabeledFromDetail(t *testing.T) {
 	var waiting []tea.Msg // what each wait would reply, in turn
 	m := New(Options{
 		Context: t.Context(), Repos: metadata.NewService(store), Private: true,
-		Labels: func(context.Context, []metadata.Repo, api.Viewer) map[string][]tui.Label { return nil },
+		Labels: func(context.Context, []metadata.Repo, access.Viewer) map[string][]ext.Label { return nil },
 		Relabeled: func(_ context.Context, msg tea.Msg) tea.Cmd {
 			waiting = append(waiting, msg)
 			return nil

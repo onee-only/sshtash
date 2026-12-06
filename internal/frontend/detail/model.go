@@ -41,10 +41,11 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/picker"
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/readme"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
+	"github.com/onee-only/sshtash/internal/frontend/ext"
+	"github.com/onee-only/sshtash/internal/frontend/utils/limits"
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/internal/metadata"
-	"github.com/onee-only/sshtash/plugin/api"
-	"github.com/onee-only/sshtash/plugin/tui"
+	"github.com/onee-only/sshtash/internal/server/conn/access"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
 )
 
 // BackMsg is emitted when the user leaves the detail screen (esc or q with
@@ -72,6 +73,8 @@ type Model struct {
 	// they all stop when the session ends or the user leaves (stop).
 	ctx  context.Context
 	stop context.CancelFunc
+	// limits are how large what the screen reads, and renders, may be.
+	limits limits.Limits
 
 	repo       metadata.Repo
 	open       Opener
@@ -161,7 +164,7 @@ type refList struct {
 type labelling struct {
 	maker     LabelMaker
 	relabeled Relabeled // nil if they do not change
-	viewer    api.Viewer
+	viewer    access.Viewer
 	notes     []string
 }
 
@@ -169,20 +172,22 @@ type labelling struct {
 // is opened through open when the screen initialises, off the UI goroutine.
 // remoteAddr is the clone address the "c" binding copies, or "" when the
 // transport has none. dark is the terminal background as known so far; a
-// later tea.BackgroundColorMsg updates it.
-func New(ctx context.Context, repo metadata.Repo, open Opener, remoteAddr string, dark bool) Model {
+// later tea.BackgroundColorMsg updates it. What the screen reads and
+// renders is within l.
+func New(ctx context.Context, repo metadata.Repo, open Opener, remoteAddr string, dark bool, l limits.Limits) Model {
 	ctx, stop := context.WithCancel(ctx)
 	return Model{
 		ctx:        ctx,
 		stop:       stop,
+		limits:     l,
 		repo:       repo,
 		open:       open,
 		remoteAddr: remoteAddr,
 		dark:       dark,
 		styles:     defaultStyles(),
-		readme:     readme.New(ctx, defaultStyles().readme).SetDark(dark),
-		file:       file.New(ctx, defaultStyles().file).SetDark(dark),
-		diff:       diff.New(ctx, defaultStyles().diff),
+		readme:     readme.New(ctx, defaultStyles().readme, l).SetDark(dark),
+		file:       file.New(ctx, defaultStyles().file, l).SetDark(dark),
+		diff:       diff.New(ctx, defaultStyles().diff, l),
 		picker:     picker.New(ctx, defaultStyles().picker),
 		history:    history.New(ctx, defaultStyles().history),
 		code:       code.New(ctx, defaultStyles().code),
@@ -321,7 +326,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		m.tipCommit = msg.commit
 		m.rev = msg.commit.Hash
-		m, told := m.toPlugins(tui.RevMsg{Commit: m.rev})
+		m, told := m.toPlugins(ext.RevMsg{Commit: m.rev})
 		cmd := tea.Batch(m.loadPinned(), told, m.findPathCmd())
 		return m, cmd
 
@@ -402,7 +407,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		repo := msg.Repo
 		// The plugin tabs hold the repository as it was: tell them of the
 		// save, a rename perhaps, so an address they show stays right.
-		m, told := m.toPlugins(tui.RenamedMsg{Repo: repo})
+		m, told := m.toPlugins(ext.RenamedMsg{Repo: repo})
 		return m, tea.Batch(told, func() tea.Msg { return UpdatedMsg{Repo: repo} })
 
 	case manage.DeletedMsg:

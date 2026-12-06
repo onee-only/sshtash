@@ -29,8 +29,9 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/markdown"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/pane"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
+	"github.com/onee-only/sshtash/internal/frontend/utils/job"
+	"github.com/onee-only/sshtash/internal/frontend/utils/limits"
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/plugin/tui/job"
 )
 
 // AbsentMsg tells the screen the revision shown has no README.
@@ -53,6 +54,7 @@ type loadedMsg struct {
 type Model struct {
 	ctx    context.Context
 	styles Styles
+	limits limits.Limits
 
 	width, height int
 	dark          bool
@@ -73,9 +75,17 @@ type Model struct {
 	renders markdown.Renders
 }
 
-// New builds the tab, whose loads run in ctx.
-func New(ctx context.Context, st Styles) Model {
-	return Model{ctx: ctx, styles: st, width: 1, height: 1, vp: viewport.New()}
+// New builds the tab, whose loads run in ctx, within l.
+func New(ctx context.Context, st Styles, l limits.Limits) Model {
+	return Model{
+		ctx:     ctx,
+		styles:  st,
+		limits:  l,
+		width:   1,
+		height:  1,
+		vp:      viewport.New(),
+		renders: markdown.Renders{MaxBytes: l.RenderSize},
+	}
 }
 
 // SetSize sets the width and height of the tab's content area; Work then
@@ -105,9 +115,9 @@ func (m Model) Load(r browse.Reader, rev string) (Model, tea.Cmd) {
 		return m, nil
 	}
 	m.rev, m.job = rev, job.New()
-	ctx, id := m.ctx, m.job.ID()
+	ctx, id, maxSize := m.ctx, m.job.ID(), m.limits.FileSize
 	return m, func() tea.Msg {
-		readme, err := browse.ReadReadme(ctx, r, rev)
+		readme, err := browse.ReadReadme(ctx, r, rev, maxSize)
 		return loadedMsg{job: id, rev: rev, readme: readme, err: err}
 	}
 }
@@ -221,7 +231,7 @@ func (m Model) note() (string, bool) {
 	case m.rev == "" || m.loaded != m.rev:
 		return "Loading…", true
 	case errors.Is(m.err, git.ErrTooLarge):
-		return m.readme.Name + " is too large to display (" + browse.TooLarge() + ").", true
+		return m.readme.Name + " is too large to display (" + m.limits.TooLarge() + ").", true
 	case m.err != nil:
 		return "Failed to load README:\n" + m.err.Error(), true
 	case m.readme.Name == "":

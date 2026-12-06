@@ -137,7 +137,7 @@ func TestHighlightLineCount(t *testing.T) {
 		"spanning lines */",
 		"func main() {}",
 	}
-	got, err := Highlight(context.Background(), Detect("main.go", ""), lines, true)
+	got, err := Highlight(context.Background(), Detect("main.go", ""), lines, true, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestHighlightPreservesText(t *testing.T) {
 		"func main() { println(s) }",
 		"\tx := 1 // tabs are expanded before highlighting, but keep any",
 	}
-	got, err := Highlight(context.Background(), Detect("main.go", ""), lines, true)
+	got, err := Highlight(context.Background(), Detect("main.go", ""), lines, true, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestHighlightPreservesText(t *testing.T) {
 }
 
 func TestHighlightColorsMultilineComment(t *testing.T) {
-	got, err := Highlight(context.Background(), Detect("main.go", ""), []string{"/* line one", "line two */"}, true)
+	got, err := Highlight(context.Background(), Detect("main.go", ""), []string{"/* line one", "line two */"}, true, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,11 +185,11 @@ func TestHighlightColorsMultilineComment(t *testing.T) {
 
 func TestThemesDiffer(t *testing.T) {
 	lines := []string{"func main() {}"}
-	dark, err := Highlight(context.Background(), Detect("main.go", ""), lines, true)
+	dark, err := Highlight(context.Background(), Detect("main.go", ""), lines, true, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	light, err := Highlight(context.Background(), Detect("main.go", ""), lines, false)
+	light, err := Highlight(context.Background(), Detect("main.go", ""), lines, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestThemesDiffer(t *testing.T) {
 }
 
 func TestNoBackground(t *testing.T) {
-	out, err := Highlight(context.Background(), Detect("main.go", ""), []string{"func main() {}"}, true)
+	out, err := Highlight(context.Background(), Detect("main.go", ""), []string{"func main() {}"}, true, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestHighlightCancelled(t *testing.T) {
 	for i := range big {
 		big[i] = "func f() { x := 1 + 2 } // comment"
 	}
-	if _, err := Highlight(ctx, Detect("main.go", ""), big, true); !errors.Is(err, context.Canceled) {
+	if _, err := Highlight(ctx, Detect("main.go", ""), big, true, 0); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }
@@ -238,18 +238,19 @@ func TestHighlightCancelled(t *testing.T) {
 // being lexed; and that text under them that some lexers take seconds over
 // stops soon once it is no longer wanted.
 func TestHighlightTooLarge(t *testing.T) {
+	const maxBytes = 256 << 10
 	lexer := Detect("main.go", "")
 	for name, lines := range map[string][]string{
 		"a long line":  {"x := 1", strings.Repeat("a", MaxLineBytes+1)},
-		"a large file": slices.Repeat([]string{strings.Repeat("a", 1000)}, int(MaxBytes())/1000+1),
+		"a large file": slices.Repeat([]string{strings.Repeat("a", 1000)}, maxBytes/1000+1),
 	} {
-		if _, err := Highlight(context.Background(), lexer, lines, true); !errors.Is(err, ErrTooLarge) {
+		if _, err := Highlight(context.Background(), lexer, lines, true, maxBytes); !errors.Is(err, ErrTooLarge) {
 			t.Errorf("%s: %v, want ErrTooLarge", name, err)
 		}
 	}
 	// What lexers take long over is stopped between its tokens: there are
 	// many, each of a line at most.
-	under := int(MaxBytes())/MaxLineBytes - 1
+	under := maxBytes/MaxLineBytes - 1
 	for path, line := range map[string]string{
 		"s.sql": strings.Repeat("--", MaxLineBytes/2),
 		"z.md":  strings.Repeat("*", MaxLineBytes),
@@ -257,7 +258,7 @@ func TestHighlightTooLarge(t *testing.T) {
 	} {
 		ctx := &countdown{Context: context.Background()}
 		ctx.left.Store(int64(under / 2))
-		if _, err := Highlight(ctx, Detect(path, ""), slices.Repeat([]string{line}, under), true); !errors.Is(err, context.Canceled) {
+		if _, err := Highlight(ctx, Detect(path, ""), slices.Repeat([]string{line}, under), true, maxBytes); !errors.Is(err, context.Canceled) {
 			t.Errorf("%s: %v, want it stopped as its context was, %d tokens in", path, err, under/2)
 		}
 	}

@@ -6,8 +6,6 @@ package remote
 import (
 	"errors"
 	"testing"
-
-	"github.com/onee-only/sshtash/plugin/api"
 )
 
 func TestParseURL(t *testing.T) {
@@ -26,8 +24,8 @@ func TestParseURL(t *testing.T) {
 		"file:///etc", "/srv/repo.git", "git://h/x", "https://github.com", "",
 		"https://h/x.git?token=secret", "https://h/x.git?", "https://h/x.git#frag",
 	} {
-		if _, err := ParseURL(raw); !errors.Is(err, api.ErrRemoteURL) {
-			t.Errorf("%s: %v, want api.ErrRemoteURL", raw, err)
+		if _, err := ParseURL(raw); !errors.Is(err, ErrRemoteURL) {
+			t.Errorf("%s: %v, want ErrRemoteURL", raw, err)
 		}
 	}
 }

@@ -202,6 +202,14 @@ func LongReadme(fs billy.Filesystem, rel string) *Builder {
 		Commit("write the README")
 }
 
+// FileSize and RenderSize are the configuration's default limits.file_size
+// and limits.render_size, for the screens to be tested within: FileKinds'
+// big.log is over FileSize.
+const (
+	FileSize   = 1 << 20
+	RenderSize = 256 << 10
+)
+
 // FileKindsSubmoduleCommit is the commit FileKinds' submodule is pinned to.
 const FileKindsSubmoduleCommit = "0123456789abcdef0123456789abcdef01234567"
 

@@ -7,8 +7,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/components/repoform"
-	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
 )
 
 // Creator creates an empty repository as c says, and returns its catalog

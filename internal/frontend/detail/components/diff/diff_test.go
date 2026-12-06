@@ -18,10 +18,17 @@ import (
 	"github.com/go-git/go-billy/v6/memfs"
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/diff"
+	"github.com/onee-only/sshtash/internal/frontend/utils/limits"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
+
+// sizes are the screen's limits, the configuration's defaults.
+var sizes = limits.Limits{
+	FileSize:   git_util.FileSize,
+	RenderSize: git_util.RenderSize,
+}
 
 // repo builds a fixture and opens it, with its history newest first.
 func repo(t *testing.T, build func(billy.Filesystem, string) *git_util.Builder) (*git.Repository, []git.Commit) {
@@ -68,7 +75,7 @@ func press(m diff.Model, keys ...string) diff.Model {
 // open opens the diff of commit, 100×20, and lets it list and diff.
 func open(t *testing.T, r diff.Reader, commit, focus, tipOf string) diff.Model {
 	t.Helper()
-	m := diff.New(t.Context(), diff.Styles{}).SetSize(100, 20)
+	m := diff.New(t.Context(), diff.Styles{}, sizes).SetSize(100, 20)
 	m, cmd := m.Open(r, commit, focus, tipOf)
 	return work(drive.Run(m, cmd))
 }
@@ -234,7 +241,7 @@ func TestFocus(t *testing.T) {
 		t.Errorf("not opened on the renamed file:\n%s", view(m))
 	}
 
-	m := diff.New(t.Context(), diff.Styles{}).SetSize(100, 20)
+	m := diff.New(t.Context(), diff.Styles{}, sizes).SetSize(100, 20)
 	m, cmd := m.Open(r, commits[0].Hash, "nowhere.txt", "")
 	var notice string
 	for _, msg := range drive.Replies(cmd) {
@@ -375,7 +382,7 @@ func TestWorkOrder(t *testing.T) {
 	r, commits := repo(t, git_util.ChangeKinds)
 	s := &slowReader{Repository: r, release: make(chan struct{})}
 	close(s.release)
-	m := diff.New(t.Context(), diff.Styles{}).SetSize(100, 20)
+	m := diff.New(t.Context(), diff.Styles{}, sizes).SetSize(100, 20)
 	m, cmd := m.Open(s, commits[0].Hash, "poem.txt", "")
 	m = drive.Run(m, cmd)
 	m, first := m.Work()
@@ -405,7 +412,7 @@ func TestWorkOnScreen(t *testing.T) {
 	})
 	s := &slowReader{Repository: r, release: make(chan struct{})}
 	close(s.release)
-	m := diff.New(t.Context(), diff.Styles{}).SetSize(100, 5)
+	m := diff.New(t.Context(), diff.Styles{}, sizes).SetSize(100, 5)
 	m, cmd := m.Open(s, commits[0].Hash, "", "")
 	m = work(drive.Run(m, cmd))
 	if n := len(s.diffed); n == 0 || n > 5 {
@@ -436,7 +443,7 @@ func TestCloseCancels(t *testing.T) {
 		r, commits := repo(t, git_util.ChangeKinds)
 		s := &slowReader{Repository: r, release: make(chan struct{})}
 		defer close(s.release)
-		m := diff.New(t.Context(), diff.Styles{}).SetSize(100, 20)
+		m := diff.New(t.Context(), diff.Styles{}, sizes).SetSize(100, 20)
 		m, cmd := m.Open(s, commits[0].Hash, "", "")
 		m = drive.Run(m, cmd)
 		m, job := m.Work()
@@ -469,9 +476,9 @@ func TestCloseCancels(t *testing.T) {
 func TestOtherViewsReplies(t *testing.T) {
 	ra, ca := repo(t, git_util.ChangeKinds)
 	rb, cb := repo(t, git_util.LinearHistory)
-	a := diff.New(t.Context(), diff.Styles{}).SetSize(100, 20)
+	a := diff.New(t.Context(), diff.Styles{}, sizes).SetSize(100, 20)
 	a, late := a.Open(ra, ca[0].Hash, "", "")
-	b := diff.New(t.Context(), diff.Styles{}).SetSize(100, 20)
+	b := diff.New(t.Context(), diff.Styles{}, sizes).SetSize(100, 20)
 	b, own := b.Open(rb, cb[0].Hash, "", "")
 	if b, _ = b.Update(late()); strings.Contains(view(b), "poem.txt") {
 		t.Fatalf("the other view's list was taken:\n%s", view(b))
@@ -488,7 +495,7 @@ func TestJobsInContext(t *testing.T) {
 	r, commits := repo(t, git_util.ChangeKinds)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	m := diff.New(ctx, diff.Styles{}).SetSize(100, 20)
+	m := diff.New(ctx, diff.Styles{}, sizes).SetSize(100, 20)
 	m, cmd := m.Open(r, commits[0].Hash, "", "")
 	if m = drive.Run(m, cmd); !strings.Contains(view(m), "Failed to list changes:\n"+context.Canceled.Error()) {
 		t.Errorf("listing in a cancelled context:\n%s", view(m))
@@ -499,7 +506,7 @@ func TestJobsInContext(t *testing.T) {
 // dropped.
 func TestStaleList(t *testing.T) {
 	r, commits := repo(t, git_util.ChangeKinds)
-	m := diff.New(t.Context(), diff.Styles{}).SetSize(100, 20)
+	m := diff.New(t.Context(), diff.Styles{}, sizes).SetSize(100, 20)
 	m, old := m.Open(r, commits[1].Hash, "", "")
 	m, cmd := m.Open(r, commits[0].Hash, "", "")
 	for _, order := range drive.Orders(2) {
@@ -518,7 +525,7 @@ func TestNotes(t *testing.T) {
 	if m := open(t, failing, commits[0].Hash, "", ""); !strings.Contains(view(m), "Failed to list changes:\ndisk on fire") {
 		t.Errorf("failed listing:\n%s", view(m))
 	}
-	m := diff.New(t.Context(), diff.Styles{}).SetSize(100, 20)
+	m := diff.New(t.Context(), diff.Styles{}, sizes).SetSize(100, 20)
 	if m, _ = m.Open(r, commits[0].Hash, "", ""); !strings.Contains(view(m), "Loading…") {
 		t.Errorf("before the list:\n%s", view(m))
 	}
@@ -552,7 +559,7 @@ func TestBarHeight(t *testing.T) {
 		}
 	}
 	// The compare line and the rule; over a file, its line between them.
-	m := diff.New(t.Context(), diff.Styles{}).SetSize(100, 20)
+	m := diff.New(t.Context(), diff.Styles{}, sizes).SetSize(100, 20)
 	check("closed", m, 2)
 	m, cmd := m.Open(r, commits[0].Hash, "", "main")
 	check("listing", m, 2)

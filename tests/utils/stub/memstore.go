@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
 )
 
 // memStore is an in-memory metadata.Store used by the stub. It mirrors the

@@ -15,7 +15,8 @@ import (
 
 	"github.com/onee-only/sshtash/cmd/sshtash/serve"
 	"github.com/onee-only/sshtash/cmd/sshtash/utils/load"
-	"github.com/onee-only/sshtash/internal/config"
+	"github.com/onee-only/sshtash/internal/utils/config"
+	"github.com/onee-only/sshtash/internal/utils/units"
 )
 
 // configured is the configuration "serve args..." runs with.
@@ -99,8 +100,8 @@ admin_addrs = ["10.0.0.0/8"]
 		t.Fatal(err)
 	}
 	s := c.Server
-	if s.HandshakeTimeout != config.Duration(3*time.Second) || s.IdleTimeout != config.Duration(5*time.Minute) ||
-		s.GitIdleTimeout != config.Duration(7*time.Second) || s.MaxSessionsPerConnection != 5 ||
+	if s.HandshakeTimeout != units.Duration(3*time.Second) || s.IdleTimeout != units.Duration(5*time.Minute) ||
+		s.GitIdleTimeout != units.Duration(7*time.Second) || s.MaxSessionsPerConnection != 5 ||
 		s.MaxConnections != 7 || s.MaxConnectionsPerIP != 2 {
 		t.Errorf("server: %+v", s)
 	}

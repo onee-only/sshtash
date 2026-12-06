@@ -7,7 +7,7 @@ import (
 	"context"
 
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
 )
 
 // Git is the read-only view of a single repository the detail screen needs. It

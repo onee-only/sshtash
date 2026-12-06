@@ -15,27 +15,48 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/filemode"
 	"github.com/go-git/go-git/v6/plumbing/object"
 
-	"github.com/onee-only/sshtash/internal/relpath"
-	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/internal/git/remote"
+	"github.com/onee-only/sshtash/internal/utils/relpath"
 )
 
-// The entries listed, and the errors reading them, are the API's.
-type (
-	TreeEntry = api.TreeEntry
-	EntryKind = api.EntryKind
-)
+// EntryKind distinguishes a file from a directory in a tree listing.
+type EntryKind int
 
 const (
-	EntryFile      = api.EntryFile
-	EntryDir       = api.EntryDir
-	EntrySymlink   = api.EntrySymlink
-	EntrySubmodule = api.EntrySubmodule
+	// EntryFile is a regular (possibly executable) file.
+	EntryFile EntryKind = iota
+	// EntryDir is a subdirectory.
+	EntryDir
+	// EntrySymlink is a symbolic link. Its blob holds the link target.
+	EntrySymlink
+	// EntrySubmodule is a submodule. Its Hash is a commit in another
+	// repository, which this one cannot read.
+	EntrySubmodule
 )
 
+// TreeEntry is a single entry in a directory listing at a revision.
+type TreeEntry struct {
+	// Name is the entry's base name within its directory.
+	Name string
+	// Path is the entry's full slash-separated path from the repository root.
+	Path string
+	// Kind is whether the entry is a file or a directory.
+	Kind EntryKind
+	// Hash is the entry's object hash: for a file or symlink, the blob to
+	// pass to Blob. Submodule entries name a commit in another repository,
+	// which Blob cannot read.
+	Hash string
+}
+
 var (
-	ErrPathNotFound = api.ErrPathNotFound
-	ErrNotBlob      = api.ErrNotBlob
-	ErrTooLarge     = api.ErrTooLarge
+	// ErrPathNotFound is no such path at the revision.
+	ErrPathNotFound = errors.New("git: path not found")
+	// ErrNotBlob is a hash that is no file's (it is malformed, missing, or
+	// another kind of object).
+	ErrNotBlob = errors.New("git: not a blob")
+	// ErrTooLarge is a file over the size asked for, or a fetch over
+	// SyncOptions.MaxSize: remote's.
+	ErrTooLarge = remote.ErrTooLarge
 )
 
 // Tree lists the entries directly under dir at the given revision. An empty

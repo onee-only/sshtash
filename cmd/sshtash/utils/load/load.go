@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/onee-only/sshtash/internal/config"
+	"github.com/onee-only/sshtash/internal/utils/config"
 )
 
 const (

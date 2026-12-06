@@ -11,8 +11,8 @@ import (
 
 	"github.com/onee-only/sshtash/cmd/sshtash/utils/load"
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
 )
 
 // TestOnDisk checks a repository created under a data directory is there
@@ -23,7 +23,7 @@ func TestOnDisk(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	repo, err := repos.New(metadata.NewService(st.Store), git.NewPool(st.FS, 0)).Create(t.Context(), repos.Change{Name: "team-kept", Description: "Kept."})
+	repo, err := repos.New(metadata.NewService(st.Store), git.NewPool(st.Repos(), git.Limits{})).Create(t.Context(), repos.Change{Name: "team-kept", Description: "Kept."})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestOnDisk(t *testing.T) {
 	if err != nil || got.Path != repo.Path || got.Description != "Kept." {
 		t.Fatalf("after reopening the catalog has %+v, %v", got, err)
 	}
-	if _, err := git.Open(st.FS, got.Path); err != nil {
+	if _, err := git.Open(st.Repos(), got.Path); err != nil {
 		t.Errorf("Open after reopening: %v", err)
 	}
 }

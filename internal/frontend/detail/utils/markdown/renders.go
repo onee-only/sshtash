@@ -6,7 +6,7 @@ package markdown
 import (
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/onee-only/sshtash/plugin/tui/job"
+	"github.com/onee-only/sshtash/internal/frontend/utils/job"
 )
 
 // Key is what a rendering is of: ID (a revision, a file) at Width, for the
@@ -21,6 +21,9 @@ type Key struct {
 // be stopped, so the next waits for it, however often what the view wants
 // changes meanwhile. The zero value is ready to use.
 type Renders struct {
+	// MaxBytes is the most Markdown each renders (see Render); 0 for any.
+	MaxBytes int64
+
 	doing Key
 	job   job.Job
 }
@@ -40,9 +43,9 @@ func (r *Renders) Start(want, shown Key, raw string) tea.Cmd {
 		return nil
 	}
 	r.doing, r.job = want, job.New()
-	id := r.job.ID()
+	id, maxBytes := r.job.ID(), r.MaxBytes
 	return func() tea.Msg {
-		out, err := Render(raw, want.Width, want.Dark)
+		out, err := Render(raw, want.Width, want.Dark, maxBytes)
 		return RenderedMsg{job: id, Key: want, Out: out, Err: err}
 	}
 }

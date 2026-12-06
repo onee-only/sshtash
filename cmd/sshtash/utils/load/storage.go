@@ -5,53 +5,50 @@ package load
 
 import (
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
 
-	"github.com/go-git/go-billy/v6"
-	"github.com/go-git/go-billy/v6/osfs"
-
-	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/storage"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
 )
 
-// Storage is an open catalog and the filesystem its paths are relative to.
+// Storage is an open data directory, and its catalog.
 type Storage struct {
-	FS    billy.Filesystem
-	Store metadata.Store
-	close func() error
+	*storage.Storage
+	Store *metadata.BoltStore
 }
 
-// Close closes the catalog.
+// Close closes the catalog, and the data directory.
 func (s Storage) Close() error {
-	if s.close == nil {
-		return nil
+	var err error
+	if s.Store != nil {
+		err = s.Store.Close()
 	}
-	return s.close()
+	if s.Storage != nil {
+		err = errors.Join(err, s.Storage.Close())
+	}
+	return err
 }
 
 // ErrNoData is Open given no data directory.
 var ErrNoData = errors.New("storage: no data directory: set [storage] data in the configuration file, or --data")
 
-// Open opens the catalog and the repositories under the directory data,
-// creating them if missing: the catalog in data/sshtash.db, the repositories
-// in data/repos. Without data, it is ErrNoData.
+// Open opens the data directory data, creating it if missing, and its
+// catalog: the catalog in data/sshtash.db, the repositories in data/repos
+// (see storage.Open). Without data, it is ErrNoData.
 func Open(data string) (Storage, error) {
 	if data == "" {
 		return Storage{}, ErrNoData
 	}
-	root := filepath.Join(data, "repos")
-	if err := os.MkdirAll(root, 0o750); err != nil {
-		return Storage{}, fmt.Errorf("storage: %w", err)
-	}
-	store, err := metadata.OpenBolt(filepath.Join(data, "sshtash.db"))
+	st, err := storage.Open(data)
 	if err != nil {
 		return Storage{}, err
 	}
-	// Bound to root: no path in the catalog reaches outside it.
+	store, err := metadata.Open(st)
+	if err != nil {
+		_ = st.Close()
+		return Storage{}, err
+	}
 	return Storage{
-		FS:    osfs.New(root, osfs.WithBoundOS()),
-		Store: store,
-		close: store.Close,
+		Storage: st,
+		Store:   store,
 	}, nil
 }

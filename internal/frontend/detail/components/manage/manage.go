@@ -22,10 +22,10 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/components/repoform"
+	"github.com/onee-only/sshtash/internal/frontend/utils/cursor"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
-	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
-	"github.com/onee-only/sshtash/plugin/tui/cursor"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
 )
 
 // Editor changes and deletes repositories; *repos.Manager is one. Its

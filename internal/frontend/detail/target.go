@@ -10,11 +10,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/onee-only/sshtash/internal/address"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
+	"github.com/onee-only/sshtash/internal/frontend/ext"
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/plugin/api"
-	"github.com/onee-only/sshtash/plugin/tui"
+	"github.com/onee-only/sshtash/internal/utils/address"
 )
 
 // Target is where an address has the screen open (see address.Target): at
@@ -23,7 +22,7 @@ import (
 type Target struct {
 	Rev  string
 	Path string
-	Item api.Item
+	Item address.Item
 }
 
 // goal is where the screen is still to get to of its Target: each part is
@@ -31,7 +30,7 @@ type Target struct {
 type goal struct {
 	rev  string
 	path string
-	item api.Item
+	item address.Item
 	// asked is how many plugin tabs are finding out whether item is theirs;
 	// found, one said it is.
 	asked int
@@ -163,7 +162,7 @@ func (m *Model) gotoItem() tea.Cmd {
 	}
 	var cmds []tea.Cmd
 	for i := range m.plugins {
-		l, ok := m.plugins[i].tab.(tui.Linker)
+		l, ok := m.plugins[i].tab.(ext.Linker)
 		if !ok {
 			continue
 		}
@@ -183,7 +182,7 @@ func (m *Model) gotoItem() tea.Cmd {
 
 // gone is a plugin tab's answer to Goto: if it has the item, it is shown;
 // if none has, the screen says so.
-func (m Model) gone(i int, msg tui.GotoMsg) Model {
+func (m Model) gone(i int, msg ext.GotoMsg) Model {
 	if m.goal.asked == 0 {
 		return m
 	}
@@ -208,7 +207,7 @@ func (m *Model) noItem() {
 func (m Model) link(raw bool) address.Target {
 	t := address.Target{Repo: m.repo.Name, Raw: raw}
 	if i, ok := m.pluginShown(); ok {
-		if l, ok := m.plugins[i].tab.(tui.Linker); ok {
+		if l, ok := m.plugins[i].tab.(ext.Linker); ok {
 			if it := l.Link(); !it.IsZero() {
 				if !raw {
 					it.Patch = false // the thread, shown

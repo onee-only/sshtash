@@ -24,11 +24,11 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
+	"github.com/onee-only/sshtash/internal/frontend/utils/cursor"
+	"github.com/onee-only/sshtash/internal/frontend/utils/job"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/plugin/tui/cursor"
-	"github.com/onee-only/sshtash/plugin/tui/job"
 )
 
 // PageSize is how many commits a page holds unless WithPageSize says

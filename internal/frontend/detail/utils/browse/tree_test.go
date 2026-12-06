@@ -6,14 +6,12 @@ package browse
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/go-git/go-billy/v6"
 	"github.com/go-git/go-billy/v6/memfs"
 
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/internal/limits"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
@@ -56,7 +54,7 @@ func TestReadReadme(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, head := open(t, files(tc.files))
-			got, err := ReadReadme(t.Context(), r, head)
+			got, err := ReadReadme(t.Context(), r, head, 0)
 			if err != nil {
 				t.Fatalf("ReadReadme: %v", err)
 			}
@@ -68,26 +66,13 @@ func TestReadReadme(t *testing.T) {
 }
 
 func TestReadReadmeTooLarge(t *testing.T) {
-	r, head := open(t, files(map[string]string{"README.md": strings.Repeat("a", int(MaxBlobSize())+1)}))
-	got, err := ReadReadme(t.Context(), r, head)
+	r, head := open(t, files(map[string]string{"README.md": "eleven byte"}))
+	got, err := ReadReadme(t.Context(), r, head, 10)
 	if !errors.Is(err, git.ErrTooLarge) || got.Name != "README.md" || got.Raw != "" {
 		t.Errorf("ReadReadme = %q, %d bytes, %v; want README.md unread, git.ErrTooLarge", got.Name, len(got.Raw), err)
 	}
-}
-
-// TestFileSizeSet checks the file size is the one set (limits.file_size).
-func TestFileSizeSet(t *testing.T) {
-	old := limits.Get()
-	t.Cleanup(func() { limits.Set(old) })
-	l := old
-	l.FileSize = 10
-	limits.Set(l)
-	if TooLarge() != "over 10 bytes" {
-		t.Errorf("TooLarge = %q", TooLarge())
-	}
-	r, head := open(t, files(map[string]string{"README.md": "eleven byte"}))
-	if _, err := ReadReadme(t.Context(), r, head); !errors.Is(err, git.ErrTooLarge) {
-		t.Errorf("ReadReadme of 11 bytes over 10: %v, want git.ErrTooLarge", err)
+	if got, err := ReadReadme(t.Context(), r, head, 0); err != nil || got.Raw != "eleven byte" {
+		t.Errorf("ReadReadme unbounded = %q, %v", got.Raw, err)
 	}
 }
 
@@ -115,7 +100,7 @@ func TestReadFile(t *testing.T) {
 		"link":        {Kind: Symlink, Size: len("src/main.go"), Target: "src/main.go"},
 		"vendor/lib":  {Kind: Submodule, Target: git_util.FileKindsSubmoduleCommit},
 	} {
-		got, err := ReadFile(t.Context(), r, head, p, nil)
+		got, err := ReadFile(t.Context(), r, head, p, nil, git_util.FileSize)
 		if err != nil {
 			t.Errorf("ReadFile(%s): %v", p, err)
 			continue
@@ -129,7 +114,7 @@ func TestReadFile(t *testing.T) {
 		}
 	}
 
-	if _, err := ReadFile(t.Context(), r, head, "big.log", nil); !errors.Is(err, git.ErrTooLarge) {
+	if _, err := ReadFile(t.Context(), r, head, "big.log", nil, git_util.FileSize); !errors.Is(err, git.ErrTooLarge) {
 		t.Errorf("ReadFile(big.log) = %v, want git.ErrTooLarge", err)
 	}
 }
@@ -143,7 +128,7 @@ func TestReadFileFromEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	trees := &countingTrees{Reader: r}
-	got, err := ReadFile(t.Context(), trees, head, entries[0].Path, &entries[0])
+	got, err := ReadFile(t.Context(), trees, head, entries[0].Path, &entries[0], 0)
 	if err != nil || got.Kind != Text || trees.n != 0 {
 		t.Errorf("ReadFile = kind %d, %v, after %d listings; want text, no listing", got.Kind, err, trees.n)
 	}
@@ -167,7 +152,7 @@ func TestReadFileMissing(t *testing.T) {
 		"a/b/c/d/x.txt":  "a/b",
 		"nowhere/at/all": "",
 	} {
-		_, err := ReadFile(t.Context(), r, head, p, nil)
+		_, err := ReadFile(t.Context(), r, head, p, nil, git_util.FileSize)
 		var missing *MissingError
 		if !errors.As(err, &missing) || missing.Path != p || missing.Dir != dir {
 			t.Errorf("ReadFile(%s) = %v; want it missing, nearest directory %q", p, err, dir)

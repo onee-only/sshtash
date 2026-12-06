@@ -33,7 +33,7 @@ func BenchmarkHighlight(b *testing.B) {
 			var out []string
 			for b.Loop() {
 				var err error
-				if out, err = Highlight(context.Background(), lexer, lines, true); err != nil {
+				if out, err = Highlight(context.Background(), lexer, lines, true, 0); err != nil {
 					b.Fatal(err)
 				}
 			}

@@ -17,20 +17,20 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/internal/plugin"
 	// Every plugin, as cmd/sshtash/plugins.go imports them: one missing
 	// here is not registered, which TestPluginsImported says.
-	_ "github.com/onee-only/sshtash/plugin/mail"
-	_ "github.com/onee-only/sshtash/plugin/mirror"
+	_ "github.com/onee-only/sshtash/internal/plugin/mail"
+	_ "github.com/onee-only/sshtash/internal/plugin/mirror"
 )
 
-const pluginPrefix = "github.com/onee-only/sshtash/plugin/"
+const pluginPrefix = "github.com/onee-only/sshtash/internal/plugin/"
 
 // root is the repository's root.
 var root = filepath.Join("..", "..")
 
 // TestPluginsImported checks the plugins are wired as package plugin says:
-// every plugin/<name> with a register.go is imported in
+// every internal/plugin/<name> with a register.go is imported in
 // cmd/sshtash/plugins.go, its register.go is built with plugin_<name> or
 // plugin_all alone, and the plugins registered are those the build's tags
 // ask for, under their directories' names.
@@ -43,7 +43,7 @@ func TestPluginsImported(t *testing.T) {
 	for _, m := range plugin.Registered() {
 		registered = append(registered, m.Name)
 	}
-	for _, err := range checkPlugins(filepath.Join(root, "plugin"), imported, registered, buildTags(t)) {
+	for _, err := range checkPlugins(filepath.Join(root, "internal", "plugin"), imported, registered, buildTags(t)) {
 		t.Error(err)
 	}
 }
@@ -71,9 +71,9 @@ func TestCheckPlugins(t *testing.T) {
 		says = append(says, err.Error())
 	}
 	for _, want := range []string{
-		"plugin/wrongtag/register.go: built with",
-		"plugin/unimported is not imported",
-		"plugins.go imports plugin/gone",
+		"internal/plugin/wrongtag/register.go: built with",
+		"internal/plugin/unimported is not imported",
+		"plugins.go imports internal/plugin/gone",
 		"stray is registered",
 	} {
 		if !slices.ContainsFunc(says, func(s string) bool { return strings.Contains(s, want) }) {
@@ -117,10 +117,10 @@ func checkPlugins(root string, imported, registered, tags []string) []error {
 		if got, err := constraint(reg); err != nil {
 			errs = append(errs, err)
 		} else if got != want {
-			errs = append(errs, fmt.Errorf("plugin/%s/register.go: built with %q, want %q", name, got, want))
+			errs = append(errs, fmt.Errorf("internal/plugin/%s/register.go: built with %q, want %q", name, got, want))
 		}
 		if !slices.Contains(imported, name) {
-			errs = append(errs, fmt.Errorf("plugin/%s is not imported in plugins.go", name))
+			errs = append(errs, fmt.Errorf("internal/plugin/%s is not imported in plugins.go", name))
 		}
 		built := slices.Contains(tags, "plugin_all") || slices.Contains(tags, "plugin_"+name)
 		if built && !slices.Contains(registered, name) {
@@ -129,12 +129,12 @@ func checkPlugins(root string, imported, registered, tags []string) []error {
 	}
 	for _, name := range imported {
 		if !slices.Contains(plugins, name) {
-			errs = append(errs, fmt.Errorf("plugins.go imports plugin/%s, which has no register.go", name))
+			errs = append(errs, fmt.Errorf("plugins.go imports internal/plugin/%s, which has no register.go", name))
 		}
 	}
 	for _, name := range registered {
 		if !slices.Contains(plugins, name) {
-			errs = append(errs, fmt.Errorf("plugin %s is registered, but there is no plugin/%s with a register.go", name, name))
+			errs = append(errs, fmt.Errorf("plugin %s is registered, but there is no internal/plugin/%s with a register.go", name, name))
 		}
 	}
 	return errs

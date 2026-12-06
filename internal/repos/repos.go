@@ -2,8 +2,8 @@
 // Copyright (C) 2026 oneee
 
 // Package repos creates, updates and deletes repositories: a repository's
-// catalog entry (internal/metadata) together with its storage (internal/git),
-// so the two stay in step.
+// catalog entry (internal/storage/metadata) together with its storage
+// (internal/git), so the two stay in step.
 //
 // A repository is stored under a path of its own that has nothing to do with
 // its name (Repo.Path is a random id), so renaming one only changes the
@@ -23,10 +23,9 @@ import (
 	"github.com/go-git/go-billy/v6/util"
 
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/internal/metadata"
-	"github.com/onee-only/sshtash/internal/relpath"
-	"github.com/onee-only/sshtash/internal/tasks"
-	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
+	"github.com/onee-only/sshtash/internal/utils/relpath"
+	"github.com/onee-only/sshtash/internal/utils/tasks"
 )
 
 // ErrStorageLeft is returned, wrapped, by Delete when the repository left
@@ -77,14 +76,24 @@ func (m *Manager) Close(ctx context.Context) error {
 	}
 }
 
-// Changes is what of a repository changed: the API's.
-type Changes = api.Changes
+// Changes is what of a repository changed (see plugin.Hooks.Changed):
+// ChangedRefs, ChangedCatalog, or both.
+type Changes uint8
 
 const (
-	ChangedRefs    = api.ChangedRefs
-	ChangedCatalog = api.ChangedCatalog
-	ChangedAny     = api.ChangedAny
+	// ChangedRefs: its branches or tags, as a push or a fetch changes
+	// them.
+	ChangedRefs Changes = 1 << iota
+	// ChangedCatalog: what the catalog has of it: it was made, renamed,
+	// described, made private or public, or deleted.
+	ChangedCatalog
+	// ChangedAny: either, as may be: what changed while the plugin was not
+	// running.
+	ChangedAny = ChangedRefs | ChangedCatalog
 )
+
+// Has reports whether c has any of what.
+func (c Changes) Has(what Changes) bool { return c&what != 0 }
 
 // New returns a Manager over the catalog repos, storing repositories in the
 // pool's filesystem: the one the catalog's paths are opened in.
@@ -94,7 +103,7 @@ func New(repos *metadata.Service, pool *git.Pool) *Manager {
 
 // WithChanged has changed told of each repository the Manager makes,
 // updates, writes or deletes, by its Path, and what of it changed, once it
-// has (the plugins: see pluginhost.Host.Changed). It must not wait.
+// has (the plugins: see host.Host.Changed). It must not wait.
 func (m *Manager) WithChanged(changed func(id string, what Changes)) *Manager {
 	c := *m
 	c.changed = changed

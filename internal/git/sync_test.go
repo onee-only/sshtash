@@ -26,7 +26,6 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/transport/ssh/knownhosts"
 	gossh "golang.org/x/crypto/ssh"
 
-	"github.com/onee-only/sshtash/plugin/api"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 	"github.com/onee-only/sshtash/tests/utils/gitserver"
 	"github.com/onee-only/sshtash/tests/utils/require"
@@ -92,11 +91,11 @@ var mirror = SyncOptions{Force: true, Prune: true, FollowHead: true}
 func TestRemoteRefused(t *testing.T) {
 	key, _ := testKey(t)
 	for _, rem := range []Remote{
-		{URL: "http://h/x", Auth: api.HTTPBasic("u", "p")},
+		{URL: "http://h/x", Auth: HTTPBasic("u", "p")},
 		{URL: "ssh://h/x"},
 		{URL: "https://h/x", Auth: key},
 	} {
-		if _, err := LsRemote(t.Context(), rem); !errors.Is(err, api.ErrRemoteURL) {
+		if _, err := LsRemote(t.Context(), rem); !errors.Is(err, ErrRemoteURL) {
 			t.Errorf("%+v: %v", rem.URL, err)
 		}
 	}
@@ -182,7 +181,7 @@ func TestPushMirror(t *testing.T) {
 	if _, err := local.Push(ctx, rem, mirror); err == nil {
 		t.Error("pushed without credentials")
 	}
-	rem.Auth = api.HTTPBasic("me", "s3cret")
+	rem.Auth = HTTPBasic("me", "s3cret")
 	res, err := local.Push(ctx, rem, mirror)
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +215,7 @@ func TestPushKeep(t *testing.T) {
 	local, _ := build(t, git_util.Branched)
 	up := newUpstream(t, nil)
 	base, bundle := up.https(t, "u", "p")
-	rem := Remote{URL: base + "/remote.git", CABundle: bundle, Auth: api.HTTPBasic("u", "p")}
+	rem := Remote{URL: base + "/remote.git", CABundle: bundle, Auth: HTTPBasic("u", "p")}
 	if _, err := local.Push(ctx, rem, mirror); err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +263,7 @@ func equalMaps(a, b map[string]string) bool {
 }
 
 // testKey is an ssh key, as an Auth trusting no host yet, and its signer.
-func testKey(t *testing.T) (api.Auth, gossh.Signer) {
+func testKey(t *testing.T) (Auth, gossh.Signer) {
 	t.Helper()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -274,11 +273,11 @@ func testKey(t *testing.T) (api.Auth, gossh.Signer) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auth, err := api.SSHKey(pem.EncodeToMemory(block), filepath.Join(t.TempDir(), "known_hosts"))
+	auth, err := SSHKey(pem.EncodeToMemory(block), filepath.Join(t.TempDir(), "known_hosts"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return auth, auth.(api.KeyAuth).Signer
+	return auth, auth.(KeyAuth).Signer
 }
 
 // TestSSH checks an ssh remote's host is checked against known_hosts: an
@@ -293,11 +292,11 @@ func TestSSH(t *testing.T) {
 
 	local := newLocal(t)
 	_, err := local.Fetch(ctx, rem, mirror)
-	var unknown *api.UnknownHostError
+	var unknown *UnknownHostError
 	if !errors.As(err, &unknown) || unknown.Line == "" || !strings.HasPrefix(unknown.Fingerprint, "SHA256:") {
 		t.Fatalf("an unknown host: %v", err)
 	}
-	if err := os.WriteFile(auth.(api.KeyAuth).KnownHosts, []byte(unknown.Line+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(auth.(KeyAuth).KnownHosts, []byte(unknown.Line+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := local.Fetch(ctx, rem, mirror); err != nil {
@@ -310,11 +309,11 @@ func TestSSH(t *testing.T) {
 	// Another server at the same address: another key.
 	addr2 := up.SSH(t, signer.PublicKey())
 	line := strings.Replace(unknown.Line, knownhosts.Normalize(addr), knownhosts.Normalize(addr2), 1)
-	if err := os.WriteFile(auth.(api.KeyAuth).KnownHosts, []byte(line+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(auth.(KeyAuth).KnownHosts, []byte(line+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	rem.URL = "ssh://git@" + addr2 + "/remote.git"
-	var changed *api.HostKeyChangedError
+	var changed *HostKeyChangedError
 	if _, err := local.Fetch(ctx, rem, mirror); !errors.As(err, &changed) {
 		t.Errorf("a changed key: %v", err)
 	}
@@ -342,7 +341,7 @@ func TestRedirectDropsCredentials(t *testing.T) {
 	}))
 	defer origin.Close()
 	bundle := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: origin.Certificate().Raw})
-	refs, err := LsRemote(t.Context(), Remote{URL: origin.URL + "/remote.git", Auth: api.HTTPBasic("u", "secret"), CABundle: bundle})
+	refs, err := LsRemote(t.Context(), Remote{URL: origin.URL + "/remote.git", Auth: HTTPBasic("u", "secret"), CABundle: bundle})
 	if err != nil || len(refs) == 0 {
 		t.Errorf("the redirect: %d refs, %v", len(refs), err)
 	}

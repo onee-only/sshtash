@@ -109,7 +109,7 @@ func TestPaintASCIIMatchesStyleRanges(t *testing.T) {
 	}
 	p := testPainter()
 	for _, dark := range []bool{true, false} {
-		colored, err := highlight.Highlight(context.Background(), highlight.Detect("x.go", strings.Join(src, "\n")), src, dark)
+		colored, err := highlight.Highlight(context.Background(), highlight.Detect("x.go", strings.Join(src, "\n")), src, dark, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

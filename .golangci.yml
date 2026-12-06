@@ -21,21 +21,49 @@ linters:
   settings:
     depguard:
       rules:
-        # A plugin uses sshtash through package plugin and its subpackages
-        # alone (and its own internal packages), never sshtash's internals;
-        # its tests may run it on sshtash's plugin host, through
-        # tests/utils/plugin. plugin/api and plugin/tui are sshtash's own,
-        # what it shares with plugins.
+        # A plugin uses sshtash through package plugin and its utils (remote),
+        # git, repos and storage (metadata, kv), access's Viewer and
+        # address's Item, the screen's ext and the utilities a tab draws
+        # with, and the configuration's units alone (and its own packages),
+        # never sshtash's other internals, the host itself included; its
+        # tests may run it on sshtash's plugin host, through
+        # tests/utils/plugin. Its programs of its own, apart from sshtash,
+        # use less: tests/plugins (TestStandalone) checks them.
+        #
+        # depguard matches a package against the one entry of a list just
+        # before it, sorted, alone: no entry may sort between another and
+        # what that one is a prefix of. So internal/plugin is allowed whole
+        # (a plugin's own packages too), and the host itself denied apart.
         plugins:
-          files:
-            - "**/plugin/*/**"
-            - "!**/plugin/api/**"
-            - "!**/plugin/tui/**"
+          files: &plugins
+            - "**/internal/plugin/*/**"
+            - "!**/internal/plugin/host/**"
+          # Lax: what is allowed is, over a shorter deny of it.
+          list-mode: lax
+          allow:
+            - github.com/onee-only/sshtash/internal/plugin
+            - github.com/onee-only/sshtash/internal/server/conn/access
+            - github.com/onee-only/sshtash/internal/repos
+            - github.com/onee-only/sshtash/internal/utils/address
+            - github.com/onee-only/sshtash/internal/frontend/ext
+            - github.com/onee-only/sshtash/internal/frontend/utils/keyhint
+            - github.com/onee-only/sshtash/internal/frontend/utils/job
+            - github.com/onee-only/sshtash/internal/frontend/utils/cursor
+            - github.com/onee-only/sshtash/internal/frontend/utils/signal
+            - github.com/onee-only/sshtash/internal/frontend/utils/widget
+            - github.com/onee-only/sshtash/internal/git
+            - github.com/onee-only/sshtash/internal/storage
+            - github.com/onee-only/sshtash/internal/utils/units
           deny:
             - pkg: github.com/onee-only/sshtash/internal
-              desc: plugins use sshtash through github.com/onee-only/sshtash/plugin
+              desc: plugins use sshtash through internal/plugin, git, repos, storage, access, address, internal/frontend/ext and its utilities, and units
             - pkg: github.com/onee-only/sshtash/cmd
-              desc: plugins use sshtash through github.com/onee-only/sshtash/plugin
+              desc: plugins use sshtash through internal/plugin
+        plugins-host:
+          files: *plugins
+          deny:
+            - pkg: github.com/onee-only/sshtash/internal/plugin/host$
+              desc: the host is sshtash's; plugins are given plugin.Host
     revive:
       rules:
         - name: exported

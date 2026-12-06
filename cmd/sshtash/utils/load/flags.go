@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/onee-only/sshtash/internal/config"
+	"github.com/onee-only/sshtash/internal/utils/config"
 )
 
 // String adds to cmd a flag, name, bound to the string of the configuration

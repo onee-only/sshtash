@@ -10,9 +10,8 @@ import (
 
 	"github.com/go-git/go-billy/v6"
 
-	"github.com/onee-only/sshtash/internal/limits"
-	"github.com/onee-only/sshtash/internal/relpath"
-	"github.com/onee-only/sshtash/internal/slots"
+	"github.com/onee-only/sshtash/internal/utils/relpath"
+	"github.com/onee-only/sshtash/internal/utils/slots"
 )
 
 // Pool opens the repositories in a filesystem, keeping one handle to each,
@@ -29,8 +28,9 @@ import (
 // Pool also serializes the changes to each repository (see Lock). It is
 // safe for concurrent use.
 type Pool struct {
-	fs   billy.Filesystem
-	size int
+	fs     billy.Filesystem
+	size   int
+	bounds bounds
 
 	mu    sync.Mutex
 	open  map[string]*list.Element // of *pooled, by path
@@ -44,21 +44,56 @@ type pooled struct {
 	repo *Repository
 }
 
+// Limits are how much of their work a Pool's repositories do at once,
+// each unbounded at 0.
+type Limits struct {
+	// OpenRepositories is how many repositories are kept open, each with
+	// what was read of it cached.
+	OpenRepositories int
+	// Work is how many blames and diffs are computed at once, Fetches how
+	// many fetches are served at once (and files written raw: see
+	// Pool.Fetches), and Pushes how many pushes are received at once: each
+	// kind waits for slots of its own, the first two with one more kept
+	// for the admin (see slots.Reserved).
+	Work, Fetches, Pushes int
+	// RenameLimit is how many files a diff may add and delete for renames
+	// among them to be found by their content, as git's diff.renameLimit.
+	RenameLimit int
+}
+
+// bounds are what a Pool's repositories share of its Limits: the zero
+// bounds are none.
+type bounds struct {
+	work, fetch, push *slots.Slots
+	renameLimit       int
+}
+
+// newSlots is n slots and spare kept for the admin, or none (nil) if n is
+// 0.
+func newSlots(n, spare int) *slots.Slots {
+	if n <= 0 {
+		return nil
+	}
+	return slots.New(n, spare)
+}
+
 // pathLock is the lock of a path, and how many hold it or wait for it.
 type pathLock struct {
 	slot *slots.Slots
 	n    int
 }
 
-// NewPool is a Pool over the repositories in fs, keeping size of them open
-// (limits.Get().OpenRepositories if not positive).
-func NewPool(fs billy.Filesystem, size int) *Pool {
-	if size <= 0 {
-		size = limits.Get().OpenRepositories
-	}
+// NewPool is a Pool over the repositories in fs, within l.
+func NewPool(fs billy.Filesystem, l Limits) *Pool {
 	return &Pool{
-		fs:    fs,
-		size:  size,
+		fs:   fs,
+		size: l.OpenRepositories,
+		bounds: bounds{
+			work:        newSlots(l.Work, 1),
+			fetch:       newSlots(l.Fetches, 1),
+			push:        newSlots(l.Pushes, 0),
+			renameLimit: l.RenameLimit,
+		},
 		open:  map[string]*list.Element{},
 		order: list.New(),
 		kin:   map[string]*kin{},
@@ -68,6 +103,10 @@ func NewPool(fs billy.Filesystem, size int) *Pool {
 
 // FS is the filesystem the pool's repositories are in.
 func (p *Pool) FS() billy.Filesystem { return p.fs }
+
+// Fetches are the slots its repositories' fetches wait for, for what else
+// is written to a client at its pace: a file as it is, raw.
+func (p *Pool) Fetches() *slots.Slots { return p.bounds.fetch }
 
 // Open is the handle to the repository at rel (as for Open), opening it if
 // it is not open already: while it is, others are opened and found. A
@@ -87,7 +126,7 @@ func (p *Pool) Open(rel string) (*Repository, error) {
 	}
 	p.mu.Unlock()
 
-	r, err := open(p.fs, rel, k)
+	r, err := open(p.fs, rel, k, p.bounds)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +141,7 @@ func (p *Pool) Open(rel string) (*Repository, error) {
 		return r, nil // forgotten meanwhile: not kept
 	}
 	p.open[key] = p.order.PushFront(&pooled{path: key, repo: r})
-	for p.order.Len() > p.size {
+	for p.size > 0 && p.order.Len() > p.size {
 		last := p.order.Back()
 		p.order.Remove(last)
 		delete(p.open, last.Value.(*pooled).path)

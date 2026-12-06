@@ -19,9 +19,6 @@ import (
 	"github.com/go-git/go-git/v6/utils/diff"
 	"github.com/go-git/go-git/v6/utils/merkletrie"
 	"github.com/sergi/go-diff/diffmatchpatch"
-
-	"github.com/onee-only/sshtash/internal/limits"
-	"github.com/onee-only/sshtash/internal/slots"
 )
 
 // A diff is read in two steps: Compare lists the files changed between two
@@ -33,7 +30,7 @@ import (
 // deleted blob in full; and the line diff (utils/diff.Do) can be neither
 // cancelled nor bounded in time, even through Change.PatchContext, which only
 // checks ctx between files and after a file's diff is done. So ctx is checked
-// between the steps here, work waits for a slot (see slots.Work), and finished
+// between the steps here, work waits for a slot (see Limits.Work), and finished
 // results are cached; a diff already computing runs to the end.
 
 const (
@@ -58,16 +55,16 @@ const (
 // tests.
 var renameBytes int64 = 64 << 20
 
-// contentRenames finds renames as git does by default, within
-// limits.Get().RenameLimit files added or deleted, as git's
-// diff.renameLimit: past it only exact renames (the same blob under a new
-// path) are found, content detection reading every such blob in full, and
-// not being cancelled. exactRenames finds only those.
-func contentRenames() *object.DiffTreeOptions {
+// contentRenames finds renames as git does by default, within limit files
+// added or deleted (none if 0), as git's diff.renameLimit: past it only
+// exact renames (the same blob under a new path) are found, content
+// detection reading every such blob in full, and not being cancelled.
+// exactRenames finds only those.
+func contentRenames(limit int) *object.DiffTreeOptions {
 	return &object.DiffTreeOptions{
 		DetectRenames: true,
 		RenameScore:   60,
-		RenameLimit:   uint(limits.Get().RenameLimit),
+		RenameLimit:   uint(limit),
 	}
 }
 
@@ -222,7 +219,7 @@ func (r *Repository) Compare(ctx context.Context, base, head string, mergeBase b
 		return c, nil
 	}
 
-	release, err := slots.Work().Acquire(ctx)
+	release, err := r.bounds.work.Acquire(ctx)
 	if err != nil {
 		return Comparison{}, err
 	}
@@ -316,7 +313,7 @@ func (r *Repository) renameOptions(changes object.Changes) *object.DiffTreeOptio
 			return exactRenames
 		}
 	}
-	return contentRenames()
+	return contentRenames(r.bounds.renameLimit)
 }
 
 // mergeBase is the commit where b's history and h's meet, or the zero hash
@@ -386,7 +383,7 @@ func (r *Repository) FileDiff(ctx context.Context, c Change, maxSize int64) (Fil
 		return d, nil
 	}
 
-	release, err := slots.Work().Acquire(ctx)
+	release, err := r.bounds.work.Acquire(ctx)
 	if err != nil {
 		return FileDiff{}, err
 	}

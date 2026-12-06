@@ -18,8 +18,8 @@ import (
 
 	"github.com/onee-only/sshtash/cmd/sshtash/utils/app"
 	"github.com/onee-only/sshtash/cmd/sshtash/utils/load"
-	"github.com/onee-only/sshtash/internal/config"
 	"github.com/onee-only/sshtash/internal/server"
+	"github.com/onee-only/sshtash/internal/utils/config"
 )
 
 // NewCmd returns the "serve" subcommand.
@@ -108,6 +108,8 @@ func run(ctx context.Context, cfg config.Config, st load.Storage, logger *log.Lo
 		SourceURL:   cfg.SourceURL,
 		Repos:       svc,
 		Pool:        pool,
+		FileSize:    int64(cfg.Limits.FileSize),
+		RenderSize:  int64(cfg.Limits.RenderSize),
 
 		HandshakeTimeout:   time.Duration(cfg.Server.HandshakeTimeout),
 		MaxConns:           cfg.Server.MaxConnections,

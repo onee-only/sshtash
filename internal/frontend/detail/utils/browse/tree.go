@@ -18,9 +18,10 @@ type Readme struct {
 	Raw  string
 }
 
-// ReadReadme finds the README at the root of rev and reads it. A README that
-// cannot be read (one too large, say) is returned by name, with the error.
-func ReadReadme(ctx context.Context, r Reader, rev string) (Readme, error) {
+// ReadReadme finds the README at the root of rev and reads it, if not over
+// maxSize bytes (see limits.Limits.FileSize). A README that cannot be read (one too
+// large, say) is returned by name, with the error.
+func ReadReadme(ctx context.Context, r Reader, rev string, maxSize int64) (Readme, error) {
 	entries, err := r.Tree(ctx, rev, "")
 	if err != nil {
 		return Readme{}, err
@@ -29,7 +30,7 @@ func ReadReadme(ctx context.Context, r Reader, rev string) (Readme, error) {
 	if !ok {
 		return Readme{}, nil
 	}
-	data, err := r.Blob(ctx, e.Hash, MaxBlobSize())
+	data, err := r.Blob(ctx, e.Hash, maxSize)
 	if err != nil {
 		return Readme{Name: e.Name}, err
 	}
@@ -116,8 +117,9 @@ func (e *MissingError) Error() string {
 
 // ReadFile reads the file at p in rev and tells what kind it is. entry is p's
 // tree entry when the caller has listed it at rev already; nil looks it up.
-// A path that is not a file at rev is a *MissingError.
-func ReadFile(ctx context.Context, r Reader, rev, p string, entry *git.TreeEntry) (File, error) {
+// A path that is not a file at rev is a *MissingError, and a file over
+// maxSize bytes git.ErrTooLarge (see limits.Limits.FileSize).
+func ReadFile(ctx context.Context, r Reader, rev, p string, entry *git.TreeEntry, maxSize int64) (File, error) {
 	if entry == nil {
 		e, err := lookup(ctx, r, rev, p)
 		if err != nil {
@@ -128,7 +130,7 @@ func ReadFile(ctx context.Context, r Reader, rev, p string, entry *git.TreeEntry
 	if entry.Kind == git.EntrySubmodule {
 		return File{Kind: Submodule, Target: entry.Hash}, nil
 	}
-	data, err := r.Blob(ctx, entry.Hash, MaxBlobSize())
+	data, err := r.Blob(ctx, entry.Hash, maxSize)
 	if err != nil {
 		return File{}, err
 	}

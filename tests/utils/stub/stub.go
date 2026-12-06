@@ -21,7 +21,7 @@ import (
 	"github.com/go-git/go-billy/v6/memfs"
 
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 

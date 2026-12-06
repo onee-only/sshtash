@@ -41,8 +41,9 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/pane"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/frontend/utils/highlight"
+	"github.com/onee-only/sshtash/internal/frontend/utils/job"
+	"github.com/onee-only/sshtash/internal/frontend/utils/limits"
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/plugin/tui/job"
 )
 
 // Reader is the part of a repository the view reads; *git.Repository
@@ -53,7 +54,7 @@ type Reader interface {
 }
 
 // Highlighter paints lines in the lexer's language for the background (see
-// highlight.Highlight, the default).
+// highlight.Highlight, the default, within the view's RenderSize).
 type Highlighter func(ctx context.Context, lexer chroma.Lexer, lines []string, dark bool) ([]string, error)
 
 // CloseMsg asks the screen to close the view, which was showing Path.
@@ -116,6 +117,7 @@ type key struct {
 type Model struct {
 	ctx       context.Context
 	styles    Styles
+	limits    limits.Limits
 	painter   find.Painter
 	highlight Highlighter
 
@@ -223,13 +225,21 @@ type (
 	}
 )
 
-// New builds a closed file view whose jobs run in ctx.
-func New(ctx context.Context, st Styles) Model {
+// New builds a closed file view whose jobs run in ctx, within l.
+func New(ctx context.Context, st Styles, l limits.Limits) Model {
 	return Model{
-		ctx: ctx, styles: st, highlight: highlight.Highlight,
+		ctx:    ctx,
+		styles: st,
+		limits: l,
+		highlight: func(ctx context.Context, lexer chroma.Lexer, lines []string, dark bool) ([]string, error) {
+			return highlight.Highlight(ctx, lexer, lines, dark, l.RenderSize)
+		},
 		painter: find.NewPainter(st.FindHit, st.FindCurrent),
-		vp:      viewport.New(), input: newFindInput(),
-		width: 1, height: 1,
+		vp:      viewport.New(),
+		input:   newFindInput(),
+		width:   1,
+		height:  1,
+		renders: markdown.Renders{MaxBytes: l.RenderSize},
 	}
 }
 
@@ -327,7 +337,7 @@ func (m Model) Load(r Reader, rev string) (Model, tea.Cmd) {
 	}
 	m.git, m.rev = r, rev
 	m.loading = job.New()
-	ctx, id, p := m.ctx, m.loading.ID(), m.path
+	ctx, id, p, maxSize := m.ctx, m.loading.ID(), m.path, m.limits.FileSize
 	var entry *git.TreeEntry
 	if m.fromRev == rev {
 		e := m.from
@@ -335,7 +345,7 @@ func (m Model) Load(r Reader, rev string) (Model, tea.Cmd) {
 	}
 	return m, func() tea.Msg {
 		msg := loadedMsg{job: id, path: p}
-		f, err := browse.ReadFile(ctx, r, rev, p, entry)
+		f, err := browse.ReadFile(ctx, r, rev, p, entry, maxSize)
 		var missing *browse.MissingError
 		if errors.As(err, &missing) {
 			msg.missing, msg.dir = true, missing.Dir
@@ -467,7 +477,7 @@ func (m *Model) layout(reset bool) {
 
 	switch {
 	case m.err != nil:
-		vp.SetContent(m.styles.Note.Render(errText(m.err)))
+		vp.SetContent(m.styles.Note.Render(errText(m.err, m.limits)))
 	case m.kind == browse.Text && m.rendered && m.md == "":
 		vp.SetContent(m.styles.Note.Render("Rendering…"))
 	case m.kind == browse.Text && m.rendered:

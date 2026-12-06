@@ -21,7 +21,7 @@ func BenchmarkLoad(b *testing.B) {
 	r, commits := repo(b, func(fs billy.Filesystem, rel string) *git_util.Builder {
 		return git_util.NewBareRepo(fs, rel).Write("big.go", data).Commit("big")
 	})
-	m := file.New(b.Context(), styles).SetSize(100, 30).Open("big.go")
+	m := file.New(b.Context(), styles, sizes).SetSize(100, 30).Open("big.go")
 	b.SetBytes(int64(len(data)))
 	for b.Loop() {
 		_, cmd := m.Unload().Load(r, commits[0].Hash)

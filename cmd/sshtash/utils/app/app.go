@@ -12,12 +12,11 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/onee-only/sshtash/cmd/sshtash/utils/load"
-	"github.com/onee-only/sshtash/internal/config"
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/internal/limits"
-	"github.com/onee-only/sshtash/internal/metadata"
-	"github.com/onee-only/sshtash/internal/pluginhost"
-	"github.com/onee-only/sshtash/plugin"
+	"github.com/onee-only/sshtash/internal/plugin"
+	"github.com/onee-only/sshtash/internal/plugin/host"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
+	"github.com/onee-only/sshtash/internal/utils/config"
 )
 
 // App is an open catalog, its repositories and the plugins on them.
@@ -28,31 +27,36 @@ type App struct {
 	// catalog points into, one to each shared.
 	Pool *git.Pool
 	// Plugins is the plugins built in, those configured run from Start.
-	Plugins *pluginhost.Host
+	Plugins *host.Host
 
 	st load.Storage
 }
 
-// New sets the limits cfg says, before any of the work they bound is done,
-// and is the App on the catalog and the repositories of st, its plugins
-// configured as cfg says and logging through logger (nil for the default).
-// The App has st from then: Stop closes it, as New does failing.
+// New is the App on the catalog and the repositories of st, within the
+// limits cfg says, its plugins configured as cfg says and logging through
+// logger (nil for the default). The App has st from then: Stop closes it,
+// as New does failing.
 func New(cfg config.Config, st load.Storage, logger *log.Logger) (*App, error) {
-	limits.Set(cfg.Limits.Limits())
-
+	l := cfg.Limits
 	a := &App{
 		Repos: metadata.NewService(st.Store),
-		Pool:  git.NewPool(st.FS, 0),
-		st:    st,
+		Pool: git.NewPool(st.Repos(), git.Limits{
+			OpenRepositories: l.OpenRepositories,
+			Work:             l.Work,
+			Fetches:          l.Fetches,
+			Pushes:           l.Pushes,
+			RenameLimit:      l.RenameLimit,
+		}),
+		st: st,
 	}
 
 	var err error
-	a.Plugins, err = pluginhost.New(plugin.Registered(), pluginhost.Options{
-		Tables: cfg.Plugins,
-		Repos:  a.Repos,
-		Pool:   a.Pool,
-		Data:   cfg.Storage.Data,
-		Logger: logger,
+	a.Plugins, err = host.New(plugin.Registered(), host.Options{
+		Tables:  cfg.Plugins,
+		Repos:   a.Repos,
+		Pool:    a.Pool,
+		Storage: st.Storage,
+		Logger:  logger,
 	})
 	if err != nil {
 		_ = st.Close()

@@ -9,8 +9,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/onee-only/sshtash/plugin"
-	"github.com/onee-only/sshtash/plugin/api"
+	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/internal/plugin"
+	"github.com/onee-only/sshtash/internal/repos"
+	"github.com/onee-only/sshtash/internal/storage/kv"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
 	plugin_util "github.com/onee-only/sshtash/tests/utils/plugin"
 )
 
@@ -24,10 +27,10 @@ type heads struct {
 
 func (p *heads) Config() any { return &p.conf }
 
-func (p *heads) Start(_ context.Context, h api.Host) (plugin.Hooks, error) {
+func (p *heads) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 	return plugin.Hooks{
-		Changed: func(ctx context.Context, id api.RepoID, _ api.Changes) {
-			r, err := h.Open(ctx, id)
+		Changed: func(ctx context.Context, id metadata.RepoID, _ repos.Changes) {
+			r, err := h.Pool.Open(id)
 			if err != nil {
 				return
 			}
@@ -35,9 +38,9 @@ func (p *heads) Start(_ context.Context, h api.Host) (plugin.Hooks, error) {
 			if err != nil {
 				return
 			}
-			_ = h.KV().Update(func(b api.Bucket) error { return b.Put([]byte(id), []byte(ref.Hash)) })
+			_ = h.KV.Update(func(b kv.Bucket) error { return b.Put([]byte(id), []byte(ref.Hash)) })
 		},
-		PreReceive: func(_ context.Context, _ api.Repo, u api.RefUpdate) error {
+		PreReceive: func(_ context.Context, _ metadata.Repo, u git.RefUpdate) error {
 			if u.Name == p.conf.Refuse {
 				return errors.New("locked")
 			}
@@ -51,16 +54,16 @@ func (p *heads) Start(_ context.Context, h api.Host) (plugin.Hooks, error) {
 func TestHarness(t *testing.T) {
 	h := plugin_util.New(t)
 	before := h.AddRepo("before", plugin_util.Linear)
-	host := h.Start(plugin.Manifest{Name: "heads", New: func() plugin.Plugin { return &heads{} }}, map[string]any{"refuse": "refs/heads/locked"})
+	host := h.Start(plugin.Manifest{Name: "heads", New: func() plugin.Agent { return &heads{} }}, map[string]any{"refuse": "refs/heads/locked"})
 	after := h.AddRepo("after", plugin_util.Tagged)
 	h.Settle()
 
 	kept := map[string]string{}
-	_ = host.KV().View(func(b api.Bucket) error {
+	_ = host.KV.View(func(b kv.Bucket) error {
 		return b.ForEach(nil, func(k, v []byte) error { kept[string(k)] = string(v); return nil })
 	})
-	for _, r := range []api.Repo{before, after} {
-		reader, err := host.Open(t.Context(), r.Path)
+	for _, r := range []metadata.Repo{before, after} {
+		reader, err := host.Pool.Open(r.Path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -72,10 +75,10 @@ func TestHarness(t *testing.T) {
 			t.Errorf("%s: kept %q, want %s", r.Name, kept[r.Path], ref.Hash)
 		}
 	}
-	if err := h.PreReceive("before", api.RefUpdate{Name: "refs/heads/locked"}); err == nil || err.Error() != "heads: locked" {
+	if err := h.PreReceive("before", git.RefUpdate{Name: "refs/heads/locked"}); err == nil || err.Error() != "heads: locked" {
 		t.Errorf("PreReceive = %v", err)
 	}
-	if err := h.PreReceive("before", api.RefUpdate{Name: "refs/heads/main"}); err != nil {
+	if err := h.PreReceive("before", git.RefUpdate{Name: "refs/heads/main"}); err != nil {
 		t.Errorf("PreReceive = %v", err)
 	}
 }
@@ -84,7 +87,7 @@ func TestHarness(t *testing.T) {
 // it is given, is catalogued and read as any other.
 func TestOwnFixture(t *testing.T) {
 	h := plugin_util.New(t)
-	host := h.Start(plugin.Manifest{Name: "heads", New: func() plugin.Plugin { return &heads{} }}, nil)
+	host := h.Start(plugin.Manifest{Name: "heads", New: func() plugin.Agent { return &heads{} }}, nil)
 	var made string
 	repo := h.AddRepo("own", func(dir string) error {
 		made = dir
@@ -93,7 +96,7 @@ func TestOwnFixture(t *testing.T) {
 	if filepath.Base(made) != repo.Path {
 		t.Errorf("made at %q, catalogued at %q", made, repo.Path)
 	}
-	r, err := host.Open(t.Context(), repo.Path)
+	r, err := host.Pool.Open(repo.Path)
 	if err != nil {
 		t.Fatal(err)
 	}

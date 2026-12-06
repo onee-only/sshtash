@@ -9,12 +9,13 @@
 // The package's job is a single repository's internals: opening one repo
 // through a billy filesystem and reading its refs, commits, trees, blobs and
 // history. Collection-level concerns (which repositories exist, their names,
-// descriptions and ordering) live in internal/metadata.
+// descriptions and ordering) live in internal/storage/metadata.
 package git
 
 import (
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/go-git/go-billy/v6"
 	gogit "github.com/go-git/go-git/v6"
@@ -22,8 +23,6 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/cache"
 	"github.com/go-git/go-git/v6/plumbing/object"
 	"github.com/go-git/go-git/v6/storage/filesystem"
-
-	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // ErrOpen is returned by Open when the repository cannot be opened.
@@ -36,21 +35,37 @@ type Repository struct {
 	storage    lockedRefs       // repo's
 	dotgit     billy.Filesystem // where the storage is
 	kin        *kin             // the handles of the same repository
+	bounds     bounds           // its pool's, or none
 	blames     *lru[[]BlameHunk]
 	compares   *lru[Comparison]
 	mergeBases *lru[plumbing.Hash]
 	diffs      *lru[FileDiff]
 }
 
-// Commit and Signature are the API's.
-type (
-	Commit    = api.Commit
-	Signature = api.Signature
-)
+// Commit is a commit, as read.
+type Commit struct {
+	// Hash is the commit's object hash.
+	Hash string
+	// Subject is the first line of the commit message.
+	Subject string
+	// Body is the commit message after the subject, with the blank line that
+	// separates them removed. It is empty for single-line messages.
+	Body string
+	// Committer is who recorded the commit and when; its When is the
+	// commit's timestamp as shown in listings.
+	Committer Signature
+}
+
+// Signature is who made a commit and when.
+type Signature struct {
+	Name  string
+	Email string
+	When  time.Time
+}
 
 // Open opens the git repository at the billy-relative path rel inside fsys,
-// as a handle of its own: see Pool for one shared by everyone who opens the
-// repository.
+// as a handle of its own, its work unbounded: see Pool for one shared by
+// everyone who opens the repository.
 // Whether rel is bare (no working tree) is detected from its layout, so the
 // caller only needs to supply a path.
 //
@@ -58,11 +73,11 @@ type (
 // worktree; for bare repos rel itself holds the storage and there is no
 // worktree.
 func Open(fsys billy.Filesystem, rel string) (*Repository, error) {
-	return open(fsys, rel, new(kin))
+	return open(fsys, rel, new(kin), bounds{})
 }
 
-// open opens the repository at rel as Open does, as one of k.
-func open(fsys billy.Filesystem, rel string, k *kin) (*Repository, error) {
+// open opens the repository at rel as Open does, as one of k, within b.
+func open(fsys billy.Filesystem, rel string, k *kin, b bounds) (*Repository, error) {
 	worktree, err := fsys.Chroot(rel)
 	if err != nil {
 		return nil, errors.Join(ErrOpen, err)
@@ -89,6 +104,7 @@ func open(fsys billy.Filesystem, rel string, k *kin) (*Repository, error) {
 		storage:    storer,
 		dotgit:     dotgit,
 		kin:        k,
+		bounds:     b,
 		blames:     newLRU[[]BlameHunk](blameCacheSize),
 		compares:   newLRU[Comparison](comparesCacheSize),
 		mergeBases: newLRU[plumbing.Hash](mergeBasesCacheSize),

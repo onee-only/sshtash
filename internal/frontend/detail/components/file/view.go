@@ -16,6 +16,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
+	"github.com/onee-only/sshtash/internal/frontend/utils/limits"
 	"github.com/onee-only/sshtash/internal/git"
 )
 
@@ -54,10 +55,10 @@ func (m Model) gutter() viewport.GutterFunc {
 	}
 }
 
-// errText explains why a file could not be loaded.
-func errText(err error) string {
+// errText explains why a file could not be loaded, within l.
+func errText(err error, l limits.Limits) string {
 	if errors.Is(err, git.ErrTooLarge) {
-		return "File too large to display (" + browse.TooLarge() + ")."
+		return "File too large to display (" + l.TooLarge() + ")."
 	}
 	return "Failed to load file:\n" + err.Error()
 }

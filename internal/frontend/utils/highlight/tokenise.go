@@ -10,22 +10,17 @@ import (
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/onee-only/sshtash/internal/limits"
 )
 
-// MaxBytes (limits.Get().RenderSize) and MaxLineBytes bound what is
-// highlighted: text larger, or with a longer line, is left plain
-// (ErrTooLarge). Chroma's lexers are regular expressions, some of which
-// take time out of all proportion on long runs of the same text (a minified
-// bundle, a line of dashes), and a match under way cannot be stopped.
-func MaxBytes() int64 { return limits.Get().RenderSize }
-
-// MaxLineBytes is the longest line highlighted (see MaxBytes).
+// MaxLineBytes is the longest line highlighted: text with a longer line, as
+// text larger than Highlight is given, is left plain (ErrTooLarge). Chroma's
+// lexers are regular expressions, some of which take time out of all
+// proportion on long runs of the same text (a minified bundle, a line of
+// dashes), and a match under way cannot be stopped.
 const MaxLineBytes = 4 << 10
 
 // ErrTooLarge is returned by Highlight for text it leaves plain for its
-// size (see MaxBytes).
+// size (see MaxLineBytes).
 var ErrTooLarge = errors.New("highlight: too large to highlight")
 
 // Highlight paints lines with the lexer's tokens in the palette for the
@@ -36,10 +31,10 @@ var ErrTooLarge = errors.New("highlight: too large to highlight")
 // own). A line whose tokens do not spell out its text is returned plain. An
 // error means the caller should keep the plain text.
 //
-// Text over MaxBytes, or with a line over MaxLineBytes, is ErrTooLarge,
-// without being lexed. ctx is checked between tokens: a single one may take
-// as long as Chroma takes to match it.
-func Highlight(ctx context.Context, lexer chroma.Lexer, lines []string, dark bool) ([]string, error) {
+// Text over maxBytes (if positive), or with a line over MaxLineBytes, is
+// ErrTooLarge, without being lexed. ctx is checked between tokens: a single
+// one may take as long as Chroma takes to match it.
+func Highlight(ctx context.Context, lexer chroma.Lexer, lines []string, dark bool, maxBytes int64) ([]string, error) {
 	size := 0
 	for _, l := range lines {
 		if len(l) > MaxLineBytes {
@@ -47,7 +42,7 @@ func Highlight(ctx context.Context, lexer chroma.Lexer, lines []string, dark boo
 		}
 		size += len(l) + 1
 	}
-	if int64(size) > MaxBytes() {
+	if maxBytes > 0 && int64(size) > maxBytes {
 		return nil, ErrTooLarge
 	}
 	it, err := chroma.Coalesce(lexer).Tokenise(nil, strings.Join(lines, "\n"))

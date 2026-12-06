@@ -82,7 +82,7 @@ func TestCredited(t *testing.T) {
 	}
 	for _, goos := range []string{"linux", "darwin", "freebsd", "windows"} {
 		cmd := exec.Command("go", "list", "-deps", "-tags", "plugin_all", "-f", "{{with .Module}}{{.Path}}{{end}}",
-			"github.com/onee-only/sshtash/cmd/sshtash", "github.com/onee-only/sshtash/plugin/mail/cmd/sshtash-mail")
+			"github.com/onee-only/sshtash/cmd/sshtash", "github.com/onee-only/sshtash/internal/plugin/mail/cmd/sshtash-mail")
 		cmd.Env = append(cmd.Environ(), "GOOS="+goos, "GOFLAGS=")
 		out, err := cmd.Output()
 		if err != nil {

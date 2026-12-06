@@ -42,7 +42,7 @@ func TestPoolSeesRepack(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 
-	r, err := NewPool(fs, 0).Open("repo")
+	r, err := NewPool(fs, Limits{}).Open("repo")
 	if err != nil {
 		t.Fatal(err)
 	}

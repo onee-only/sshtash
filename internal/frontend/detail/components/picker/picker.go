@@ -17,11 +17,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/utils/cursor"
+	"github.com/onee-only/sshtash/internal/frontend/utils/job"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/plugin/tui/cursor"
-	"github.com/onee-only/sshtash/plugin/tui/job"
 )
 
 // PickedMsg is the ref the user picked: a branch or a tag, or the commit a

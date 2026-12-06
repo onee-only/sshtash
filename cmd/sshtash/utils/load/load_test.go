@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/onee-only/sshtash/cmd/sshtash/utils/load"
-	"github.com/onee-only/sshtash/internal/config"
+	"github.com/onee-only/sshtash/internal/utils/config"
 )
 
 // loaded is what "sshtash sub args..." loads, sub having a flag of each

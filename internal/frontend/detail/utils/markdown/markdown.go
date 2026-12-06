@@ -14,7 +14,7 @@ import (
 	glamourstyles "github.com/charmbracelet/glamour/styles"
 
 	"github.com/onee-only/sshtash/internal/frontend/utils/highlight"
-	"github.com/onee-only/sshtash/internal/limits"
+	"github.com/onee-only/sshtash/internal/utils/units"
 )
 
 // Width is the width Markdown is wrapped at on a screen width columns wide:
@@ -23,23 +23,20 @@ func Width(width int) int {
 	return max(width-2, 1)
 }
 
-// MaxBytes is the most Markdown Render renders (limits.Get().RenderSize):
-// glamour takes long over a large document, and cannot be stopped once it
-// has started.
-func MaxBytes() int64 { return limits.Get().RenderSize }
-
-// ErrTooLarge is returned, wrapped with MaxBytes, by Render for Markdown
-// over MaxBytes.
+// ErrTooLarge is returned, wrapped with the size, by Render for Markdown
+// over its maxBytes.
 var ErrTooLarge = errors.New("too large to render")
 
 // Render renders raw at width columns, in the style for the background.
-// Markdown over MaxBytes is ErrTooLarge, unrendered.
+// Markdown over maxBytes (if positive) is ErrTooLarge, unrendered: glamour
+// takes long over a large document, and cannot be stopped once it has
+// started.
 // Each call builds its own glamour renderer, which is not safe for
 // concurrent use, so renders may run side by side. Images are not
 // displayed; glamour renders them as their alt text and link.
-func Render(raw string, width int, dark bool) (string, error) {
-	if n := MaxBytes(); int64(len(raw)) > n {
-		return "", fmt.Errorf("%w (over %s)", ErrTooLarge, limits.Bytes(n))
+func Render(raw string, width int, dark bool, maxBytes int64) (string, error) {
+	if maxBytes > 0 && int64(len(raw)) > maxBytes {
+		return "", fmt.Errorf("%w (over %s)", ErrTooLarge, units.Size(maxBytes))
 	}
 	// Point glamour at our shared palette by name instead of letting it
 	// register its own under the fixed "charm" name, which it does only once

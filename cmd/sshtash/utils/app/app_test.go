@@ -10,19 +10,17 @@ import (
 
 	"github.com/onee-only/sshtash/cmd/sshtash/utils/app"
 	"github.com/onee-only/sshtash/cmd/sshtash/utils/load"
-	"github.com/onee-only/sshtash/internal/config"
-	"github.com/onee-only/sshtash/internal/limits"
 	"github.com/onee-only/sshtash/internal/repos"
+	"github.com/onee-only/sshtash/internal/utils/config"
 )
 
-// TestApp checks New sets the limits and runs on the storage it is given,
+// TestApp checks New runs on the storage it is given, within the limits,
 // which Stop closes, started or not; and that what New refuses it closes
 // too.
 func TestApp(t *testing.T) {
-	defer limits.Set(limits.Get())
 	cfg := config.Default()
 	cfg.Storage.Data = filepath.Join(t.TempDir(), "data")
-	cfg.Limits.Pushes = 7
+	cfg.Limits.Fetches = 7
 	open := func(t *testing.T) load.Storage {
 		t.Helper()
 		st, err := load.Open(cfg.Storage.Data)
@@ -36,8 +34,8 @@ func TestApp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := limits.Get().Pushes; got != 7 {
-		t.Errorf("limits.Pushes = %d, want 7", got)
+	if got := a.Pool.Fetches().Cap(); got != 7 {
+		t.Errorf("the fetches' slots are %d, want 7", got)
 	}
 	if err := a.Start(t.Context()); err != nil {
 		t.Fatal(err)

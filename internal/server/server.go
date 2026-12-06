@@ -2,9 +2,10 @@
 // Copyright (C) 2026 oneee
 
 // Package server serves sshtash over SSH. A session with a terminal gets the
-// TUI (internal/frontend); a git client's commands, git-upload-pack and
-// git-receive-pack, get the repository they name, so the clone addresses the
-// TUI shows work.
+// TUI (internal/frontend, see tui); a git client's commands, git-upload-pack
+// and git-receive-pack, get the repository they name, so the clone
+// addresses the TUI shows work (see command). Package conn keeps the
+// connections, and who each client is.
 //
 // Every client is let in. Whoever authenticates with one of the admin's keys,
 // or connects from one of the admin's addresses (Options.Access), is the
@@ -14,28 +15,23 @@ package server
 
 import (
 	"context"
-	"io"
 	"net"
-	"net/url"
-	"sync/atomic"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"charm.land/log/v2"
 	"charm.land/ssh"
 	"charm.land/wish/v2"
 	"charm.land/wish/v2/activeterm"
 	"charm.land/wish/v2/bubbletea"
 
-	"github.com/onee-only/sshtash/internal/access"
-	"github.com/onee-only/sshtash/internal/address"
-	"github.com/onee-only/sshtash/internal/frontend"
-	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
-	"github.com/onee-only/sshtash/plugin/api"
-	"github.com/onee-only/sshtash/plugin/tui"
+	"github.com/onee-only/sshtash/internal/server/command"
+	"github.com/onee-only/sshtash/internal/server/conn"
+	"github.com/onee-only/sshtash/internal/server/conn/access"
+	"github.com/onee-only/sshtash/internal/server/tui"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
+	"github.com/onee-only/sshtash/internal/utils/tasks"
 )
 
 // Options configures a Server.
@@ -78,41 +74,36 @@ type Options struct {
 	// reachable only under its catalog Name.
 	Repos *metadata.Service
 	// Pool opens the catalogued repositories, at their Path, for the TUI
-	// and git commands alike.
+	// and git commands alike. A file written raw waits for its fetches'
+	// slots (see Pool.Fetches).
 	Pool *git.Pool
+	// FileSize and RenderSize are the TUI's (see frontend.Options).
+	FileSize, RenderSize int64
 	// Manage creates, updates and deletes repositories from the TUI, and
 	// writes the admin's pushes; nil leaves the catalog browsed only. It
-	// tells the plugins of what it changes (see pluginhost.Host.Manager).
+	// tells the plugins of what it changes (see host.Host.Manager).
 	Manage *repos.Manager
 	// Plugins are asked about each ref a push changes, told of the
 	// repositories pushed to, and add tabs to the TUI; nil for none.
 	Plugins Plugins
 }
 
-// Plugins is what the server has the plugins do (see pluginhost.Host).
+// Plugins is what the server has the plugins do (see host.Host): check
+// pushes and write their items for the commands, and add tabs, labels and
+// settings to the TUI.
 type Plugins interface {
-	// PreReceive is whether a push to repo may make u.
-	PreReceive(ctx context.Context, repo metadata.Repo, u git.RefUpdate) error
-	// Tabs are their tabs on a repository's screen.
-	Tabs(ctx context.Context, tc tui.TabContext) []tui.Tab
-	// Labels are their labels of repositories, by Path.
-	Labels(ctx context.Context, repos []metadata.Repo, v api.Viewer) map[string][]tui.Label
-	// Settings are their settings of a repository, on its Manage tab.
-	Settings(ctx context.Context, repo metadata.Repo) []tui.Setting
-	// Relabeled waits for them to say their labels changed.
-	Relabeled(ctx context.Context, msg tea.Msg) tea.Cmd
-	// Export writes an item of theirs as it is, or returns
-	// plugin.ErrNotMine.
-	Export(ctx context.Context, repo metadata.Repo, v api.Viewer, it api.Item, w io.Writer) error
+	command.Plugins
+	tui.Plugins
 }
 
 // Server is an SSH server for the TUI and git fetches.
 type Server struct {
-	ssh *ssh.Server
-	git *gitServer // serves git commands
+	ssh      *ssh.Server
+	commands *command.Server
+	// running counts the commands being served (see Shutdown).
+	running *tasks.Group
 
-	// tui is the context every TUI program runs in; endTUI ends them all.
-	tui    context.Context
+	// endTUI ends the context every TUI program runs in: them all.
 	endTUI context.CancelFunc
 }
 
@@ -120,32 +111,47 @@ type Server struct {
 func New(opts Options) (*Server, error) {
 	// The TUI's context is the server's, not a request's: it lives until
 	// Shutdown or Close ends every session.
-	tui, endTUI := context.WithCancel(context.Background())
-	s := &Server{tui: tui, endTUI: endTUI, git: &gitServer{repos: opts.Repos, pool: opts.Pool, idle: opts.GitIdleTimeout, plugins: opts.Plugins, write: opts.Manage}}
+	screens, endTUI := context.WithCancel(context.Background())
+	running := &tasks.Group{}
+	s := &Server{
+		endTUI:  endTUI,
+		running: running,
+		commands: command.New(command.Options{
+			Repos:   opts.Repos,
+			Pool:    opts.Pool,
+			Idle:    opts.GitIdleTimeout,
+			Plugins: opts.Plugins,
+			Write:   opts.Manage,
+			Running: running,
+		}),
+	}
 
 	srv, err := wish.NewServer(
 		wish.WithAddress(opts.Addr),
 		wish.WithHostKeyPath(opts.HostKeyPath),
-		authenticate,
+		conn.Authenticate,
 		func(srv *ssh.Server) error {
 			srv.HandshakeTimeout = opts.HandshakeTimeout
 			srv.ConnectionFailedCallback = connectionFailed
-			var limit *connLimit
+			var limit *conn.Limit
 			if opts.MaxConns > 0 || opts.MaxConnsPerAddr > 0 {
-				limit = newConnLimit(opts.MaxConns, opts.MaxConnsPerAddr, opts.Access)
+				limit = conn.NewLimit(opts.MaxConns, opts.MaxConnsPerAddr, opts.Access)
 			}
-			sessions := &conns{max: opts.MaxSessionsPerConn, idle: opts.SessionlessTimeout}
-			srv.ConnCallback = func(ctx ssh.Context, conn net.Conn) net.Conn {
+			sessions := &conn.Sessions{
+				Max:  opts.MaxSessionsPerConn,
+				Idle: opts.SessionlessTimeout,
+			}
+			srv.ConnCallback = func(ctx ssh.Context, c net.Conn) net.Conn {
 				if limit != nil {
-					if conn = limit.accept(ctx, conn); conn == nil {
+					if c = limit.Accept(ctx, c); c == nil {
 						return nil
 					}
 				}
-				sessions.track(ctx, conn)
-				return conn
+				sessions.Track(ctx, c)
+				return c
 			}
-			srv.ChannelHandlers = map[string]ssh.ChannelHandler{"session": sessions.handle}
-			srv.SessionRequestCallback = started
+			srv.ChannelHandlers = map[string]ssh.ChannelHandler{"session": sessions.Handle}
+			srv.SessionRequestCallback = conn.Started
 			return nil
 		},
 		wish.WithMiddleware(
@@ -155,12 +161,22 @@ func New(opts Options) (*Server, error) {
 			// terminal, before activeterm turns away the other sessions
 			// without one, and what is left of them is the TUI. (A session
 			// that panics is ended by the ssh package, with exit status 1.)
-			bubbletea.Middleware(s.teaHandler(opts)),
-			idleNotice(opts.IdleTimeout),
+			bubbletea.Middleware(tui.Handler(screens, tui.Options{
+				CloneAddr:   opts.CloneAddr,
+				SourceURL:   opts.SourceURL,
+				IdleTimeout: opts.IdleTimeout,
+				Repos:       opts.Repos,
+				Pool:        opts.Pool,
+				FileSize:    opts.FileSize,
+				RenderSize:  opts.RenderSize,
+				Manage:      opts.Manage,
+				Plugins:     opts.Plugins,
+			})),
+			tui.IdleNotice(opts.IdleTimeout),
 			activeterm.Middleware(),
-			addressed(s.git, opts.CloneAddr),
-			gitCommands(s.git),
-			identify(opts.Access),
+			s.commands.Addresses(opts.CloneAddr),
+			s.commands.Git(),
+			conn.Identify(opts.Access),
 		),
 	)
 	if err != nil {
@@ -190,7 +206,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if ctx.Err() != nil {
 		_ = s.ssh.Close()
 	}
-	<-s.git.running.Close()
+	<-s.running.Close()
 	return err
 }
 
@@ -199,73 +215,8 @@ func (s *Server) Shutdown(ctx context.Context) error {
 func (s *Server) Close() error {
 	s.endTUI()
 	err := s.ssh.Close()
-	<-s.git.running.Close()
+	<-s.running.Close()
 	return err
-}
-
-// teaHandler maps a session with a terminal to the root model. The model is
-// transport-agnostic; this only fills its Options from the PTY.
-func (s *Server) teaHandler(opts Options) bubbletea.Handler {
-	var open detail.Opener
-	if opts.Pool != nil {
-		open = func(repo metadata.Repo) (detail.Git, error) {
-			r, err := opts.Pool.Open(repo.Path)
-			if err != nil {
-				return nil, err
-			}
-			return r, nil
-		}
-	}
-	var tabs detail.TabMaker
-	var labels detail.LabelMaker
-	var relabeled detail.Relabeled
-	var settings detail.SettingMaker
-	if opts.Plugins != nil {
-		tabs, labels, relabeled = opts.Plugins.Tabs, opts.Plugins.Labels, opts.Plugins.Relabeled
-		settings = opts.Plugins.Settings
-	}
-	return func(sess ssh.Session) (tea.Model, []tea.ProgramOption) {
-		pty, _, _ := sess.Pty()
-		// Anonymous clients see the public repositories, and change
-		// nothing.
-		admin := isAdmin(sess.Context())
-		target, _ := sess.Context().Value(targetKey{}).(*address.Target)
-		var manage frontend.Manager
-		if admin && opts.Manage != nil {
-			manage = opts.Manage
-		}
-		var m tea.Model = frontend.New(frontend.Options{
-			// The session's context ends when the client hangs up, the
-			// TUI's (s.tui) when the server shuts down; the session's ends
-			// then too, once the program has.
-			Context:    sess.Context(),
-			Term:       pty.Term,
-			Source:     opts.SourceURL,
-			Width:      pty.Window.Width,
-			Height:     pty.Window.Height,
-			Repos:      opts.Repos,
-			Private:    admin,
-			Open:       open,
-			RemoteAddr: cloneURL(opts.CloneAddr),
-			Manage:     manage,
-			Tabs:       tabs,
-			Labels:     labels,
-			Relabeled:  relabeled,
-			Settings:   settings,
-			Target:     target,
-		})
-		if opts.IdleTimeout > 0 {
-			idled := new(atomic.Bool)
-			sess.Context().SetValue(idledKey{}, idled)
-			m = withIdleTimeout(sess.Context(), m, opts.IdleTimeout, idled)
-		}
-		return m, []tea.ProgramOption{
-			tea.WithContext(s.tui),
-			// Signals are the server process's, not the session's: left
-			// on, an interrupt to the server would reach every program.
-			tea.WithoutSignalHandler(),
-		}
-	}
 }
 
 // connectionFailed logs a connection that never became a session: one that
@@ -273,17 +224,4 @@ func (s *Server) teaHandler(opts Options) bubbletea.Handler {
 // It is a debug message: the internet's scanners make many.
 func connectionFailed(conn net.Conn, err error) {
 	log.Debug("connection failed", "remote", conn.RemoteAddr(), "error", err)
-}
-
-// cloneURL returns the clone address of a repository, by its catalog name:
-// the name uploadPack resolves. It returns nil, offering no address, when addr
-// is empty.
-func cloneURL(addr string) func(metadata.Repo) string {
-	if addr == "" {
-		return nil
-	}
-	return func(repo metadata.Repo) string {
-		u := url.URL{Scheme: "ssh", Host: addr, Path: "/" + repo.Name + ".git"}
-		return u.String()
-	}
 }

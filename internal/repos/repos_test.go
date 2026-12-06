@@ -19,8 +19,8 @@ import (
 	"github.com/go-git/go-billy/v6/util"
 
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
+	"github.com/onee-only/sshtash/internal/storage/metadata"
 	"github.com/onee-only/sshtash/tests/utils/require"
 )
 
@@ -34,7 +34,7 @@ func setup(t *testing.T) (*repos.Manager, *metadata.Service, billy.Filesystem) {
 	t.Cleanup(func() { _ = store.Close() })
 	svc := metadata.NewService(store)
 	fs := memfs.New()
-	return repos.New(svc, git.NewPool(fs, 0)), svc, fs
+	return repos.New(svc, git.NewPool(fs, git.Limits{})), svc, fs
 }
 
 // exists reports whether anything is at rel in fs.
@@ -138,7 +138,7 @@ func TestCreateRace(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	fs := memfs.New()
-	m := repos.New(metadata.NewService(racingStore{store}), git.NewPool(fs, 0))
+	m := repos.New(metadata.NewService(racingStore{store}), git.NewPool(fs, git.Limits{}))
 	if _, err := m.Create(t.Context(), repos.Change{Name: "raced"}); !errors.Is(err, metadata.ErrExists) {
 		t.Errorf("Create err = %v, want ErrExists", err)
 	}
@@ -166,7 +166,7 @@ func TestUpdateKeepsTheRest(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	svc := metadata.NewService(store)
-	pool := git.NewPool(memfs.New(), 0)
+	pool := git.NewPool(memfs.New(), git.Limits{})
 	was, err := repos.New(svc, pool).Create(t.Context(), repos.Change{Name: "proj"})
 	if err != nil {
 		t.Fatal(err)
@@ -274,7 +274,7 @@ func TestDeleteForgets(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	pool := git.NewPool(memfs.New(), 0)
+	pool := git.NewPool(memfs.New(), git.Limits{})
 	m := repos.New(metadata.NewService(store), pool)
 	m.SetIDs(func() string { return "same" })
 	if repo, err := m.Create(t.Context(), repos.Change{Name: "gone"}); err != nil || repo.Path != "same.git" {
@@ -308,11 +308,11 @@ func TestDeleteStorageLeft(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	svc := metadata.NewService(store)
 	fs := memfs.New()
-	repo, err := repos.New(svc, git.NewPool(fs, 0)).Create(t.Context(), repos.Change{Name: "stuck"})
+	repo, err := repos.New(svc, git.NewPool(fs, git.Limits{})).Create(t.Context(), repos.Change{Name: "stuck"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repos.New(svc, git.NewPool(stuckFS{fs}, 0)).Delete(t.Context(), "stuck"); !errors.Is(err, repos.ErrStorageLeft) {
+	if err := repos.New(svc, git.NewPool(stuckFS{fs}, git.Limits{})).Delete(t.Context(), "stuck"); !errors.Is(err, repos.ErrStorageLeft) {
 		t.Errorf("Delete err = %v, want ErrStorageLeft", err)
 	}
 	if _, err := svc.Get(t.Context(), "stuck"); !errors.Is(err, metadata.ErrNotFound) {
@@ -329,7 +329,7 @@ func TestDeleteStorageLeft(t *testing.T) {
 		if err := svc.Create(t.Context(), metadata.Repo{Name: "rooted", Path: p}); err != nil {
 			t.Fatal(err)
 		}
-		if err := repos.New(svc, git.NewPool(fs, 0)).Delete(t.Context(), "rooted"); !errors.Is(err, repos.ErrStorageLeft) {
+		if err := repos.New(svc, git.NewPool(fs, git.Limits{})).Delete(t.Context(), "rooted"); !errors.Is(err, repos.ErrStorageLeft) {
 			t.Errorf("Delete at %q err = %v, want ErrStorageLeft", p, err)
 		}
 		if !exists(fs, "other/keep") || !exists(fs, repo.Path) {
@@ -510,7 +510,7 @@ func TestWriteCutOff(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	svc := metadata.NewService(ctxStore{store})
-	m := repos.New(svc, git.NewPool(memfs.New(), 0))
+	m := repos.New(svc, git.NewPool(memfs.New(), git.Limits{}))
 	repo, err := m.Create(t.Context(), repos.Change{Name: "one"})
 	if err != nil {
 		t.Fatal(err)
@@ -552,7 +552,7 @@ func TestDeleteRenamedWhileWaiting(t *testing.T) {
 	gs := &gotStore{Store: store}
 	svc := metadata.NewService(gs)
 	fs := memfs.New()
-	m := repos.New(svc, git.NewPool(fs, 0))
+	m := repos.New(svc, git.NewPool(fs, git.Limits{}))
 	ctx := t.Context()
 	a, err := m.Create(ctx, repos.Change{Name: "a"})
 	if err != nil {
@@ -619,7 +619,7 @@ func TestDeleteRenamedAsDeleted(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	svc := metadata.NewService(&renamingStore{Store: store})
 	fs := memfs.New()
-	m := repos.New(svc, git.NewPool(fs, 0))
+	m := repos.New(svc, git.NewPool(fs, git.Limits{}))
 	ctx := t.Context()
 	a, err := m.Create(ctx, repos.Change{Name: "a"})
 	if err != nil {

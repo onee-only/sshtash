@@ -32,12 +32,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/pane"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
+	"github.com/onee-only/sshtash/internal/frontend/utils/cursor"
+	"github.com/onee-only/sshtash/internal/frontend/utils/job"
+	"github.com/onee-only/sshtash/internal/frontend/utils/limits"
 	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/plugin/tui/cursor"
-	"github.com/onee-only/sshtash/plugin/tui/job"
 )
 
 // Reader is the part of a repository the diff reads; *git.Repository
@@ -76,6 +76,7 @@ type Styles struct {
 type Model struct {
 	ctx    context.Context
 	styles Styles
+	limits limits.Limits
 	// The escape sequences that open Add, Delete and Hunk, for painting
 	// many lines cheaply.
 	addOpen, delOpen, hunkOpen string
@@ -147,11 +148,17 @@ type diffedMsg struct {
 	err   error
 }
 
-// New builds a closed diff view whose jobs run in ctx.
-func New(ctx context.Context, st Styles) Model {
+// New builds a closed diff view whose jobs run in ctx, diffing no file
+// over l's FileSize.
+func New(ctx context.Context, st Styles, l limits.Limits) Model {
 	return Model{
-		ctx: ctx, styles: st, vp: viewport.New(),
-		addOpen: text.SGROpen(st.Add), delOpen: text.SGROpen(st.Delete), hunkOpen: text.SGROpen(st.Hunk),
+		ctx:      ctx,
+		styles:   st,
+		limits:   l,
+		vp:       viewport.New(),
+		addOpen:  text.SGROpen(st.Add),
+		delOpen:  text.SGROpen(st.Delete),
+		hunkOpen: text.SGROpen(st.Hunk),
 	}
 }
 
@@ -305,9 +312,9 @@ func (m Model) Work() (Model, tea.Cmd) {
 		return m, nil
 	}
 	ctx, job := m.start()
-	g, c := m.git, m.changes[i]
+	g, c, maxSize := m.git, m.changes[i], m.limits.FileSize
 	return m, func() tea.Msg {
-		d, err := g.FileDiff(ctx, c, browse.MaxBlobSize())
+		d, err := g.FileDiff(ctx, c, maxSize)
 		return diffedMsg{job: job, index: i, diff: d, err: err}
 	}
 }
@@ -461,7 +468,7 @@ func (m *Model) layout(reset bool) {
 	vp.SetHorizontalStep(0)
 	vp.SetXOffset(0)
 	m.oldNo, m.newNo = nil, nil
-	if note := fileNote(m.changes[m.cursor], f); note != "" {
+	if note := fileNote(m.changes[m.cursor], f, m.limits); note != "" {
 		vp.SetContent(m.styles.Note.Render(note))
 		return
 	}

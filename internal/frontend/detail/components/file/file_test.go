@@ -21,12 +21,19 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/file"
 	"github.com/onee-only/sshtash/internal/frontend/utils/highlight"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
+	"github.com/onee-only/sshtash/internal/frontend/utils/limits"
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 	"github.com/onee-only/sshtash/tests/utils/scaling"
 )
+
+// sizes are the screen's limits, the configuration's defaults.
+var sizes = limits.Limits{
+	FileSize:   git_util.FileSize,
+	RenderSize: git_util.RenderSize,
+}
 
 // styles tell the find's matches apart; the rest are plain.
 var styles = file.Styles{
@@ -95,7 +102,7 @@ func (h host) last() tea.Msg {
 
 // newHost is a 100×30 view on r, with its jobs in t's context.
 func newHost(t *testing.T, r file.Reader) host {
-	return host{m: file.New(t.Context(), styles).SetDark(true).SetSize(100, 30), r: r}
+	return host{m: file.New(t.Context(), styles, sizes).SetDark(true).SetSize(100, 30), r: r}
 }
 
 // show opens p at rev and lets it load and work.
@@ -495,7 +502,9 @@ func TestHighlights(t *testing.T) {
 	}
 
 	r, commits := repo(t, git_util.FileKinds)
-	c := &countingHighlighter{paint: highlight.Highlight}
+	c := &countingHighlighter{paint: func(ctx context.Context, lexer chroma.Lexer, lines []string, dark bool) ([]string, error) {
+		return highlight.Highlight(ctx, lexer, lines, dark, sizes.RenderSize)
+	}}
 	h = newHost(t, r)
 	h.m = h.m.WithHighlighter(c.highlight)
 	if h = h.show("crlf.txt", commits[0].Hash); c.n.Load() != 0 {
@@ -579,7 +588,7 @@ func (b *blockingHighlighter) highlight(ctx context.Context, lexer chroma.Lexer,
 		return nil, ctx.Err()
 	case <-b.release:
 		b.ended <- nil
-		return highlight.Highlight(ctx, lexer, lines, dark)
+		return highlight.Highlight(ctx, lexer, lines, dark, sizes.RenderSize)
 	}
 }
 
@@ -635,7 +644,7 @@ func TestJobsStopWithTheContext(t *testing.T) {
 	r, commits := repo(t, git_util.FileKinds)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	h := host{m: file.New(ctx, styles).SetSize(100, 30), r: r}
+	h := host{m: file.New(ctx, styles, sizes).SetSize(100, 30), r: r}
 	if h = h.show("crlf.txt", commits[0].Hash); !strings.Contains(view(h), "Failed to load file:\n"+context.Canceled.Error()) {
 		t.Errorf("loading in a cancelled context:\n%s", view(h))
 	}

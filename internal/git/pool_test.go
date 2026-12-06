@@ -32,7 +32,7 @@ func TestPoolShares(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p := NewPool(fs, 0)
+	p := NewPool(fs, Limits{})
 	a, err := p.Open("a.git")
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestPoolKeepsRecent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p := NewPool(fs, 2)
+	p := NewPool(fs, Limits{OpenRepositories: 2})
 	first := map[string]*Repository{}
 	for _, rel := range []string{"0", "1", "0", "2"} { // 1 is the least recent
 		r, err := p.Open(rel)
@@ -102,7 +102,7 @@ func TestPoolKeepsRecent(t *testing.T) {
 // for another's, and that waiting gives up with its context.
 func TestPoolLock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := NewPool(memfs.New(), 0)
+		p := NewPool(memfs.New(), Limits{})
 		unlock, err := p.Lock(t.Context(), "a.git")
 		if err != nil {
 			t.Fatal(err)
@@ -147,7 +147,7 @@ func TestPoolSeesPushes(t *testing.T) {
 	if err := Init(fs, "dst.git"); err != nil {
 		t.Fatal(err)
 	}
-	p := NewPool(fs, 0)
+	p := NewPool(fs, Limits{})
 	dst, err := p.Open("dst.git")
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +238,7 @@ func TestPushLeavesReadsAlone(t *testing.T) {
 	if err := Init(fs, "dst.git"); err != nil {
 		t.Fatal(err)
 	}
-	r, err := NewPool(fs, 0).Open("dst.git")
+	r, err := NewPool(fs, Limits{}).Open("dst.git")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func TestPushShownWithItsRefs(t *testing.T) {
 	if err := Init(fs, "dst.git"); err != nil {
 		t.Fatal(err)
 	}
-	r, err := NewPool(fs, 0).Open("dst.git")
+	r, err := NewPool(fs, Limits{}).Open("dst.git")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +321,7 @@ func TestPoolLetGoSeesPushes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p := NewPool(fs, 1)
+	p := NewPool(fs, Limits{OpenRepositories: 1})
 	old, err := p.Open("dst.git")
 	if err != nil {
 		t.Fatal(err)
@@ -362,7 +362,7 @@ func TestPoolLetGoSeesPushes(t *testing.T) {
 // TestPoolLockKept checks a path's lock is kept while it is held or waited
 // for, and no longer.
 func TestPoolLockKept(t *testing.T) {
-	p := NewPool(memfs.New(), 0)
+	p := NewPool(memfs.New(), Limits{})
 	unlock, err := p.Lock(t.Context(), "a.git")
 	if err != nil {
 		t.Fatal(err)
@@ -378,5 +378,50 @@ func TestPoolLockKept(t *testing.T) {
 	unlock()
 	if n := len(p.locks); n != 0 {
 		t.Errorf("%d locks kept once none is held", n)
+	}
+}
+
+// TestPoolLimits checks a pool's repositories share its slots, as many as
+// its limits say, a handle of its own none; and that a pool without
+// limits keeps every repository open.
+func TestPoolLimits(t *testing.T) {
+	fs := memfs.New()
+	for i := range 3 {
+		if err := Init(fs, fmt.Sprint(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := NewPool(fs, Limits{
+		Work:        1,
+		Fetches:     2,
+		Pushes:      3,
+		RenameLimit: 7,
+	})
+	for i := range 3 {
+		r, err := p.Open(fmt.Sprint(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.bounds != p.bounds {
+			t.Errorf("%d: the repository's bounds are not its pool's", i)
+		}
+	}
+	b := p.bounds
+	if b.work.Cap() != 1 || b.fetch.Cap() != 2 || b.push.Cap() != 3 || p.Fetches() != b.fetch {
+		t.Errorf("slots %d, %d, %d; want 1, 2, 3", b.work.Cap(), b.fetch.Cap(), b.push.Cap())
+	}
+	if got := contentRenames(b.renameLimit).RenameLimit; got != 7 {
+		t.Errorf("RenameLimit = %d, want 7", got)
+	}
+	if n := len(p.open); n != 3 {
+		t.Errorf("%d kept open, want every one, 3", n)
+	}
+
+	r, err := Open(fs, "0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.bounds != (bounds{}) {
+		t.Errorf("a handle of its own is bounded: %+v", r.bounds)
 	}
 }

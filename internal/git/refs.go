@@ -11,25 +11,46 @@ import (
 
 	"github.com/go-git/go-git/v6/plumbing"
 	"github.com/go-git/go-git/v6/plumbing/object"
-
-	"github.com/onee-only/sshtash/plugin/api"
 )
 
-// The refs listed, and the errors reading them, are the API's.
-type (
-	Ref     = api.Ref
-	RefKind = api.RefKind
-)
+// RefKind distinguishes a branch from a tag in a Ref.
+type RefKind int
 
 const (
-	RefBranch = api.RefBranch
-	RefTag    = api.RefTag
-	RefCommit = api.RefCommit
+	// RefBranch is a branch reference (refs/heads/*).
+	RefBranch RefKind = iota
+	// RefTag is a tag reference (refs/tags/*), lightweight or annotated.
+	RefTag
+	// RefCommit is a single commit picked by hash rather than through a
+	// branch or tag. Branches and Tags never return it.
+	RefCommit
 )
 
+// Ref is a named reference the UI can offer for selection: a branch or a tag,
+// together with the commit it ultimately points at. For annotated tags Hash is
+// the target commit, not the tag object, so callers always get a commit.
+type Ref struct {
+	// Name is the short reference name for display, e.g. "main",
+	// "feature/x", "v0.1.0". It is ambiguous on its own (a branch and a tag
+	// may share it); use Full to identify or resolve the ref.
+	Name string
+	// Full is the unambiguous reference name, e.g. "refs/heads/main" or
+	// "refs/tags/v0.1.0", or the full commit hash for a RefCommit. It is
+	// what should be passed to Commit to resolve the ref.
+	Full string
+	// Kind is whether this is a branch, a tag or a single commit.
+	Kind RefKind
+	// Hash is the hash of the commit the ref resolved to when listed.
+	Hash string
+}
+
 var (
-	ErrResolve = api.ErrResolve
-	ErrNoHead  = api.ErrNoHead
+	// ErrResolve is a revision that names no commit (an unknown
+	// branch/tag/hash, or a ref that does not peel to a commit).
+	ErrResolve = errors.New("git: cannot resolve revision")
+	// ErrNoHead is a repository whose HEAD leads to no commit (an empty
+	// one).
+	ErrNoHead = errors.New("git: HEAD does not point at a commit")
 )
 
 // HeadRef returns the branch HEAD points at, or the commit, as a RefCommit,

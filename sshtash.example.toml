@@ -141,7 +141,7 @@ rename_limit = 1000
 # is refused as it is sent, but replies to its threads it always takes.
 # The mail is taken and kept by the plugin's daemon, sshtash-mail, which
 # runs beside sshtash with a configuration of its own
-# (plugin/mail/sshtash-mail.example.toml).
+# (internal/plugin/mail/sshtash-mail.example.toml).
 # [plugins.mail]
 # endpoint = "unix:///run/sshtash/mail.sock"  # where sshtash-mail answers: its socket
 # timeout = "10s"             # the daemon's answers, at most

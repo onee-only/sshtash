@@ -11,22 +11,22 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
+	"github.com/onee-only/sshtash/internal/frontend/utils/limits"
 	"github.com/onee-only/sshtash/internal/git"
 )
 
 // fileNote is what is shown in place of a file's hunks, or "" when it has
 // hunks to show.
-func fileNote(c git.Change, f result) string {
+func fileNote(c git.Change, f result, l limits.Limits) string {
 	switch {
 	case !f.done || f.trimmed:
 		return "Diffing…"
 	case f.err != nil:
 		return "Failed to diff:\n" + f.err.Error()
 	case f.diff.TooLarge:
-		return "File too large to display (" + browse.TooLarge() + ")."
+		return "File too large to display (" + l.TooLarge() + ")."
 	case f.diff.Binary:
 		return "Binary file not shown."
 	case len(f.diff.Hunks) > 0:
