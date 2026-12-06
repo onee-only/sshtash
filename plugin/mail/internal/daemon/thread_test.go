@@ -187,17 +187,17 @@ func TestSentAgain(t *testing.T) {
 }
 
 // TestThreadFull checks a thread with as many messages as a thread takes
-// takes no more, by its number or as a reply, the admin's neither, and
-// nothing of what it refused is kept.
+// (limits.thread_messages, set) takes no more, by its number or as a
+// reply, the admin's neither, and nothing of what it refused is kept.
 func TestThreadFull(t *testing.T) {
-	f := newFixture(t, nil)
+	f := newFixture(t, func(c *Config) { c.Limits.ThreadMessages = 5 })
 	f.deliver(f.mail("Alice <alice@example.org>", "Crash", "Message-ID: <a1@example.org>\n", "It crashes.\n"), "proj@forge.example")
 	err := f.d.store.db.Update(func(tx *bolt.Tx) error {
 		th, _, err := getThread(tx, "id-proj", 1)
 		if err != nil {
 			return err
 		}
-		for len(th.Messages) < maxThreadMessages {
+		for len(th.Messages) < 5 {
 			th.Messages = append(th.Messages, th.Messages[0])
 		}
 		return putThread(tx, "id-proj", th)

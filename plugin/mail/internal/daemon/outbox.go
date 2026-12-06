@@ -177,7 +177,7 @@ func (d *Daemon) queueMail(tx *bolt.Tx, hash string, l letter, now time.Time) er
 		if err != nil {
 			return err
 		}
-		if s.Bounces >= maxBounces || s.Blocked || message.Domain(addr) == d.conf.Domain {
+		if s.Bounces >= d.conf.Limits.Bounces || s.Blocked || message.Domain(addr) == d.conf.Domain {
 			continue
 		}
 		j := job{File: hash, To: addr, Unsub: d.unsubAddr(l.RepoID, l.Repo, l.Num, addr), Created: now, Due: now}
@@ -319,10 +319,6 @@ func (d *Daemon) runOutbox(ctx context.Context) {
 	}
 }
 
-// outboxWorkers is how many jobs are done at once: a smarthost or a hook
-// slow to answer holds up only the jobs for it.
-const outboxWorkers = 8
-
 // outboxRun is the jobs being done, by where they go (see job.dest): one
 // at a time to each, in turn.
 type outboxRun struct {
@@ -344,7 +340,7 @@ func (j job) dest() string {
 	}
 }
 
-// sendDue starts the jobs due, as many at once as outboxWorkers, but one at
+// sendDue starts the jobs due, as many at once as Limits.OutboxWorkers, but one at
 // a time to each place, and returns when the next is, zero if there is
 // none. It does not wait for them: each wakes the outbox as it is done
 // (see runOutbox).
@@ -385,7 +381,7 @@ func (d *Daemon) sendDue(ctx context.Context) time.Time {
 			return time.Time{}
 		}
 		d.outbox.mu.Lock()
-		if len(d.outbox.dests) >= outboxWorkers {
+		if len(d.outbox.dests) >= d.conf.Limits.OutboxWorkers {
 			d.outbox.mu.Unlock()
 			break // the rest as one is done
 		}

@@ -853,7 +853,7 @@ func TestExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Domain != "forge.example" || c.SMTP.Listen != ":25" || c.Send != nil {
+	if c.Domain != "forge.example" || c.SMTP.Listen != ":25" || c.Send != nil || c.Limits != defaults().Limits {
 		t.Errorf("%+v", c)
 	}
 }
@@ -875,12 +875,26 @@ func TestConfig(t *testing.T) {
 	if c.Domain != "forge.example" || string(c.Data) != filepath.Join(dir, "data") || !c.isAdmin("me@example.org") {
 		t.Errorf("%+v", c)
 	}
+	// What a file leaves out of [limits] keeps its default.
+	c, err = Load(write(base + "[limits]\nthread_messages = 50\nbounces = 1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := defaults().Limits
+	want.ThreadMessages, want.Bounces = 50, 1
+	if c.Limits != want {
+		t.Errorf("limits = %+v, want %+v", c.Limits, want)
+	}
 	for body, want := range map[string]string{
 		base + "unknown = 1\n":                              "unknown",
 		strings.Replace(base, "admins", "x", 1):             "x",
 		base + "[[notify]]\nmail = \"a@b\"\n":               "needs [send]",
 		base + "[[notify]]\nwebhook = \"ftp://x\"\n":        "not an http(s) URL",
 		base + "[[notify]]\nexec = [\"x\"]\non = [\"y\"]\n": "on \"y\"",
+		base + "[limits]\nthread_messages = 0\n":            "limits.thread_messages 0",
+		base + "[limits]\nreading = -1\n":                   "limits.reading -1",
+		base + "[limits]\noutbox_workers = 0\n":             "limits.outbox_workers 0",
+		base + "[limits]\nthreads = 1\n":                    "threads",
 	} {
 		if _, err := Load(write(body)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", body, err, want)

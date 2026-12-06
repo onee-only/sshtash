@@ -56,6 +56,15 @@ listen = ":25"
 # selector = "sshtash"
 # key_file = "keys/dkim.pem"  # PKCS#8 (ed25519 or RSA) or PKCS#1
 
+# How much the daemon takes, and does at once. Each is at least 1.
+# [limits]
+# thread_messages = 1000      # messages a thread takes; past them, one is refused
+# patches = 1000              # patches a series may have; one of more is a comment
+# recipients = 10             # of the repositories' addresses, one message's
+# reading = 8                 # messages read and taken at once, each up to max_size
+# outbox_workers = 8          # mails and hooks sent at once
+# bounces = 3                 # bounces in a row that stop an address being mailed
+
 # Who is told of what comes, verified or not. A mail notify is mailed every
 # message; a webhook is posted, and a command given on its standard input,
 # an event as JSON (event, repo, num, kind, title, from, verified, version,

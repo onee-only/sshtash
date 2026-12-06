@@ -50,6 +50,32 @@ type Config struct {
 	SMTP   SMTP     `toml:"smtp"`
 	Send   *Send    `toml:"send"`
 	Notify []Notify `toml:"notify"`
+	Limits Limits   `toml:"limits"`
+}
+
+// Limits is how much the daemon takes, and does at once. Each is at
+// least 1.
+type Limits struct {
+	// ThreadMessages is the most messages a thread takes: past it, a
+	// message is refused, to be sent to another. Each message more costs
+	// the whole thread written again.
+	ThreadMessages int `toml:"thread_messages"`
+	// Patches is the most patches a series may have: a message of one
+	// said to have more is filed as a comment, not as a patch with as
+	// many places kept for the others.
+	Patches int `toml:"patches"`
+	// Recipients is how many of the daemon's addresses one message may
+	// be to.
+	Recipients int `toml:"recipients"`
+	// Reading is how many messages are read and taken at once, each up to
+	// MaxSize in memory: one more waits its turn, as long as its client
+	// may be waited on.
+	Reading int `toml:"reading"`
+	// OutboxWorkers is how many mails and hooks are sent at once: a
+	// smarthost or a hook slow to answer holds up only those for it.
+	OutboxWorkers int `toml:"outbox_workers"`
+	// Bounces is how many bounces in a row stop an address being mailed.
+	Bounces int `toml:"bounces"`
 }
 
 // SMTP is how mail comes in.
@@ -114,6 +140,9 @@ func defaults() Config {
 	return Config{
 		MaxSize: 10 << 20,
 		SMTP:    SMTP{MaxConnections: 10, MaxTotal: 100, Timeout: pluginapi.Duration(5 * time.Minute)},
+		Limits: Limits{
+			ThreadMessages: 1000, Patches: 1000, Recipients: 10, Reading: 8, OutboxWorkers: 8, Bounces: 3,
+		},
 	}
 }
 
@@ -188,6 +217,18 @@ func (c *Config) Validate() error {
 		return errors.New("smtp.max_total_connections is under smtp.max_connections")
 	case c.SMTP.Timeout <= 0:
 		return errors.New("smtp.timeout is not positive")
+	}
+	l := c.Limits
+	for _, n := range []struct {
+		name string
+		n    int
+	}{
+		{"thread_messages", l.ThreadMessages}, {"patches", l.Patches}, {"recipients", l.Recipients},
+		{"reading", l.Reading}, {"outbox_workers", l.OutboxWorkers}, {"bounces", l.Bounces},
+	} {
+		if n.n < 1 {
+			return fmt.Errorf("limits.%s %d is under 1", n.name, n.n)
+		}
 	}
 	for _, a := range c.Admins {
 		if !strings.Contains(a, "@") {

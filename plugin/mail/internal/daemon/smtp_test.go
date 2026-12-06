@@ -100,7 +100,7 @@ func TestLimit(t *testing.T) {
 // are being read.
 func TestBusy(t *testing.T) {
 	f := newFixture(t, func(c *Config) { c.SMTP.Timeout = pluginapi.Duration(50 * time.Millisecond) })
-	for range maxReading {
+	for range defaults().Limits.Reading {
 		f.d.reading <- struct{}{}
 	}
 	r, err := f.d.recipient("proj@forge.example")
@@ -114,7 +114,7 @@ func TestBusy(t *testing.T) {
 	if !errors.As(err, &se) || se.Code != 451 || read {
 		t.Errorf("busy: %v, read %v", err, read)
 	}
-	for range maxReading {
+	for range defaults().Limits.Reading {
 		<-f.d.reading
 	}
 }

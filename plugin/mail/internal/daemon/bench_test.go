@@ -112,7 +112,9 @@ func BenchmarkThread(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	d := &Daemon{store: s, conf: &Config{Domain: "forge.example"}}
+	conf := defaults()
+	conf.Domain = "forge.example"
+	d := &Daemon{store: s, conf: &conf}
 	for b.Loop() {
 		rec := httptest.NewRecorder()
 		d.getThread(rec, httptest.NewRequest(http.MethodGet, api.PathThread+"?repo=id-proj&num=1", nil))

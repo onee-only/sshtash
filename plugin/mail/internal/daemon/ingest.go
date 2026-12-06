@@ -52,14 +52,11 @@ type rcpt struct {
 	Bounce      string // the token
 }
 
-// maxPatches is the most patches a series may have: a message of one said
-// to have more is filed as a comment, not as a patch with as many places
-// kept for the others.
-const maxPatches = 1000
-
-// isPatch reports whether m is filed as a patch.
-func isPatch(m *message.Message) bool {
-	return m.Patch != nil && m.Prefix.Index <= maxPatches && m.Prefix.Total <= maxPatches
+// isPatch reports whether m is filed as a patch: one of a series of no
+// more than Limits.Patches.
+func (d *Daemon) isPatch(m *message.Message) bool {
+	n := d.conf.Limits.Patches
+	return m.Patch != nil && m.Prefix.Index <= n && m.Prefix.Total <= n
 }
 
 // seriesWait is how long the hooks wait for a series' patches to come,
@@ -206,15 +203,13 @@ func ipString(ip net.IP) string {
 	return ip.String()
 }
 
-// file files m, to r, in its repository's threads, and returns what
-// happened, nil if nothing did.
 // taken is the recipients of m, from a's sender, whose repositories take
 // it, and why the others refuse it.
 func (d *Daemon) taken(rcpts []rcpt, m *message.Message, a auth) (taken []rcpt, refused []string, err error) {
 	admin := a.Verified && d.conf.isAdmin(m.From.Addr)
 	err = d.store.db.View(func(tx *bolt.Tx) error {
 		for _, r := range rcpts {
-			why, err := refuses(tx, r, m, admin, a.Verified)
+			why, err := d.refuses(tx, r, m, admin, a.Verified)
 			if err != nil {
 				return err
 			}
@@ -232,17 +227,12 @@ func (d *Daemon) taken(rcpts []rcpt, m *message.Message, a auth) (taken []rcpt, 
 	return taken, refused, nil
 }
 
-// maxThreadMessages is the most messages a thread takes: past it, a
-// message is refused, to be sent to another. Each message more costs the
-// whole thread written again.
-const maxThreadMessages = 1000
-
 // refuses is why r's repository does not take m, "" if it does: as
 // Accepts has it, but that a reply to a thread of it, a new version of a
 // series of it by its author (see revises), and what the admin mails, it
-// takes whatever it is; but no thread takes more than maxThreadMessages.
+// takes whatever it is; but no thread takes more than Limits.ThreadMessages.
 // verified is whether m's sender is who it says.
-func refuses(tx *bolt.Tx, r rcpt, m *message.Message, admin, verified bool) (string, error) {
+func (d *Daemon) refuses(tx *bolt.Tx, r rcpt, m *message.Message, admin, verified bool) (string, error) {
 	if r.Bounce != "" || r.Unsubscribe {
 		return "", nil
 	}
@@ -256,7 +246,7 @@ func refuses(tx *bolt.Tx, r rcpt, m *message.Message, admin, verified bool) (str
 		if err != nil {
 			return "", err
 		}
-		if ok && len(t.Messages) >= maxThreadMessages {
+		if ok && len(t.Messages) >= d.conf.Limits.ThreadMessages {
 			return fmt.Sprintf("#%d has as many messages as a thread takes: start another", num), nil
 		}
 		if ok {
@@ -271,10 +261,10 @@ func refuses(tx *bolt.Tx, r rcpt, m *message.Message, admin, verified bool) (str
 		return "", err // gone since the RCPT: file's
 	}
 	accepts := repo.Accepts.OrNone()
-	if accepts == api.AcceptsAll || (accepts == api.AcceptsIssues && !isPatch(m)) || thread != nil {
+	if accepts == api.AcceptsAll || (accepts == api.AcceptsIssues && !d.isPatch(m)) || thread != nil {
 		return "", nil
 	}
-	if isPatch(m) && m.Prefix.Version > 1 {
+	if d.isPatch(m) && m.Prefix.Version > 1 {
 		if t, err := sameSeries(tx, r.Repo, m); err != nil || (t != nil && revises(t, m, admin, verified)) {
 			return "", err
 		}
@@ -300,11 +290,11 @@ func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash, dig
 		return nil, err
 	}
 	auto := ref.Kind == api.Auto
-	t, opened, err := threadFor(tx, r, &repo, m, *ref)
+	t, opened, err := d.threadFor(tx, r, &repo, m, *ref)
 	if err != nil || t == nil {
 		return nil, err
 	}
-	event := t.add(m, ref, opened, hash, received)
+	event := t.add(m, ref, opened, d.isPatch(m), hash, received)
 	if err := putThread(tx, r.Repo, t); err != nil {
 		return nil, err
 	}
@@ -379,7 +369,7 @@ func (d *Daemon) reference(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash
 // threadFor is the thread of repo's that m, as ref, goes to: the one it
 // replies to, or the series it revises, or else a new one (opened). It is
 // nil for none: m is kept, that is all.
-func threadFor(tx *bolt.Tx, r rcpt, repo *repoRec, m *message.Message, ref msgRef) (t *threadRec, opened bool, err error) {
+func (d *Daemon) threadFor(tx *bolt.Tx, r rcpt, repo *repoRec, m *message.Message, ref msgRef) (t *threadRec, opened bool, err error) {
 	num := r.Num
 	if num == 0 {
 		num = threadOf(tx, r.Repo, append(slices.Clone(m.References), m.InReplyTo...)...)
@@ -392,12 +382,12 @@ func threadFor(tx *bolt.Tx, r rcpt, repo *repoRec, m *message.Message, ref msgRe
 			t = nil
 		}
 	}
-	if t != nil && len(t.Messages) >= maxThreadMessages+maxReading {
+	if t != nil && len(t.Messages) >= d.conf.Limits.ThreadMessages+d.conf.Limits.Reading {
 		// Past the cap by more than those taken at once: refused as they
 		// were read (see refuses), but for some read together.
 		return nil, false, nil
 	}
-	patch := isPatch(m)
+	patch := d.isPatch(m)
 	switch {
 	case t == nil && ref.Kind == api.Auto:
 		return nil, false, nil // an auto-reply to nothing of ours: kept, that is all
@@ -419,8 +409,8 @@ func threadFor(tx *bolt.Tx, r rcpt, repo *repoRec, m *message.Message, ref msgRe
 
 // add files m, as ref, in t, which it opened if opened, and is the event
 // it is of: "" for a patch of a series it did not revise. ref's Kind is
-// what m is in t.
-func (t *threadRec) add(m *message.Message, ref *msgRef, opened bool, hash string, received time.Time) string {
+// what m is in t; patch is whether m is filed as a patch (see isPatch).
+func (t *threadRec) add(m *message.Message, ref *msgRef, opened, patch bool, hash string, received time.Time) string {
 	auto := ref.Kind == api.Auto
 	event := ""
 	if opened {
@@ -428,7 +418,7 @@ func (t *threadRec) add(m *message.Message, ref *msgRef, opened bool, hash strin
 	}
 	// A patch to a series that is not its author's, or is hidden, is a
 	// comment on it: it changes none of the series.
-	series := isPatch(m) && t.Kind == api.Patch && !auto && (opened || (ref.Hidden == "" && revises(t, m, ref.Admin, ref.Verified)))
+	series := patch && t.Kind == api.Patch && !auto && (opened || (ref.Hidden == "" && revises(t, m, ref.Admin, ref.Verified)))
 	switch {
 	case opened, auto:
 	case series:

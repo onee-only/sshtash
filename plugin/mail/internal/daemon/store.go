@@ -120,12 +120,9 @@ type senderRec struct {
 	// Blocked: what it mails is hidden as spam.
 	Blocked bool `json:"blocked,omitempty"`
 	// Bounces is how many of the mails to it bounced in a row; past
-	// maxBounces it is mailed no more.
+	// Limits.Bounces it is mailed no more.
 	Bounces int `json:"bounces,omitempty"`
 }
-
-// maxBounces is how many bounces in a row stop an address being mailed.
-const maxBounces = 3
 
 func openStore(dir string) (*store, error) {
 	for _, sub := range []string{"raw", "sent"} {

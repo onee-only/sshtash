@@ -100,7 +100,7 @@ func TestSeriesIsItsAuthors(t *testing.T) {
 // maxPatches is filed as an issue's opening, keeping no place for the rest.
 func TestSeriesTooLong(t *testing.T) {
 	f := newFixture(t, nil)
-	f.deliver(f.mail("Bob <bob@example.org>", fmt.Sprintf("[PATCH 1/%d] many", maxPatches+1), "Message-ID: <s1@example.org>\n", patchBody("Huge.")), "proj@forge.example")
+	f.deliver(f.mail("Bob <bob@example.org>", fmt.Sprintf("[PATCH 1/%d] many", defaults().Limits.Patches+1), "Message-ID: <s1@example.org>\n", patchBody("Huge.")), "proj@forge.example")
 	th, _ := f.thread(true)
 	if th.Kind != api.Issue || len(th.Versions) != 0 {
 		t.Errorf("%+v", th.Summary)

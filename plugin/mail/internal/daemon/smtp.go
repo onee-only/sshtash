@@ -20,15 +20,6 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-// maxRecipients is how many of the daemon's addresses one message may be
-// to.
-const maxRecipients = 10
-
-// maxReading is how many messages are read and taken at once, each up to
-// MaxSize in memory: one more waits its turn, as long as its client may
-// be waited on.
-const maxReading = 8
-
 var (
 	errNoRelay = &smtp.SMTPError{Code: 550, EnhancedCode: smtp.EnhancedCode{5, 7, 1}, Message: "Not a domain mail is taken for here"}
 	errNoRepo  = &smtp.SMTPError{Code: 550, EnhancedCode: smtp.EnhancedCode{5, 1, 1}, Message: "No such repository"}
@@ -52,7 +43,7 @@ func (d *Daemon) newSMTP(lmtp bool) *smtp.Server {
 	}))
 	s.LMTP = lmtp
 	s.Domain = d.conf.Domain
-	s.MaxRecipients = maxRecipients
+	s.MaxRecipients = d.conf.Limits.Recipients
 	s.MaxMessageBytes = int64(d.conf.MaxSize)
 	s.ReadTimeout = time.Duration(d.conf.SMTP.Timeout)
 	s.WriteTimeout = time.Duration(d.conf.SMTP.Timeout)

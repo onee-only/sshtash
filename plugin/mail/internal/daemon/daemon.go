@@ -61,7 +61,7 @@ func New(conf *Config, log *slog.Logger) (*Daemon, error) {
 	d := &Daemon{
 		conf: conf, feed: remote.NewFeed(), log: log, ctx: context.Background(),
 		resolver: net.DefaultResolver, now: time.Now, http: &http.Client{Timeout: hookTimeout},
-		wake: make(chan struct{}, 1), reading: make(chan struct{}, maxReading),
+		wake: make(chan struct{}, 1), reading: make(chan struct{}, conf.Limits.Reading),
 	}
 	d.send = d.smarthost
 	if s := conf.Send; s != nil && s.DKIM != nil {
