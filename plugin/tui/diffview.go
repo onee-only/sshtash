@@ -187,7 +187,7 @@ func (f fixedFiles) FileDiff(_ context.Context, c git.Change, maxSize int64) (gi
 	if c.ToHash != "" {
 		new = f[i].New
 	}
-	return git.DiffContent(old, new, min(maxSize, browse.MaxBlobSize)), nil
+	return git.DiffContent(old, new, min(maxSize, browse.MaxBlobSize())), nil
 }
 
 // index is the file the hash Compare gave names, -1 for none.

@@ -26,7 +26,7 @@ func fileNote(c git.Change, f result) string {
 	case f.err != nil:
 		return "Failed to diff:\n" + f.err.Error()
 	case f.diff.TooLarge:
-		return "File too large to display (" + browse.TooLarge + ")."
+		return "File too large to display (" + browse.TooLarge() + ")."
 	case f.diff.Binary:
 		return "Binary file not shown."
 	case len(f.diff.Hunks) > 0:

@@ -241,13 +241,13 @@ func TestHighlightTooLarge(t *testing.T) {
 	lexer := Detect("main.go", "")
 	for name, lines := range map[string][]string{
 		"a long line":  {"x := 1", strings.Repeat("a", MaxLineBytes+1)},
-		"a large file": slices.Repeat([]string{strings.Repeat("a", 1000)}, MaxBytes/1000+1),
+		"a large file": slices.Repeat([]string{strings.Repeat("a", 1000)}, int(MaxBytes())/1000+1),
 	} {
 		if _, err := Highlight(context.Background(), lexer, lines, true); !errors.Is(err, ErrTooLarge) {
 			t.Errorf("%s: %v, want ErrTooLarge", name, err)
 		}
 	}
-	under := MaxBytes/MaxLineBytes - 1
+	under := int(MaxBytes())/MaxLineBytes - 1
 	for path, line := range map[string]string{
 		"s.sql": strings.Repeat("--", MaxLineBytes/2),
 		"z.md":  strings.Repeat("*", MaxLineBytes),

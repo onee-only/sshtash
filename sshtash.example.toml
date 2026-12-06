@@ -73,6 +73,31 @@ git_idle_timeout = "1m"
 # cloudflared): every client would be the admin.
 # admin_addrs = ["127.0.0.1", "::1", "192.168.0.0/24"]
 
+[limits]
+# How much of its work sshtash does at once, and how large what it reads
+# to show may be. Each is at least 1.
+#
+# Blames and diffs computed at once, and fetches served (and files written
+# raw) at once: half the CPUs, left out. What waits beyond them waits its
+# turn; the admin has one more of each, kept.
+# work = 4
+# fetches = 4
+# Pushes received at once.
+pushes = 2
+# Repositories kept open, each with what was read of it cached.
+open_repositories = 32
+# The largest file shown or diffed, or README rendered: a larger one is
+# said to be too large. Much more than the default, and the screens wait on
+# what they do with it.
+file_size = "1MiB"
+# The largest Markdown rendered, or text highlighted: larger, it is shown
+# as it is.
+render_size = "256KiB"
+# How many files a diff may add and delete for renames among them to be
+# found by their content, as git's diff.renameLimit; past it, only files
+# moved unchanged are.
+rename_limit = 1000
+
 # Plugins. A plugin is in the binary if it was built with it (make build
 # PLUGINS="<name> ..." or PLUGINS=all; "sshtash plugins" lists them), and
 # runs if it has a table here, empty or not: its keys are its own. A table

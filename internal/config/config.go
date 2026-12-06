@@ -23,6 +23,15 @@
 //	admin_keys = ["ssh-ed25519 AAAA... laptop"]
 //	admin_addrs = ["127.0.0.1", "192.168.0.0/24"]
 //
+//	[limits]
+//	work = 4
+//	fetches = 4
+//	pushes = 2
+//	open_repositories = 32
+//	file_size = "1MiB"
+//	render_size = "256KiB"
+//	rename_limit = 1000
+//
 //	[plugins.mirror]
 //	# the plugin's own keys
 //
@@ -51,6 +60,8 @@ import (
 
 	"github.com/onee-only/sshtash/assets/license"
 	"github.com/onee-only/sshtash/internal/access"
+	"github.com/onee-only/sshtash/internal/limits"
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // DefaultSourceURL is where sshtash's source is: SourceURL's default.
@@ -65,6 +76,7 @@ type Config struct {
 	Server    Server  `toml:"server"`
 	Storage   Storage `toml:"storage"`
 	Access    Access  `toml:"access"`
+	Limits    Limits  `toml:"limits"`
 	// Plugins is each plugin's table, [plugins.<name>], as read: a plugin
 	// decodes its own (see internal/pluginhost), and is enabled by having
 	// one.
@@ -135,6 +147,38 @@ type Access struct {
 	AdminAddrs []string `toml:"admin_addrs"`
 }
 
+// Limits is how much of its work sshtash does at once, and how large what
+// it reads to show may be (see internal/limits). Each is at least 1.
+type Limits struct {
+	// Work is how many blames and diffs are computed at once; half the
+	// CPUs by default.
+	Work int `toml:"work"`
+	// Fetches is how many fetches are served, and files written raw, at
+	// once; half the CPUs by default.
+	Fetches int `toml:"fetches"`
+	// Pushes is how many pushes are received at once.
+	Pushes int `toml:"pushes"`
+	// OpenRepositories is how many repositories are kept open, each with
+	// what was read of it cached.
+	OpenRepositories int `toml:"open_repositories"`
+	// FileSize is how large a file is read to be shown or diffed, or a
+	// README to be rendered.
+	FileSize api.Size `toml:"file_size"`
+	// RenderSize is how large Markdown is rendered, or text highlighted.
+	RenderSize api.Size `toml:"render_size"`
+	// RenameLimit is how many files a diff may add and delete for renames
+	// among them to be found by their content.
+	RenameLimit int `toml:"rename_limit"`
+}
+
+// Limits is l, as internal/limits has them.
+func (l Limits) Limits() limits.Limits {
+	return limits.Limits{
+		Work: l.Work, Fetches: l.Fetches, Pushes: l.Pushes, OpenRepositories: l.OpenRepositories,
+		FileSize: int64(l.FileSize), RenderSize: int64(l.RenderSize), RenameLimit: l.RenameLimit,
+	}
+}
+
 // Policy is the access policy a reads.
 func (a Access) Policy() (*access.Policy, error) {
 	p, err := access.New(a.AdminKeys, a.AdminAddrs)
@@ -160,6 +204,7 @@ func (d *Duration) UnmarshalText(text []byte) error {
 
 // Default is the configuration with nothing set.
 func Default() Config {
+	l := limits.Default()
 	return Config{
 		SourceURL: DefaultSourceURL,
 		Server: Server{
@@ -172,6 +217,10 @@ func Default() Config {
 			MaxSessionsPerConnection: 4,
 			IdleTimeout:              Duration(30 * time.Minute),
 			GitIdleTimeout:           Duration(time.Minute),
+		},
+		Limits: Limits{
+			Work: l.Work, Fetches: l.Fetches, Pushes: l.Pushes, OpenRepositories: l.OpenRepositories,
+			FileSize: api.Size(l.FileSize), RenderSize: api.Size(l.RenderSize), RenameLimit: l.RenameLimit,
 		},
 	}
 }
@@ -277,6 +326,15 @@ func (c Config) Validate() error {
 		return fmt.Errorf("config: server.idle_timeout %v is not positive", time.Duration(s.IdleTimeout))
 	case s.GitIdleTimeout <= 0:
 		return fmt.Errorf("config: server.git_idle_timeout %v is not positive", time.Duration(s.GitIdleTimeout))
+	}
+	for name, n := range map[string]int64{
+		"work": int64(c.Limits.Work), "fetches": int64(c.Limits.Fetches), "pushes": int64(c.Limits.Pushes),
+		"open_repositories": int64(c.Limits.OpenRepositories), "file_size": int64(c.Limits.FileSize),
+		"render_size": int64(c.Limits.RenderSize), "rename_limit": int64(c.Limits.RenameLimit),
+	} {
+		if n < 1 {
+			return fmt.Errorf("config: limits.%s %d is under 1", name, n)
+		}
 	}
 	if u, err := url.Parse(c.SourceURL); err != nil || u.Scheme == "" || u.Host == "" {
 		return fmt.Errorf("config: source_url %q is not a URL", c.SourceURL)

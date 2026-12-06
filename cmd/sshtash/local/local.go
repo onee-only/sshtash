@@ -18,6 +18,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend"
 	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/internal/limits"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/pluginhost"
 	"github.com/onee-only/sshtash/plugin"
@@ -46,6 +47,8 @@ func NewCmd() *cobra.Command {
 			if cmd.Flags().Changed("data") {
 				cfg.Storage.Data = data
 			}
+			// Before any of the work they bound is done.
+			limits.Set(cfg.Limits.Limits())
 			st, err := storage.Open(cfg.Storage.Data)
 			if err != nil {
 				return err

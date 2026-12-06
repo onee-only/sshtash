@@ -10,13 +10,10 @@ import (
 
 	"github.com/go-git/go-billy/v6"
 
+	"github.com/onee-only/sshtash/internal/limits"
 	"github.com/onee-only/sshtash/internal/relpath"
 	"github.com/onee-only/sshtash/internal/slots"
 )
-
-// DefaultPoolSize is how many repositories a Pool keeps open unless told
-// otherwise.
-const DefaultPoolSize = 32
 
 // Pool opens the repositories in a filesystem, keeping one handle to each,
 // shared by everyone who opens it: what one reads is cached for all. It
@@ -54,10 +51,10 @@ type pathLock struct {
 }
 
 // NewPool is a Pool over the repositories in fs, keeping size of them open
-// (DefaultPoolSize if not positive).
+// (limits.Get().OpenRepositories if not positive).
 func NewPool(fs billy.Filesystem, size int) *Pool {
 	if size <= 0 {
-		size = DefaultPoolSize
+		size = limits.Get().OpenRepositories
 	}
 	return &Pool{
 		fs:    fs,

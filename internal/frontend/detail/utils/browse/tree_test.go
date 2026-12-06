@@ -13,6 +13,7 @@ import (
 	"github.com/go-git/go-billy/v6/memfs"
 
 	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/internal/limits"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
 
@@ -67,10 +68,26 @@ func TestReadReadme(t *testing.T) {
 }
 
 func TestReadReadmeTooLarge(t *testing.T) {
-	r, head := open(t, files(map[string]string{"README.md": strings.Repeat("a", MaxBlobSize+1)}))
+	r, head := open(t, files(map[string]string{"README.md": strings.Repeat("a", int(MaxBlobSize())+1)}))
 	got, err := ReadReadme(t.Context(), r, head)
 	if !errors.Is(err, git.ErrTooLarge) || got.Name != "README.md" || got.Raw != "" {
 		t.Errorf("ReadReadme = %q, %d bytes, %v; want README.md unread, git.ErrTooLarge", got.Name, len(got.Raw), err)
+	}
+}
+
+// TestFileSizeSet checks the file size is the one set (limits.file_size).
+func TestFileSizeSet(t *testing.T) {
+	old := limits.Get()
+	t.Cleanup(func() { limits.Set(old) })
+	l := old
+	l.FileSize = 10
+	limits.Set(l)
+	if TooLarge() != "over 10 bytes" {
+		t.Errorf("TooLarge = %q", TooLarge())
+	}
+	r, head := open(t, files(map[string]string{"README.md": "eleven byte"}))
+	if _, err := ReadReadme(t.Context(), r, head); !errors.Is(err, git.ErrTooLarge) {
+		t.Errorf("ReadReadme of 11 bytes over 10: %v, want git.ErrTooLarge", err)
 	}
 }
 

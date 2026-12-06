@@ -108,7 +108,7 @@ func (g *gitServer) raw(sess ssh.Session, t address.Target) error {
 	watch := watchGit(sess, g.idle)
 	defer watch.done()
 	// Written at the client's pace, as a fetch is: as many at once.
-	release, err := slots.Pack.Acquire(ctx)
+	release, err := slots.Pack().Acquire(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil // the watch ended the session, and said why

@@ -53,7 +53,7 @@ func (r *Repository) Blame(ctx context.Context, rev, path string) ([]BlameHunk, 
 		return h, nil
 	}
 
-	release, err := slots.Work.Acquire(ctx)
+	release, err := slots.Work().Acquire(ctx)
 	if err != nil {
 		return nil, err
 	}

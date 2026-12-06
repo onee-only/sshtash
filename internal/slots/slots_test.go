@@ -12,7 +12,7 @@ import (
 // the one kept for the admin, and that no other wait ever does; and that
 // without one kept, a Reserved wait waits as any other.
 func TestReserved(t *testing.T) {
-	for name, s := range map[string]*Slots{"work": Work, "pack": Pack, "none kept": New(2, 0)} {
+	for name, s := range map[string]*Slots{"work": Work(), "pack": Pack(), "none kept": New(2, 0)} {
 		t.Run(name, func(t *testing.T) {
 			var held []func()
 			defer func() {

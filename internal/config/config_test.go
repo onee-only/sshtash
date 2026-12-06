@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/onee-only/sshtash/internal/config"
+	"github.com/onee-only/sshtash/internal/limits"
 )
 
 // write puts a configuration file holding body in a fresh directory, and
@@ -51,6 +52,15 @@ data = "data"
 [access]
 admin_keys = ["`+key+` laptop"]
 admin_addrs = ["127.0.0.1", "192.168.0.0/24"]
+
+[limits]
+work = 3
+fetches = 5
+pushes = 1
+open_repositories = 8
+file_size = "2MiB"
+render_size = 1000
+rename_limit = 50
 `)
 	c, err := config.Load(path)
 	if err != nil {
@@ -77,6 +87,10 @@ admin_addrs = ["127.0.0.1", "192.168.0.0/24"]
 			AdminKeys:  []string{key + " laptop"},
 			AdminAddrs: []string{"127.0.0.1", "192.168.0.0/24"},
 		},
+		Limits: config.Limits{
+			Work: 3, Fetches: 5, Pushes: 1, OpenRepositories: 8,
+			FileSize: 2 << 20, RenderSize: 1000, RenameLimit: 50,
+		},
 	}
 	if !reflect.DeepEqual(c, want) {
 		t.Errorf("Load =\n%+v\nwant\n%+v", c, want)
@@ -86,6 +100,12 @@ admin_addrs = ["127.0.0.1", "192.168.0.0/24"]
 	}
 	if got := c.Server.CloneAddr(); got != "git.example.com:22" {
 		t.Errorf("CloneAddr = %q, want public_addr", got)
+	}
+	if got := c.Limits.Limits(); got != (limits.Limits{Work: 3, Fetches: 5, Pushes: 1, OpenRepositories: 8, FileSize: 2 << 20, RenderSize: 1000, RenameLimit: 50}) {
+		t.Errorf("Limits = %+v", got)
+	}
+	if config.Default().Limits.Limits() != limits.Default() {
+		t.Errorf("the default limits = %+v, want limits.Default", config.Default().Limits.Limits())
 	}
 }
 
@@ -139,6 +159,14 @@ func TestLoadRefuses(t *testing.T) {
 		{"[access]\nadmin_addrs = \"10.0.0.1\"\n", "sshtash.toml:2"},
 		{"source_url = \"github.com/x\"\n", "source_url"},
 		{"source_url = \"https://\"\n", "source_url"},
+		{"[limits]\nwork = 0\n", "limits.work 0"},
+		{"[limits]\nfetches = -1\n", "limits.fetches -1"},
+		{"[limits]\npushes = 0\n", "limits.pushes 0"},
+		{"[limits]\nopen_repositories = 0\n", "limits.open_repositories 0"},
+		{"[limits]\nfile_size = 0\n", "limits.file_size 0"},
+		{"[limits]\nrender_size = \"lots\"\n", "lots"},
+		{"[limits]\nrename_limit = 0\n", "limits.rename_limit 0"},
+		{"[limits]\nfiles = 1\n", "files"},
 		{"not toml", "sshtash.toml:1"},
 	} {
 		_, err := config.Load(write(t, c.body))

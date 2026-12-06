@@ -8,24 +8,39 @@ package slots
 
 import (
 	"context"
-	"runtime"
+	"sync"
+
+	"github.com/onee-only/sshtash/internal/limits"
 )
 
-// The process's kinds of work, each with slots of its own.
+// The process's kinds of work, each with slots of its own, as many as
+// limits.Get says as they are first waited for.
 var (
-	// Work is the blames and diffs. go-git cannot stop either once it is
-	// computing, so a burst of them (many sessions, or one user flicking
-	// through files) would otherwise take every CPU.
-	Work = New(max(1, runtime.GOMAXPROCS(0)/2), 1)
-	// Pack is the fetches served, and what else is written to a client at
-	// its pace (a file as it is, raw). A fetch holds its slot for as long
-	// as the client takes to receive its pack, which must not hold back
-	// the blames and diffs the screens wait on.
-	Pack = New(max(1, runtime.GOMAXPROCS(0)/2), 1)
-	// Push is the pushes received: so the admin's push does not wait for
-	// anonymous fetches, however many they are.
-	Push = New(2, 0)
+	kinds            sync.Once
+	work, pack, push *Slots
 )
+
+func made() {
+	kinds.Do(func() {
+		l := limits.Get()
+		work, pack, push = New(l.Work, 1), New(l.Fetches, 1), New(l.Pushes, 0)
+	})
+}
+
+// Work is the blames and diffs. go-git cannot stop either once it is
+// computing, so a burst of them (many sessions, or one user flicking
+// through files) would otherwise take every CPU.
+func Work() *Slots { made(); return work }
+
+// Pack is the fetches served, and what else is written to a client at its
+// pace (a file as it is, raw). A fetch holds its slot for as long as the
+// client takes to receive its pack, which must not hold back the blames
+// and diffs the screens wait on.
+func Pack() *Slots { made(); return pack }
+
+// Push is the pushes received: so the admin's push does not wait for
+// anonymous fetches, however many they are.
+func Push() *Slots { made(); return push }
 
 // Slots are n slots, and spare more kept for the admin: however many
 // anonymous waits hold the others, a Reserved one is never held up

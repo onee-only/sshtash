@@ -29,7 +29,7 @@ func ReadReadme(ctx context.Context, r Reader, rev string) (Readme, error) {
 	if !ok {
 		return Readme{}, nil
 	}
-	data, err := r.Blob(ctx, e.Hash, MaxBlobSize)
+	data, err := r.Blob(ctx, e.Hash, MaxBlobSize())
 	if err != nil {
 		return Readme{Name: e.Name}, err
 	}
@@ -128,7 +128,7 @@ func ReadFile(ctx context.Context, r Reader, rev, p string, entry *git.TreeEntry
 	if entry.Kind == git.EntrySubmodule {
 		return File{Kind: Submodule, Target: entry.Hash}, nil
 	}
-	data, err := r.Blob(ctx, entry.Hash, MaxBlobSize)
+	data, err := r.Blob(ctx, entry.Hash, MaxBlobSize())
 	if err != nil {
 		return File{}, err
 	}

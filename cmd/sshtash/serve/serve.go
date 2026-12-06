@@ -20,6 +20,7 @@ import (
 	"github.com/onee-only/sshtash/cmd/sshtash/storage"
 	"github.com/onee-only/sshtash/internal/config"
 	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/internal/limits"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/pluginhost"
 	"github.com/onee-only/sshtash/internal/server"
@@ -78,6 +79,9 @@ func Configure(cmd *cobra.Command) (config.Config, error) {
 
 // run serves as cfg says, read from a file in dir ("" for none).
 func run(ctx context.Context, cfg config.Config, dir string) error {
+	// Before any of the work they bound is done.
+	limits.Set(cfg.Limits.Limits())
+
 	// The catalog and the repositories, on disk under the data directory.
 	// One metadata service is shared across all sessions.
 	st, err := storage.Open(cfg.Storage.Data) //nolint:contextcheck // one-time startup; no request context exists yet

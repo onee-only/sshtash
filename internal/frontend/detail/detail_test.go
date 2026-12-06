@@ -440,12 +440,12 @@ func TestFallbackToTag(t *testing.T) {
 	}
 }
 
-// TestReadmeTooLarge checks that a README over browse.MaxBlobSize is reported by
+// TestReadmeTooLarge checks that a README over browse.MaxBlobSize() is reported by
 // name instead of being rendered.
 func TestReadmeTooLarge(t *testing.T) {
 	m := newModel(t, func(fs billy.Filesystem) error {
 		return git_util.NewBareRepo(fs, "repo").
-			Write("README.md", strings.Repeat("a", browse.MaxBlobSize+1)).
+			Write("README.md", strings.Repeat("a", int(browse.MaxBlobSize())+1)).
 			Commit("huge readme").Err()
 	}, metadata.Repo{Name: "huge", Path: "repo"})
 

@@ -60,7 +60,7 @@ func TestRawBusy(t *testing.T) {
 	// Every slot, as many as are free: one is taken at once while there is.
 	for {
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-		release, err := slots.Pack.Acquire(ctx)
+		release, err := slots.Pack().Acquire(ctx)
 		cancel()
 		if err != nil {
 			break

@@ -28,7 +28,7 @@ import (
 // done; in is not closed. A fetch waits for a slot of its own (see slots.Pack)
 // and stops when ctx is done.
 func (r *Repository) UploadPack(ctx context.Context, in io.Reader, out io.WriteCloser, gitProtocol string) error {
-	release, err := slots.Pack.Acquire(ctx)
+	release, err := slots.Pack().Acquire(ctx)
 	if err != nil {
 		return err
 	}
@@ -65,7 +65,7 @@ type RefCheck func(u RefUpdate) error
 // then: check may read the commits the ref is to point at. A ref refused is
 // reported to the client as refused, and is not an error of the push.
 func (r *Repository) ReceivePackChecked(ctx context.Context, in io.Reader, out io.WriteCloser, gitProtocol string, check RefCheck) error {
-	release, err := slots.Push.Acquire(ctx)
+	release, err := slots.Push().Acquire(ctx)
 	if err != nil {
 		return err
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/go-git/go-git/v6/utils/merkletrie"
 	"github.com/sergi/go-diff/diffmatchpatch"
 
+	"github.com/onee-only/sshtash/internal/limits"
 	"github.com/onee-only/sshtash/internal/slots"
 )
 
@@ -46,12 +47,6 @@ const (
 	// diffContext is how many unchanged lines a hunk shows around changes,
 	// as git does by default.
 	diffContext = 3
-	// renameLimit caps how many files may have been added or deleted for
-	// renames to be found by content, as git's diff.renameLimit does, to
-	// the same default. Past it only exact renames (the same blob under a
-	// new path) are found: content detection reads every such blob in full
-	// and cannot be cancelled.
-	renameLimit = 1000
 	// binarySniffLen is how much of a blob is searched for a NUL byte to
 	// decide it is binary, as git does.
 	binarySniffLen = 8000
@@ -63,14 +58,20 @@ const (
 // tests.
 var renameBytes int64 = 64 << 20
 
-// renameOptions finds renames as git does by default, within renameLimit;
-// exactRenames, only those of a blob the same under a new path.
-var (
-	renameOptions = &object.DiffTreeOptions{
+// contentRenames finds renames as git does by default, within
+// limits.Get().RenameLimit files added or deleted, as git's
+// diff.renameLimit: past it only exact renames (the same blob under a new
+// path) are found, content detection reading every such blob in full, and
+// not being cancelled. exactRenames finds only those.
+func contentRenames() *object.DiffTreeOptions {
+	return &object.DiffTreeOptions{
 		DetectRenames: true,
 		RenameScore:   60,
-		RenameLimit:   renameLimit,
+		RenameLimit:   uint(limits.Get().RenameLimit),
 	}
+}
+
+var (
 	exactRenames = &object.DiffTreeOptions{
 		DetectRenames:    true,
 		OnlyExactRenames: true,
@@ -221,7 +222,7 @@ func (r *Repository) Compare(ctx context.Context, base, head string, mergeBase b
 		return c, nil
 	}
 
-	release, err := slots.Work.Acquire(ctx)
+	release, err := slots.Work().Acquire(ctx)
 	if err != nil {
 		return Comparison{}, err
 	}
@@ -315,7 +316,7 @@ func (r *Repository) renameOptions(changes object.Changes) *object.DiffTreeOptio
 			return exactRenames
 		}
 	}
-	return renameOptions
+	return contentRenames()
 }
 
 // mergeBase is the commit where b's history and h's meet, or the zero hash
@@ -385,7 +386,7 @@ func (r *Repository) FileDiff(ctx context.Context, c Change, maxSize int64) (Fil
 		return d, nil
 	}
 
-	release, err := slots.Work.Acquire(ctx)
+	release, err := slots.Work().Acquire(ctx)
 	if err != nil {
 		return FileDiff{}, err
 	}

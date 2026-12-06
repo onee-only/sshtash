@@ -10,17 +10,19 @@ import (
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/onee-only/sshtash/internal/limits"
 )
 
-// MaxBytes and MaxLineBytes bound what is highlighted: text larger, or with
-// a longer line, is left plain (ErrTooLarge). Chroma's lexers are regular
-// expressions, some of which take time out of all proportion on long runs
-// of the same text (a minified bundle, a line of dashes), and a match under
-// way cannot be stopped.
-const (
-	MaxBytes     = 256 << 10
-	MaxLineBytes = 4 << 10
-)
+// MaxBytes (limits.Get().RenderSize) and MaxLineBytes bound what is
+// highlighted: text larger, or with a longer line, is left plain
+// (ErrTooLarge). Chroma's lexers are regular expressions, some of which
+// take time out of all proportion on long runs of the same text (a minified
+// bundle, a line of dashes), and a match under way cannot be stopped.
+func MaxBytes() int64 { return limits.Get().RenderSize }
+
+// MaxLineBytes is the longest line highlighted (see MaxBytes).
+const MaxLineBytes = 4 << 10
 
 // ErrTooLarge is returned by Highlight for text it leaves plain for its
 // size (see MaxBytes).
@@ -45,7 +47,7 @@ func Highlight(ctx context.Context, lexer chroma.Lexer, lines []string, dark boo
 		}
 		size += len(l) + 1
 	}
-	if size > MaxBytes {
+	if int64(size) > MaxBytes() {
 		return nil, ErrTooLarge
 	}
 	it, err := chroma.Coalesce(lexer).Tokenise(nil, strings.Join(lines, "\n"))

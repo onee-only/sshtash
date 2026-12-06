@@ -307,7 +307,7 @@ func (m Model) Work() (Model, tea.Cmd) {
 	ctx, job := m.start()
 	g, c := m.git, m.changes[i]
 	return m, func() tea.Msg {
-		d, err := g.FileDiff(ctx, c, browse.MaxBlobSize)
+		d, err := g.FileDiff(ctx, c, browse.MaxBlobSize())
 		return diffedMsg{job: job, index: i, diff: d, err: err}
 	}
 }

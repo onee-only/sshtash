@@ -236,7 +236,7 @@ func TestRendersOneAtATime(t *testing.T) {
 // TestTooLargeToRender checks a README too large to render is shown as
 // its text.
 func TestTooLargeToRender(t *testing.T) {
-	big := "# big\n\n" + strings.Repeat("a line of *text*\n", markdown.MaxBytes/17+1)
+	big := "# big\n\n" + strings.Repeat("a line of *text*\n", int(markdown.MaxBytes())/17+1)
 	r, commits := repo(t, withReadme(big))
 	v := view(show(t, r, commits[0].Hash))
 	if !strings.Contains(v, "README.md is too large to render") || !strings.Contains(v, "a line of *text*") {
@@ -359,7 +359,7 @@ func TestAbsent(t *testing.T) {
 
 // TestTooLarge checks a README over the size limit is reported by name.
 func TestTooLarge(t *testing.T) {
-	r, commits := repo(t, withReadme(strings.Repeat("a", browse.MaxBlobSize+1)))
+	r, commits := repo(t, withReadme(strings.Repeat("a", int(browse.MaxBlobSize())+1)))
 	h := show(t, r, commits[0].Hash)
 	if !strings.HasPrefix(view(h), "README.md is too large to display (") || h.m.Absent() {
 		t.Errorf("absent %v:\n%s", h.m.Absent(), view(h))
