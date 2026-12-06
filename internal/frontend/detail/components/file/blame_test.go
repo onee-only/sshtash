@@ -6,8 +6,11 @@ package file_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/go-git/go-billy/v6"
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/file"
 	"github.com/onee-only/sshtash/internal/git"
@@ -200,6 +203,80 @@ func TestBlameWrapped(t *testing.T) {
 	h.m = h.m.SetSize(100, 3)
 	if h = drive.Press(h, "j", "j"); !strings.Contains(view(h), "3 │ end") {
 		t.Errorf("the cursor's line is not in view:\n%s", view(h))
+	}
+}
+
+// wrappedRuns is a file of a line by one commit, then a run of four by
+// another, its first, second and last lines long enough to wrap, and a run
+// of eight more short lines.
+func wrappedRuns(fs billy.Filesystem, rel string) *git_util.Builder {
+	long := func(s string) string { return s + strings.Repeat(" word", 30) }
+	text := "zero\n" + long("one") + "\n" + long("two") + "\nthree\n" + long("four") + "\n"
+	more := strings.Repeat("more\n", 8)
+	return git_util.NewBareRepo(fs, rel).Write("f.txt", "zero\n").Commit("first").
+		Write("f.txt", text).Commit("second").
+		Write("f.txt", text+more).Commit("third")
+}
+
+// TestBlameWrappedRuns checks a run's wrapped lines carry its guide down
+// their rows, its first line's under its label too, but its last line's
+// rows, under the "└", carry nothing.
+func TestBlameWrappedRuns(t *testing.T) {
+	h := drive.Press(open(t, wrappedRuns, "f.txt"), "w", "a")
+	rows := strings.Split(view(h), "\n")
+	at := func(s string) int {
+		for i, l := range rows {
+			if strings.Contains(l, s) {
+				return i
+			}
+		}
+		t.Fatalf("no row %q:\n%s", s, view(h))
+		return 0
+	}
+	blank := strings.Repeat(" ", blameCol) + " │ "
+	one, two, four := at("│  2 │ one"), at("│  3 │ two"), at("│  5 │ four")
+	for _, c := range []struct {
+		row    int
+		prefix string
+	}{
+		{one + 1, "│" + guide + "   │ "}, {one + 2, "│" + guide + "   │ "},
+		{two, "│" + guide}, {two + 1, "│" + guide + "   │ "}, {two + 2, "│" + guide + "   │ "},
+		{four, "└" + guide}, {four + 1, blank + "   │ "}, {four + 2, blank + "   │ "},
+	} {
+		if !strings.HasPrefix(rows[c.row], c.prefix) {
+			t.Errorf("row %d = %q, want it to start %q", c.row, rows[c.row], c.prefix)
+		}
+	}
+}
+
+// TestBlameRevealsWrappedLine checks the cursor moved onto a wrapped line
+// brings every row of it into view.
+func TestBlameRevealsWrappedLine(t *testing.T) {
+	h := drive.Press(open(t, wrappedRuns, "f.txt"), "w", "a")
+	h.m = h.m.SetSize(100, 6)
+	h = drive.Press(h, "j", "j", "j", "j")
+	if place := h.m.Place(); place.Line != 4 {
+		t.Fatalf("on line %d, want 4", place.Line)
+	}
+	// Its first row, then its two others, last.
+	rows := strings.Split(view(h), "\n")
+	n := len(rows)
+	cont := strings.Repeat(" ", blameCol) + " │    │ "
+	if !strings.Contains(rows[n-3], "│  5 │ four") || !strings.HasPrefix(rows[n-2], cont) || !strings.HasPrefix(rows[n-1], cont) {
+		t.Errorf("not every row of the cursor's line is in view:\n%s", view(h))
+	}
+}
+
+// TestBlameStartsAtTop checks blame shown on a wrapped file scrolled down
+// puts its cursor on the line at the top of the view.
+func TestBlameStartsAtTop(t *testing.T) {
+	h := open(t, wrappedRuns, "f.txt")
+	h.m = h.m.SetSize(100, 6)
+	h = drive.Press(h, "w", "j", "j", "j", "j", "a")
+	line := h.m.Place().Line
+	top := strings.Split(view(h), "\n")[2]
+	if line == 0 || !strings.Contains(top, fmt.Sprintf(" %d │ ", line+1)) {
+		t.Errorf("the cursor is on line %d, the top row %q:\n%s", line, top, view(h))
 	}
 }
 

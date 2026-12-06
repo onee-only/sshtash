@@ -6,9 +6,12 @@ package detail
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-git/go-billy/v6"
 
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
@@ -72,6 +75,50 @@ func TestBlameOpensCommit(t *testing.T) {
 	m = drive.Press(m, "k", "esc", "esc")
 	if place := m.file.Place(); m.rev != head || place.Path != "poem.txt" || !place.Blame || place.Line != 1 {
 		t.Errorf("back at %s with %+v; want the blamed file as left", git.ShortHash(m.rev), place)
+	}
+}
+
+// TestBlameOpensCommitInPlace checks the commit a line far down a file is
+// opened at shows the file scrolled as it was.
+func TestBlameOpensCommitInPlace(t *testing.T) {
+	var lines []string
+	for i := range 80 {
+		lines = append(lines, fmt.Sprintf("line %d", i+1))
+	}
+	text := func() string { return strings.Join(lines, "\n") + "\n" }
+	first := text()
+	lines[59] = "line 60 edited"
+	second := text()
+	lines[4] = "line 5 edited"
+	m := newModel(t, builder(func(fs billy.Filesystem, rel string) *git_util.Builder {
+		return git_util.NewBareRepo(fs, rel).Write("long.txt", first).Commit("first").
+			Write("long.txt", second).Commit("edit line 60").
+			Write("long.txt", text()).Commit("edit line 5")
+	}), metadata.Repo{Name: "long", Path: "repo"})
+	m = drive.Press(openPath(t, m, "long.txt"), "a")
+	// On line 60, near the top: scrolled past it, then back up.
+	for range 74 {
+		m = drive.Press(m, "j")
+	}
+	for range 15 {
+		m = drive.Press(m, "k")
+	}
+	top := strings.Split(plainView(m), "\n")
+	edit := hashOf(t, m, "edit line 60")
+	if m = drive.Press(m, "enter"); git.ShortHash(m.rev) != edit {
+		t.Fatalf("at %s, want %s:\n%s", git.ShortHash(m.rev), edit, plainView(m))
+	}
+	after := strings.Split(plainView(m), "\n")
+	at := func(view []string, s string) int {
+		for i, l := range view {
+			if strings.Contains(l, s) {
+				return i
+			}
+		}
+		return -1
+	}
+	if a, b := at(top, "│ 60 │"), at(after, "│ 60 │"); a < 0 || a != b {
+		t.Errorf("line 60 is on row %d, was on %d:\n%s", b, a, strings.Join(after, "\n"))
 	}
 }
 

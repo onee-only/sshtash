@@ -202,6 +202,27 @@ func TestDropsStaleRenders(t *testing.T) {
 	}
 }
 
+// TestDropsUnwantedRender checks the tab's own rendering, for a width it
+// has left by the time the rendering arrives, is not shown; and the
+// rendering for the width it is at then starts.
+func TestDropsUnwantedRender(t *testing.T) {
+	r, commits := repo(t, moving)
+	h := show(t, r, commits[1].Hash)
+	shown := h.m.View()
+	var wide tea.Cmd
+	if h.m, wide = h.m.SetSize(120, 20).Work(); wide == nil {
+		t.Fatal("no render for the new width")
+	}
+	h.m = h.m.SetSize(100, 20)
+	var next tea.Cmd
+	if h.m, _ = h.m.Update(wide()); h.m.View() != shown {
+		t.Errorf("a rendering for a width left was shown:\n%s", h.m.View())
+	}
+	if h.m, next = h.m.SetSize(90, 20).Work(); next == nil {
+		t.Error("no render once the one in flight was done")
+	}
+}
+
 // TestRendersOneAtATime checks a resize renders at one width at a time,
 // and, once it is done, at the width the tab is then, skipping those it
 // passed through.
