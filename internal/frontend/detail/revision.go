@@ -36,14 +36,14 @@ type revState struct {
 // that was never created, for example), so the screen still has something to
 // show.
 func (m Model) fallbackRef() (Model, tea.Cmd) {
-	if !m.noHead || m.ref.Full != "" || m.goal.rev != "" {
+	if !m.head.none || m.ref.Full != "" || m.goal.rev != "" {
 		return m, nil // or a Target's revision is being found
 	}
 	switch {
-	case len(m.branches) > 0:
-		return m.selectRef(m.branches[0])
-	case len(m.tags) > 0:
-		return m.selectRef(m.tags[0])
+	case len(m.refs.branches) > 0:
+		return m.selectRef(m.refs.branches[0])
+	case len(m.refs.tags) > 0:
+		return m.selectRef(m.refs.tags[0])
 	}
 	if m.uninitialized() && m.tab == tabReadme {
 		m.tab = tabCode // where the notice is
@@ -65,7 +65,7 @@ func (m Model) openPicker() (Model, tea.Cmd) {
 func (m Model) openComparePicker() (Model, tea.Cmd) {
 	seed := m.diff.Base().Full
 	if seed == "" {
-		seed = m.headRef.Full
+		seed = m.head.ref.Full
 	}
 	m.pickerBase = true
 	m.picker = m.picker.Open(m.pickerOptions(seed, "Compare "+git.ShortHash(m.diff.Commit())+" against"))
@@ -75,7 +75,7 @@ func (m Model) openComparePicker() (Model, tea.Cmd) {
 // pickerOptions opens the picker on the refs listed so far.
 func (m Model) pickerOptions(seed, title string) picker.Options {
 	return picker.Options{
-		Branches: m.branches, Tags: m.tags, Loaded: m.refsLoaded, Err: m.refsErr,
+		Branches: m.refs.branches, Tags: m.refs.tags, Loaded: m.refs.loaded, Err: m.refs.err,
 		Seed: seed, Title: title, Resolve: m.git.ResolveCommit,
 	}
 }

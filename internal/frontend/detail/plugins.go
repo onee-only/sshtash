@@ -55,25 +55,25 @@ type relabeledMsg struct{}
 // them for v, by its name, asked for again each time relabeled says they
 // changed (nil for never).
 func (m Model) WithLabels(labels LabelMaker, relabeled Relabeled, v api.Viewer) Model {
-	m.labels, m.relabeled, m.viewer = labels, relabeled, v
+	m.labels.maker, m.labels.relabeled, m.labels.viewer = labels, relabeled, v
 	return m
 }
 
 // relabelCmd waits for the plugins' labels to change.
 func (m Model) relabelCmd() tea.Cmd {
-	if m.labels == nil || m.relabeled == nil {
+	if m.labels.maker == nil || m.labels.relabeled == nil {
 		return nil
 	}
-	return m.relabeled(m.ctx, relabeledMsg{})
+	return m.labels.relabeled(m.ctx, relabeledMsg{})
 }
 
 // labelsCmd asks the plugins for their notes of the repository.
 func (m *Model) labelsCmd() tea.Cmd {
-	if m.labels == nil {
+	if m.labels.maker == nil {
 		return nil
 	}
 	id := track(&m.req.labels)
-	labels, ctx, repo, v := m.labels, m.ctx, m.repo, m.viewer
+	labels, ctx, repo, v := m.labels.maker, m.ctx, m.repo, m.labels.viewer
 	return func() tea.Msg {
 		var notes []string
 		for _, l := range labels(ctx, []metadata.Repo{repo}, v)[repo.Path] {

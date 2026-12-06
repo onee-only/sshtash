@@ -285,6 +285,8 @@ func refuses(tx *bolt.Tx, r rcpt, m *message.Message, admin, verified bool) (str
 	return repo.Name + " takes no new issues or patches by mail", nil
 }
 
+// file files m, taken for r, in its repository's thread, and is the feed's
+// event of it: nil for none (sent again, or kept, that is all).
 func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash, digest string, received time.Time) (*api.Event, error) {
 	repo, ok, err := getRepo(tx, r.Repo)
 	if err != nil || !ok || repo.Gone || !repo.Public {
@@ -293,6 +295,49 @@ func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash, dig
 	if r.Unsubscribe {
 		return nil, d.unsubscribe(tx, r, m, a)
 	}
+	ref, err := d.reference(tx, r, m, a, hash, digest, received)
+	if err != nil || ref == nil {
+		return nil, err
+	}
+	auto := ref.Kind == api.Auto
+	t, opened, err := threadFor(tx, r, &repo, m, *ref)
+	if err != nil || t == nil {
+		return nil, err
+	}
+	event := t.add(m, ref, opened, hash, received)
+	if err := putThread(tx, r.Repo, t); err != nil {
+		return nil, err
+	}
+	if err := putJSON(tx.Bucket(bucketRepos), []byte(r.Repo), repo); err != nil {
+		return nil, err
+	}
+	if err := tx.Bucket(bucketMsgIDs).Put(msgIDKey(r.Repo, ref.MessageID), []byte(strconv.Itoa(t.Num))); err != nil {
+		return nil, err
+	}
+	if auto || ref.Hidden != "" || t.Hidden != "" {
+		// Not mailed on, nor told the hooks: of a thread hidden, too.
+		return d.event(tx, r.Repo, t, api.Commented)
+	}
+
+	// The event the message is of, for the hooks: a patch of a series
+	// that opened, or was revised, is of that.
+	hookEvent := event
+	if hookEvent == "" {
+		hookEvent = api.Revised
+		if len(t.Series) == 1 {
+			hookEvent = api.Opened
+		}
+	}
+	if err := d.tell(tx, r.Repo, &repo, t, *ref, m, hookEvent, a.Verified, received); err != nil {
+		return nil, err
+	}
+	return d.event(tx, r.Repo, t, hookEvent)
+}
+
+// reference is m as its thread lists it: who sent it, and whether it is
+// the admin's, verified, hidden as its sender's mail is, or an automatic
+// reply. It is nil if m was had already: sent again.
+func (d *Daemon) reference(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash, digest string, received time.Time) (*msgRef, error) {
 	id := m.MessageID
 	switch again, err := sentAgain(tx, r.Repo, id, digest); {
 	case err != nil:
@@ -318,8 +363,6 @@ func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash, dig
 			return nil, err
 		}
 	}
-	auto := m.Auto || m.Loop != "" || strings.Contains(m.ListID, "."+d.conf.Domain)
-
 	ref := msgRef{
 		Hash: hash, MessageID: id, Kind: api.Comment, From: m.From, Date: m.Date, Received: received,
 		Subject: m.Subject, Verified: a.Verified, Admin: admin, Hidden: hidden, Digest: digest,
@@ -327,19 +370,24 @@ func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash, dig
 	if ref.Date.IsZero() {
 		ref.Date = received
 	}
-	if auto {
+	if m.Auto || m.Loop != "" || strings.Contains(m.ListID, "."+d.conf.Domain) {
 		ref.Kind = api.Auto
 	}
+	return &ref, nil
+}
 
+// threadFor is the thread of repo's that m, as ref, goes to: the one it
+// replies to, or the series it revises, or else a new one (opened). It is
+// nil for none: m is kept, that is all.
+func threadFor(tx *bolt.Tx, r rcpt, repo *repoRec, m *message.Message, ref msgRef) (t *threadRec, opened bool, err error) {
 	num := r.Num
 	if num == 0 {
 		num = threadOf(tx, r.Repo, append(slices.Clone(m.References), m.InReplyTo...)...)
 	}
-	var t *threadRec
-	event := ""
 	if num != 0 {
+		var ok bool
 		if t, ok, err = getThread(tx, r.Repo, num); err != nil {
-			return nil, err
+			return nil, false, err
 		} else if !ok {
 			t = nil
 		}
@@ -347,30 +395,40 @@ func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash, dig
 	if t != nil && len(t.Messages) >= maxThreadMessages+maxReading {
 		// Past the cap by more than those taken at once: refused as they
 		// were read (see refuses), but for some read together.
-		return nil, nil
+		return nil, false, nil
 	}
 	patch := isPatch(m)
 	switch {
-	case t == nil && auto:
-		return nil, nil // an auto-reply to nothing of ours: kept, that is all
+	case t == nil && ref.Kind == api.Auto:
+		return nil, false, nil // an auto-reply to nothing of ours: kept, that is all
 	case t == nil && patch && m.Prefix.Version > 1:
 		// A new version not sent as a reply: of the open series of the
 		// same title and author, if there is one, and it is theirs.
 		if t, err = sameSeries(tx, r.Repo, m); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		if t != nil && !revises(t, m, admin, a.Verified) {
+		if t != nil && !revises(t, m, ref.Admin, ref.Verified) {
 			t = nil
 		}
 	}
-	opened := t == nil
+	if t == nil {
+		return newThread(repo, m, ref, ref.Verified, patch), true, nil
+	}
+	return t, false, nil
+}
+
+// add files m, as ref, in t, which it opened if opened, and is the event
+// it is of: "" for a patch of a series it did not revise. ref's Kind is
+// what m is in t.
+func (t *threadRec) add(m *message.Message, ref *msgRef, opened bool, hash string, received time.Time) string {
+	auto := ref.Kind == api.Auto
+	event := ""
 	if opened {
-		t = newThread(&repo, m, ref, a.Verified, patch)
 		event = api.Opened
 	}
 	// A patch to a series that is not its author's, or is hidden, is a
 	// comment on it: it changes none of the series.
-	series := patch && t.Kind == api.Patch && !auto && (opened || (hidden == "" && revises(t, m, admin, a.Verified)))
+	series := isPatch(m) && t.Kind == api.Patch && !auto && (opened || (ref.Hidden == "" && revises(t, m, ref.Admin, ref.Verified)))
 	switch {
 	case opened, auto:
 	case series:
@@ -389,44 +447,18 @@ func (d *Daemon) file(tx *bolt.Tx, r rcpt, m *message.Message, a auth, hash, dig
 	} else if event == api.Opened {
 		ref.Kind = api.Opening
 	}
-	t.Messages = append(t.Messages, ref)
+	t.Messages = append(t.Messages, *ref)
 	if !auto {
 		t.Updated = received
-		t.Unread = t.Unread || !admin
+		t.Unread = t.Unread || !ref.Admin
 	}
 	t.refresh()
 	// Who writes to it is mailed what comes to it; not whom they copy, who
 	// had it from them, and have the rest by writing to it too.
-	if a.Verified && hidden == "" && !auto {
+	if ref.Verified && ref.Hidden == "" && !auto {
 		t.subscribe(m.From.Addr)
 	}
-	if err := putThread(tx, r.Repo, t); err != nil {
-		return nil, err
-	}
-	if err := putJSON(tx.Bucket(bucketRepos), []byte(r.Repo), repo); err != nil {
-		return nil, err
-	}
-	if err := tx.Bucket(bucketMsgIDs).Put(msgIDKey(r.Repo, id), []byte(strconv.Itoa(t.Num))); err != nil {
-		return nil, err
-	}
-	if auto || hidden != "" || t.Hidden != "" {
-		// Not mailed on, nor told the hooks: of a thread hidden, too.
-		return d.event(tx, r.Repo, t, api.Commented)
-	}
-
-	// The event the message is of, for the hooks: a patch of a series
-	// that opened, or was revised, is of that.
-	hookEvent := event
-	if hookEvent == "" {
-		hookEvent = api.Revised
-		if len(t.Series) == 1 {
-			hookEvent = api.Opened
-		}
-	}
-	if err := d.tell(tx, r.Repo, &repo, t, ref, m, hookEvent, a.Verified, received); err != nil {
-		return nil, err
-	}
-	return d.event(tx, r.Repo, t, hookEvent)
+	return event
 }
 
 // event is the feed's event of what happened to t.

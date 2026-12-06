@@ -91,18 +91,13 @@ type Model struct {
 	rev       string
 	tipCommit *git.Commit
 	tipErr    error
-	headRef   git.Ref // the ref HEAD names, once read
-	noHead    bool    // HEAD does not lead to a commit (an empty repo or a dangling HEAD)
-	headErr   error   // HEAD could not be read at all
+	head      headState
 
 	tab tab
 
 	// The repository's branches and tags, and the picker that lists them,
 	// shown over the content area while open.
-	refsLoaded bool
-	refsErr    error
-	branches   []git.Ref
-	tags       []git.Ref
+	refs       refList
 	picker     picker.Model
 	pickerBase bool // the picker chooses the diff's base rather than a revision
 
@@ -136,10 +131,7 @@ type Model struct {
 	// The plugins' tabs, between History and Manage (see WithTabs).
 	plugins []pluginTab
 	// The plugins' notes of the repository, by its name (see WithLabels).
-	labels    LabelMaker
-	relabeled Relabeled // nil if they do not change
-	viewer    api.Viewer
-	notes     []string
+	labels labelling
 
 	width     int
 	height    int
@@ -147,6 +139,30 @@ type Model struct {
 	header    string // headerView rendered for headerFor
 	headerFor int    // the width header was rendered at (0 = not yet)
 	sizedFor  [2]int // the width and content height the components were last sized to
+}
+
+// headState is what HEAD is, once read.
+type headState struct {
+	ref  git.Ref // the ref HEAD names
+	none bool    // HEAD does not lead to a commit (an empty repo or a dangling HEAD)
+	err  error   // HEAD could not be read at all
+}
+
+// refList is the repository's branches and tags, once listed.
+type refList struct {
+	loaded   bool
+	err      error
+	branches []git.Ref
+	tags     []git.Ref
+}
+
+// labelling is how the plugins' notes of the repository are made, and the
+// notes made.
+type labelling struct {
+	maker     LabelMaker
+	relabeled Relabeled // nil if they do not change
+	viewer    api.Viewer
+	notes     []string
 }
 
 // New builds the detail screen for repo, in the session's ctx. The repository
@@ -244,7 +260,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		if msg.id != m.req.labels {
 			return m, nil // asked for again since
 		}
-		m.notes, m.headerFor = msg.notes, 0
+		m.labels.notes, m.headerFor = msg.notes, 0
 		return m, nil
 
 	case openedMsg:
@@ -265,11 +281,11 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		switch {
 		case msg.err == nil:
-			m.headRef = msg.ref
+			m.head.ref = msg.ref
 		case errors.Is(msg.err, git.ErrNoHead):
-			m.noHead = true
+			m.head.none = true
 		default:
-			m.headErr = msg.err
+			m.head.err = msg.err
 		}
 		if m.goal.rev != "" {
 			// HEAD's, if it is not there.
@@ -288,10 +304,10 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		if msg.id != m.req.refs {
 			return m, nil
 		}
-		m.refsLoaded = true
-		m.branches, m.tags, m.refsErr = msg.branches, msg.tags, msg.err
+		m.refs.loaded = true
+		m.refs.branches, m.refs.tags, m.refs.err = msg.branches, msg.tags, msg.err
 		if m.picker.IsOpen() {
-			m.picker = m.picker.SetRefs(m.branches, m.tags, true, m.refsErr)
+			m.picker = m.picker.SetRefs(m.refs.branches, m.refs.tags, true, m.refs.err)
 		}
 		return m.fallbackRef()
 
@@ -417,8 +433,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 // leads to no commit and there are no branches or tags to fall back to. The
 // screen then shows a notice in place of everything below the description.
 func (m Model) uninitialized() bool {
-	return m.git != nil && m.noHead && m.ref.Full == "" &&
-		m.refsLoaded && m.refsErr == nil && len(m.branches) == 0 && len(m.tags) == 0
+	return m.git != nil && m.head.none && m.ref.Full == "" &&
+		m.refs.loaded && m.refs.err == nil && len(m.refs.branches) == 0 && len(m.refs.tags) == 0
 }
 
 // onManage reports whether the Manage tab is shown: active, with no file

@@ -68,7 +68,7 @@ func newFileTreeModel(t *testing.T) Model {
 // that match accepts.
 func pickWhere(t *testing.T, m Model, match func(git.Ref) bool) Model {
 	t.Helper()
-	for range len(m.branches) + len(m.tags) {
+	for range len(m.refs.branches) + len(m.refs.tags) {
 		m = drive.Press(m, "k")
 	}
 	for {

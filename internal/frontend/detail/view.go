@@ -104,11 +104,11 @@ func (m Model) headerView() string {
 // renderHeader renders headerView.
 func (m Model) renderHeader() string {
 	name := m.styles.name.Render(m.repo.Name)
-	if len(m.notes) > 0 {
+	if len(m.labels.notes) > 0 {
 		// By the name, as far as there is room.
 		room := m.maxWidth() - lipgloss.Width(name) - 2
 		if room > 0 {
-			name += "  " + m.styles.dim.Render(widget.Truncate(strings.Join(m.notes, " · "), room))
+			name += "  " + m.styles.dim.Render(widget.Truncate(strings.Join(m.labels.notes, " · "), room))
 		}
 	}
 	desc := strings.TrimSpace(m.repo.Description)
@@ -222,10 +222,10 @@ func (m Model) screenStatus() (string, bool) {
 		return m.styles.dim.Render("Opening repository…"), true
 	case m.picker.IsOpen():
 		return "", false // the picker works without a pinned revision
-	case m.ref.Full == "" && m.headErr != nil:
-		return m.styles.dim.Render("Failed to read HEAD:\n" + m.headErr.Error()), true
-	case m.ref.Full == "" && m.noHead && m.refsLoaded && m.refsErr != nil:
-		return m.styles.dim.Render("Failed to list refs:\n" + m.refsErr.Error()), true
+	case m.ref.Full == "" && m.head.err != nil:
+		return m.styles.dim.Render("Failed to read HEAD:\n" + m.head.err.Error()), true
+	case m.ref.Full == "" && m.head.none && m.refs.loaded && m.refs.err != nil:
+		return m.styles.dim.Render("Failed to list refs:\n" + m.refs.err.Error()), true
 	case m.tipErr != nil:
 		return m.styles.dim.Render("Failed to resolve " + m.ref.Name + ":\n" + m.tipErr.Error()), true
 	case m.rev == "":

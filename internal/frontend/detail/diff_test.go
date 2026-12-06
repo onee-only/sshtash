@@ -143,7 +143,7 @@ func TestDiffCompare(t *testing.T) {
 	if !m.picker.IsOpen() || !strings.Contains(plainView(m), "Compare "+git.ShortHash(m.diff.Commit())+" against") {
 		t.Fatalf("b did not open the picker to compare:\n%s", plainView(m))
 	}
-	if r, _ := m.picker.Selected(); r.Full != m.headRef.Full {
+	if r, _ := m.picker.Selected(); r.Full != m.head.ref.Full {
 		t.Errorf("picker starts on %s, want HEAD's ref", r.Name)
 	}
 	m = pickOther(t, m, "feature/widget")

@@ -32,11 +32,11 @@ func TestTargetRevision(t *testing.T) {
 
 	// One not there opens HEAD's, saying so until the next key.
 	m = newModel(t, builder(git_util.Tagged), repo, aimed(Target{Rev: "nope"}))
-	if m.ref.Full != m.headRef.Full || m.rev == "" {
-		t.Errorf("ref = %+v; want HEAD's, %+v", m.ref, m.headRef)
+	if m.ref.Full != m.head.ref.Full || m.rev == "" {
+		t.Errorf("ref = %+v; want HEAD's, %+v", m.ref, m.head.ref)
 	}
-	want := "nope: no such revision, showing " + m.headRef.Name
-	if !strings.Contains(lineWith(m, m.headRef.Name), want) {
+	want := "nope: no such revision, showing " + m.head.ref.Name
+	if !strings.Contains(lineWith(m, m.head.ref.Name), want) {
 		t.Errorf("the control row does not say %q:\n%s", want, plainView(m))
 	}
 	if m = drive.Press(m, "j"); strings.Contains(plainView(m), want) {

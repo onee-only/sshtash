@@ -104,8 +104,8 @@ func (m Model) revFound(msg revFoundMsg) (Model, tea.Cmd) {
 // selectDefault selects the revision the screen opens at: HEAD's, or, if
 // HEAD leads to no commit, the first branch's or tag's.
 func (m Model) selectDefault() (Model, tea.Cmd) {
-	if m.headRef.Full != "" {
-		return m.selectRef(m.headRef)
+	if m.head.ref.Full != "" {
+		return m.selectRef(m.head.ref)
 	}
 	return m.fallbackRef()
 }
