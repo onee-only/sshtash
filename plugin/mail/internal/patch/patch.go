@@ -79,10 +79,11 @@ func file(f *gitdiff.File) tui.DiffFile {
 
 // start is a hunk's side, from line pos (from 1) for count lines, as it
 // starts from 0: git names the line before an empty side, which is where
-// it starts.
+// it starts. A diff saying a side with lines starts at line 0, before the
+// first, has it start at the first.
 func start(pos, count int64) int {
 	if count == 0 {
 		return int(pos)
 	}
-	return int(pos - 1)
+	return int(max(pos-1, 0))
 }

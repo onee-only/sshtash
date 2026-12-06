@@ -86,3 +86,18 @@ func TestFilesUnread(t *testing.T) {
 		t.Errorf("Files = %v, want patch 4's error", err)
 	}
 }
+
+// TestFilesFromLineZero checks a hunk a diff says starts at line 0, before
+// the first, though it has lines, starts at the first.
+func TestFilesFromLineZero(t *testing.T) {
+	files, err := patch.Files([]patch.Patch{{Index: 1, Diff: "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -0 +0 @@\n-a\n+b\n"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || len(files[0].Hunks) != 1 {
+		t.Fatalf("Files = %+v", files)
+	}
+	if h := files[0].Hunks[0]; h.OldStart != 0 || h.NewStart != 0 {
+		t.Errorf("the hunk starts at -%d +%d, want the first line", h.OldStart, h.NewStart)
+	}
+}
