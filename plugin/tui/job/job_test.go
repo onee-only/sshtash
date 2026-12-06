@@ -5,6 +5,7 @@ package job
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -29,16 +30,32 @@ func TestJob(t *testing.T) {
 	if !b.Running() || !b.Is(b.ID()) {
 		t.Error("b, made without a context, does not run")
 	}
+	if err := actx.Err(); err != nil {
+		t.Errorf("Start's context is %v before the job stops", err)
+	}
 
+	id := a.ID()
 	a.Stop()
-	if a.Running() || a.Is(a.ID()) {
+	if a.Running() || a.Is(id) {
 		t.Error("a runs, stopped")
 	}
-	if actx.Err() == nil {
-		t.Error("Start's context is not cancelled as the job stops")
+	if err := actx.Err(); !errors.Is(err, context.Canceled) {
+		t.Errorf("Start's context is %v as the job stops, want cancelled", err)
 	}
+	id = b.ID()
 	b.Stop() // no context to cancel
-	if b.Running() {
+	if b.Running() || b.Is(id) {
 		t.Error("b runs, stopped")
+	}
+}
+
+// TestJobCopyStops checks stopping a copy of a job cancels the work of the
+// job it was copied from.
+func TestJobCopyStops(t *testing.T) {
+	a, ctx := Start(context.Background())
+	c := a
+	c.Stop()
+	if err := ctx.Err(); !errors.Is(err, context.Canceled) {
+		t.Errorf("stopping a copy left the context %v", err)
 	}
 }

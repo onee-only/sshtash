@@ -112,7 +112,10 @@ func newFixture(t *testing.T, edit func(*Config)) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
-	pub, key, _ := ed25519.GenerateKey(rand.Reader)
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := &fixture{t: t, d: d, key: key, now: time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)}
 	d.resolver = dns{txt: map[string][]string{
 		"s._domainkey.example.org": {"v=DKIM1; k=ed25519; p=" + base64.StdEncoding.EncodeToString(pub)},
@@ -159,7 +162,10 @@ func (f *fixture) call(method, path string, in, out any) int {
 	f.t.Helper()
 	var body io.Reader
 	if in != nil {
-		raw, _ := json.Marshal(in)
+		raw, err := json.Marshal(in)
+		if err != nil {
+			f.t.Fatal(err)
+		}
 		body = bytes.NewReader(raw)
 	}
 	rec := httptest.NewRecorder()
@@ -384,9 +390,9 @@ func TestSeries(t *testing.T) {
 		t.Fatalf("hooked %+v", hooked)
 	}
 
-	th, _ := f.thread(true)
-	if th.Kind != api.Patch || th.Title != "Two things" || len(th.Versions) != 1 {
-		t.Fatalf("%+v", th.Summary)
+	th, code := f.thread(true)
+	if code != http.StatusOK || th.Kind != api.Patch || th.Title != "Two things" || len(th.Versions) != 1 {
+		t.Fatalf("%d %+v", code, th.Summary)
 	}
 	if v := th.Versions[0]; v.Total != 2 || v.Have != 2 || v.Base != "0123456789abcdef0123456789abcdef01234567" {
 		t.Errorf("version %+v", v)
@@ -400,9 +406,9 @@ func TestSeries(t *testing.T) {
 	// v2 in reply to v1, v3 not: both are #1's.
 	f.deliver(f.mail(bob, "[PATCH v2] Two things", "Message-ID: <v2@example.org>\nIn-Reply-To: <s0@example.org>\n", patchBody("Both.")), "proj@forge.example")
 	f.deliver(f.mail(bob, "[PATCH v3] Two things", "Message-ID: <v3@example.org>\n", patchBody("Both, again.")), "proj@forge.example")
-	th, _ = f.thread(true)
-	if len(th.Versions) != 3 || th.Patches != 1 {
-		t.Errorf("versions %+v", th.Versions)
+	th, code = f.thread(true)
+	if code != http.StatusOK || len(th.Versions) != 3 || th.Patches != 1 {
+		t.Errorf("%d versions %+v", code, th.Versions)
 	}
 	if l := f.list(api.Patch, false); len(l) != 1 {
 		t.Errorf("patches %+v", l)
@@ -644,7 +650,11 @@ func TestHide(t *testing.T) {
 	// A message not verified, marked spam, blocks not whom it says it is
 	// from: anyone may say so.
 	f.deliver([]byte("From: Alice <alice@example.org>\r\nSubject: Forged\r\nMessage-ID: <f@x>\r\n\r\nspam\r\n"), "proj@forge.example")
-	num := f.list(api.Issue, true)[0].Num
+	issues := f.list(api.Issue, true)
+	if len(issues) != 4 || issues[0].Title != "Forged" {
+		t.Fatalf("to the admin %+v", issues)
+	}
+	num := issues[0].Num
 	if code := f.call(http.MethodPost, api.PathHide, api.HideRequest{Repo: "id-proj", Num: num, Hidden: api.Spam}, nil); code != http.StatusOK {
 		t.Fatal(code)
 	}
@@ -690,7 +700,10 @@ func TestThreadPages(t *testing.T) {
 		{"admin=1&hidden=1&limit=2", "5 4 more=true"},
 		{"admin=1&hidden=1&state=open&before=5", "4 3 1 more=false"},
 	} {
-		q, _ := url.ParseQuery(c.q)
+		q, err := url.ParseQuery(c.q)
+		if err != nil {
+			t.Fatal(err)
+		}
 		q.Set("kind", string(api.Issue))
 		if got := nums(f.page(q)); got != c.want {
 			t.Errorf("%s: %s, want %s", c.q, got, c.want)
@@ -727,6 +740,9 @@ func TestBounces(t *testing.T) {
 	f := newFixture(t, nil)
 	f.deliver(f.mail("A <a@example.org>", "One", "Message-ID: <o@example.org>\n", "x\n"), "proj@forge.example")
 	out := f.flush() // a@'s notice
+	if len(out) != 1 || !strings.HasPrefix(out[0].from, "bounces+") {
+		t.Fatalf("sent %+v", out)
+	}
 	token := strings.TrimSuffix(strings.TrimPrefix(out[0].from, "bounces+"), "@forge.example")
 	f.deliver([]byte("From: MAILER-DAEMON@example.org\r\nSubject: Undelivered\r\nAuto-Submitted: auto-replied\r\n\r\ngone\r\n"), "bounces+"+token+"@forge.example")
 	f.fail = func(string) error { return refused{&smtp.SMTPError{Code: 550, Message: "no such user"}} }
@@ -780,15 +796,20 @@ func TestSMTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = w.Write([]byte("From: x@elsewhere.example\r\nSubject: Over SMTP\r\n\r\nhello\r\n"))
+	if _, err := w.Write([]byte("From: x@elsewhere.example\r\nSubject: Over SMTP\r\n\r\nhello\r\n")); err != nil {
+		t.Fatal(err)
+	}
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
 	th, code := f.thread(false)
-	if code != http.StatusOK || th.Title != "Over SMTP" || th.Verified {
-		t.Errorf("%d %+v", code, th.Summary)
+	if code != http.StatusOK || th.Title != "Over SMTP" || th.Verified || len(th.Messages) != 1 {
+		t.Fatalf("%d %+v", code, th)
 	}
-	raw, _ := f.d.store.read("raw", th.Messages[0].ID)
+	raw, err := f.d.store.read("raw", th.Messages[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.HasPrefix(string(raw), "Received: from ") || !strings.Contains(string(raw), "spf=none") {
 		t.Errorf("kept as\n%s", raw)
 	}
@@ -804,7 +825,9 @@ func TestSMTP(t *testing.T) {
 	if w, err = c.Data(); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = w.Write([]byte("From: x@elsewhere.example\r\nSubject: Another\r\n\r\nhello\r\n"))
+	if _, err := w.Write([]byte("From: x@elsewhere.example\r\nSubject: Another\r\n\r\nhello\r\n")); err != nil {
+		t.Fatal(err)
+	}
 	var se *smtp.SMTPError
 	if err := w.Close(); !errors.As(err, &se) || se.Code != 550 || !strings.Contains(se.Message, "proj takes no new issues") {
 		t.Errorf("refused with %v", err)

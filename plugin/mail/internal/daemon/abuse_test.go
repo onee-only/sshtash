@@ -58,7 +58,10 @@ func TestSeriesIsItsAuthors(t *testing.T) {
 	f.deliver(f.mail(bob, "[PATCH] one", "Message-ID: <s1@example.org>\n", patchBody("First.")), "proj@forge.example")
 	versions := func() []api.Version {
 		t.Helper()
-		th, _ := f.thread(true)
+		th, code := f.thread(true)
+		if code != http.StatusOK {
+			t.Fatalf("GET thread: %d", code)
+		}
 		return th.Versions
 	}
 
@@ -68,8 +71,8 @@ func TestSeriesIsItsAuthors(t *testing.T) {
 	if v := versions(); len(v) != 1 {
 		t.Errorf("versions %+v, want v1 alone", v)
 	}
-	th, _ := f.thread(true)
-	if th.Comments != 2 || th.Messages[1].Kind != api.Comment || th.Messages[2].Kind != api.Comment {
+	th, code := f.thread(true)
+	if code != http.StatusOK || th.Comments != 2 || len(th.Messages) != 3 || th.Messages[1].Kind != api.Comment || th.Messages[2].Kind != api.Comment {
 		t.Errorf("comments %d, messages %+v", th.Comments, th.Messages)
 	}
 	// Forged, not as a reply: a thread of its own.
@@ -101,9 +104,9 @@ func TestSeriesIsItsAuthors(t *testing.T) {
 func TestSeriesTooLong(t *testing.T) {
 	f := newFixture(t, nil)
 	f.deliver(f.mail("Bob <bob@example.org>", fmt.Sprintf("[PATCH 1/%d] many", defaults().Limits.Patches+1), "Message-ID: <s1@example.org>\n", patchBody("Huge.")), "proj@forge.example")
-	th, _ := f.thread(true)
-	if th.Kind != api.Issue || len(th.Versions) != 0 {
-		t.Errorf("%+v", th.Summary)
+	th, code := f.thread(true)
+	if code != http.StatusOK || th.Kind != api.Issue || len(th.Versions) != 0 {
+		t.Errorf("%d %+v", code, th.Summary)
 	}
 }
 
@@ -157,7 +160,10 @@ func TestHiddenQuiet(t *testing.T) {
 	f.flush()
 
 	// Bob's mail is spam: he is mailed no more.
-	th, _ := f.thread(true)
+	th, code := f.thread(true)
+	if code != http.StatusOK || len(th.Messages) != 2 {
+		t.Fatalf("%d messages %+v", code, th.Messages)
+	}
 	f.call(http.MethodPost, api.PathHide, api.HideRequest{Repo: "id-proj", Num: 1, Message: th.Messages[1].ID, Hidden: api.Spam}, nil)
 	f.deliver(f.mail("Carol <carol@example.org>", "Re: Crash", "Message-ID: <c1@example.org>\nIn-Reply-To: <a1@example.org>\n", "Here too.\n"), "proj@forge.example")
 	if got := recipients(f.flush()); !slices.Equal(got, []string{"alice@example.org", "watch@elsewhere.example"}) {
@@ -219,14 +225,19 @@ func TestHookMergedWhileDue(t *testing.T) {
 	jobs := func() []job {
 		t.Helper()
 		var out []job
-		_ = f.d.store.db.View(func(tx *bolt.Tx) error {
+		err := f.d.store.db.View(func(tx *bolt.Tx) error {
 			return tx.Bucket(bucketOutbox).ForEach(func(_, v []byte) error {
 				var j job
-				_ = json.Unmarshal(v, &j)
+				if err := json.Unmarshal(v, &j); err != nil {
+					return err
+				}
 				out = append(out, j)
 				return nil
 			})
 		})
+		if err != nil {
+			t.Fatal(err)
+		}
 		return out
 	}
 	read = jobs()
@@ -244,10 +255,12 @@ func TestHookMergedWhileDue(t *testing.T) {
 	// hook's.
 	left := jobs()
 	var due int
-	_ = f.d.store.db.View(func(tx *bolt.Tx) error {
+	if err := f.d.store.db.View(func(tx *bolt.Tx) error {
 		due = tx.Bucket(bucketDue).Stats().KeyN
 		return nil
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if slices.ContainsFunc(left, func(j job) bool { return j.Event != nil }) || due != len(left) {
 		t.Errorf("%d due, jobs %+v", due, left)
 	}

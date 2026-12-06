@@ -115,7 +115,7 @@ func TestFetchMirror(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := up.refs(t)
-	got, _ := local.mirroredRefs(ctx)
+	got := must(local.mirroredRefs(ctx))(t)
 	if len(got) != 2 || !equalMaps(got, want) {
 		t.Errorf("fetched %v, want %v", got, want)
 	}
@@ -130,7 +130,7 @@ func TestFetchMirror(t *testing.T) {
 	}
 
 	// The remote loses a branch: so does the mirror.
-	remote, _ := Open(up.fs, "remote.git")
+	remote := must(Open(up.fs, "remote.git"))(t)
 	if err := remote.storage.RemoveReference("refs/heads/feature/widget"); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestFetchRefused(t *testing.T) {
 	if _, err := local.Fetch(ctx, Remote{URL: base + "/remote.git", CABundle: bundle}, opts); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("too large: %v", err)
 	}
-	if got, _ := local.mirroredRefs(ctx); len(got) != 0 {
+	if got := must(local.mirroredRefs(ctx))(t); len(got) != 0 {
 		t.Errorf("a refused fetch left %v", got)
 	}
 }
@@ -173,8 +173,8 @@ func TestPushMirror(t *testing.T) {
 	rem := Remote{URL: base + "/remote.git", CABundle: bundle}
 
 	// The remote has a ref no mirror is of: a pull request's.
-	upRepo, _ := Open(up.fs, "remote.git")
-	pr := plumbing.NewHashReference("refs/pull/1/head", plumbing.NewHash(must(upRepo.mirroredRefs(ctx))["refs/heads/feature/widget"]))
+	upRepo := must(Open(up.fs, "remote.git"))(t)
+	pr := plumbing.NewHashReference("refs/pull/1/head", plumbing.NewHash(must(upRepo.mirroredRefs(ctx))(t)["refs/heads/feature/widget"]))
 	if err := upRepo.storage.SetReference(pr); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestPushMirror(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := local.mirroredRefs(ctx)
+	want := must(local.mirroredRefs(ctx))(t)
 	if got := up.refs(t); !equalMaps(got, want) {
 		t.Errorf("remote %v, want %v", got, want)
 	}
@@ -198,7 +198,7 @@ func TestPushMirror(t *testing.T) {
 	if res, err := local.Push(ctx, rem, mirror); err != nil || len(res) != 0 {
 		t.Errorf("again: %+v, %v", res, err)
 	}
-	if _, err := must(Open(up.fs, "remote.git")).storage.Reference("refs/pull/1/head"); err != nil {
+	if _, err := must(Open(up.fs, "remote.git"))(t).storage.Reference("refs/pull/1/head"); err != nil {
 		t.Errorf("the remote's pull request ref went: %v", err)
 	}
 
@@ -219,17 +219,17 @@ func TestPushKeep(t *testing.T) {
 	if _, err := local.Push(ctx, rem, mirror); err != nil {
 		t.Fatal(err)
 	}
-	ours := must(local.mirroredRefs(ctx))
+	ours := must(local.mirroredRefs(ctx))(t)
 	feature, main := "refs/heads/feature/widget", ""
 	for name := range ours {
 		if name != feature {
 			main = name // the fixture's other branch
 		}
 	}
-	first := must(local.Commit(ctx, "feature/widget~1")).Hash
+	first := must(local.Commit(ctx, "feature/widget~1"))(t).Hash
 	// The remote's main moves to the feature, elsewhere than ours; its
 	// feature back, behind ours; and it has a branch of its own.
-	remote, _ := Open(up.fs, "remote.git")
+	remote := must(Open(up.fs, "remote.git"))(t)
 	for name, hash := range map[string]string{main: ours[feature], feature: first, "refs/heads/theirs": first} {
 		if err := remote.storage.SetReference(plumbing.NewHashReference(plumbing.ReferenceName(name), plumbing.NewHash(hash))); err != nil {
 			t.Fatal(err)
@@ -302,7 +302,7 @@ func TestSSH(t *testing.T) {
 	if _, err := local.Fetch(ctx, rem, mirror); err != nil {
 		t.Fatalf("a trusted host: %v", err)
 	}
-	if got := up.refs(t); !equalMaps(got, must(local.mirroredRefs(ctx))) {
+	if got := up.refs(t); !equalMaps(got, must(local.mirroredRefs(ctx))(t)) {
 		t.Errorf("fetched %v", got)
 	}
 
@@ -319,11 +319,15 @@ func TestSSH(t *testing.T) {
 	}
 }
 
-func must[T any](v T, err error) T {
-	if err != nil {
-		panic(err)
+// must is v, to be taken by a test, failing it if err is not nil.
+func must[T any](v T, err error) func(testing.TB) T {
+	return func(t testing.TB) T {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
 	}
-	return v
 }
 
 // TestRedirectDropsCredentials checks credentials go to the remote's

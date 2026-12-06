@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -353,11 +353,13 @@ type slowReader struct {
 	release chan struct{}
 	mu      sync.Mutex
 	diffed  []string
+	ctxs    []context.Context
 }
 
 func (s *slowReader) FileDiff(ctx context.Context, c git.Change, maxSize int64) (git.FileDiff, error) {
 	s.mu.Lock()
 	s.diffed = append(s.diffed, c.Path())
+	s.ctxs = append(s.ctxs, ctx)
 	s.mu.Unlock()
 	select {
 	case <-s.release:
@@ -430,26 +432,36 @@ func TestWorkOnScreen(t *testing.T) {
 // TestCloseCancels checks closing the diff cancels its job, and the job's
 // late reply changes nothing.
 func TestCloseCancels(t *testing.T) {
-	r, commits := repo(t, git_util.ChangeKinds)
-	s := &slowReader{Repository: r, release: make(chan struct{})}
-	m := diff.New(t.Context(), diff.Styles{}).SetSize(100, 20)
-	m, cmd := m.Open(s, commits[0].Hash, "", "")
-	m = drive.Run(m, cmd)
-	m, job := m.Work()
+	synctest.Test(t, func(t *testing.T) {
+		r, commits := repo(t, git_util.ChangeKinds)
+		s := &slowReader{Repository: r, release: make(chan struct{})}
+		defer close(s.release)
+		m := diff.New(t.Context(), diff.Styles{}).SetSize(100, 20)
+		m, cmd := m.Open(s, commits[0].Hash, "", "")
+		m = drive.Run(m, cmd)
+		m, job := m.Work()
+		if job == nil {
+			t.Fatal("no job to cancel")
+		}
+		reply := make(chan tea.Msg, 1)
+		go func() { reply <- job() }()
+		synctest.Wait()
+		s.mu.Lock()
+		ctxs := s.ctxs
+		s.mu.Unlock()
+		if len(ctxs) != 1 || ctxs[0].Err() != nil {
+			t.Fatalf("the job is not reading: %d reads", len(ctxs))
+		}
 
-	m = m.Close()
-	reply := make(chan tea.Msg, 1)
-	go func() { reply <- job() }()
-	var msg tea.Msg
-	select {
-	case msg = <-reply:
-	case <-time.After(5 * time.Second):
-		close(s.release)
-		t.Fatal("closing the diff did not cancel its job")
-	}
-	if m, cmd = m.Update(msg); m.IsOpen() || cmd != nil || view(m) == "" {
-		t.Error("a cancelled job's reply reopened the diff")
-	}
+		m = m.Close()
+		if err := ctxs[0].Err(); !errors.Is(err, context.Canceled) {
+			t.Fatalf("closing the diff left its job's context %v", err)
+		}
+		closed := view(m)
+		if m, cmd = m.Update(<-reply); m.IsOpen() || cmd != nil || view(m) != closed {
+			t.Errorf("a cancelled job's reply changed the diff:\n%s", view(m))
+		}
+	})
 }
 
 // TestOtherViewsReplies checks a reply to another view's job, another
@@ -528,22 +540,26 @@ func (failingReader) Compare(context.Context, string, string, bool) (git.Compari
 // the files are listed, over the list, and over an open file's diff.
 func TestBarHeight(t *testing.T) {
 	r, commits := repo(t, git_util.ChangeKinds)
-	check := func(state string, m diff.Model) {
+	check := func(state string, m diff.Model, want int) {
 		t.Helper()
+		if got := m.BarHeight(); got != want {
+			t.Errorf("%s: BarHeight = %d, want %d", state, got, want)
+		}
 		for _, notice := range []string{"", "a note"} {
-			if got, want := m.BarHeight(), strings.Count(m.Bar(notice), "\n")+1; got != want {
-				t.Errorf("%s, notice %q: BarHeight = %d, Bar has %d lines", state, notice, got, want)
+			if got := strings.Count(m.Bar(notice), "\n") + 1; got != want {
+				t.Errorf("%s, notice %q: Bar has %d lines, want %d", state, notice, got, want)
 			}
 		}
 	}
+	// The compare line and the rule; over a file, its line between them.
 	m := diff.New(t.Context(), diff.Styles{}).SetSize(100, 20)
-	check("closed", m)
+	check("closed", m, 2)
 	m, cmd := m.Open(r, commits[0].Hash, "", "main")
-	check("listing", m)
+	check("listing", m, 2)
 	m = work(drive.Run(m, cmd))
-	check("list", m)
+	check("list", m, 2)
 	m = press(m, "enter")
-	check("a file", m)
-	check("a file, narrow", m.SetSize(10, 20))
-	check("back to the list", press(m, "esc"))
+	check("a file", m, 3)
+	check("a file, narrow", m.SetSize(10, 20), 3)
+	check("back to the list", press(m, "esc"), 2)
 }

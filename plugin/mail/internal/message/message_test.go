@@ -121,7 +121,10 @@ It crashes.
 		t.Errorf("text %q", m.Text)
 	}
 	// A PATCH with no diff, and not a cover letter, is no patch.
-	m, _ = message.Parse([]byte("From: a@b\nSubject: [PATCH] it\n\nno diff here\n"))
+	m, err = message.Parse([]byte("From: a@b\nSubject: [PATCH] it\n\nno diff here\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if m.Patch != nil {
 		t.Errorf("a patch with no diff: %+v", m.Patch)
 	}
