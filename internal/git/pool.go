@@ -6,11 +6,12 @@ package git
 import (
 	"container/list"
 	"context"
-	"path"
-	"strings"
 	"sync"
 
 	"github.com/go-git/go-billy/v6"
+
+	"github.com/onee-only/sshtash/internal/relpath"
+	"github.com/onee-only/sshtash/internal/slots"
 )
 
 // DefaultPoolSize is how many repositories a Pool keeps open unless told
@@ -48,7 +49,7 @@ type pooled struct {
 
 // pathLock is the lock of a path, and how many hold it or wait for it.
 type pathLock struct {
-	slot chan struct{}
+	slot *slots.Slots
 	n    int
 }
 
@@ -75,7 +76,7 @@ func (p *Pool) FS() billy.Filesystem { return p.fs }
 // it is not open already: while it is, others are opened and found. A
 // repository that fails to open is not kept.
 func (p *Pool) Open(rel string) (*Repository, error) {
-	key := poolKey(rel)
+	key := relpath.Clean(rel)
 	p.mu.Lock()
 	if e, ok := p.open[key]; ok {
 		p.order.MoveToFront(e)
@@ -116,7 +117,7 @@ func (p *Pool) Open(rel string) (*Repository, error) {
 // for a repository whose storage goes. A handle opened after is of another
 // repository's (see kin).
 func (p *Pool) Forget(rel string) {
-	key := poolKey(rel)
+	key := relpath.Clean(rel)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if e, ok := p.open[key]; ok {
@@ -130,11 +131,11 @@ func (p *Pool) Forget(rel string) {
 // may be: pushed to, or removed. It gives up when ctx is done. The caller
 // calls unlock when it is finished.
 func (p *Pool) Lock(ctx context.Context, rel string) (unlock func(), err error) {
-	key := poolKey(rel)
+	key := relpath.Clean(rel)
 	p.mu.Lock()
 	l := p.locks[key]
 	if l == nil {
-		l = &pathLock{slot: make(chan struct{}, 1)}
+		l = &pathLock{slot: slots.New(1, 0)}
 		p.locks[key] = l
 	}
 	l.n++
@@ -147,7 +148,7 @@ func (p *Pool) Lock(ctx context.Context, rel string) (unlock func(), err error) 
 			delete(p.locks, key)
 		}
 	}
-	release, err := acquire(ctx, l.slot)
+	release, err := l.slot.Acquire(ctx)
 	if err != nil {
 		done()
 		return nil, err
@@ -161,14 +162,8 @@ func (p *Pool) Lock(ctx context.Context, rel string) (unlock func(), err error) 
 func (p *Pool) Waiters(rel string) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if l := p.locks[poolKey(rel)]; l != nil {
+	if l := p.locks[relpath.Clean(rel)]; l != nil {
 		return l.n
 	}
 	return 0
-}
-
-// poolKey is the key rel is kept under: the same for every way of writing
-// the same path.
-func poolKey(rel string) string {
-	return strings.TrimPrefix(path.Clean("/"+rel), "/")
 }

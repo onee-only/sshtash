@@ -15,6 +15,7 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/filemode"
 	"github.com/go-git/go-git/v6/plumbing/object"
 
+	"github.com/onee-only/sshtash/internal/relpath"
 	"github.com/onee-only/sshtash/plugin/api"
 )
 
@@ -55,7 +56,7 @@ func (r *Repository) Tree(ctx context.Context, rev, dir string) ([]TreeEntry, er
 		return nil, err
 	}
 
-	base := cleanTreePath(dir)
+	base := relpath.Clean(dir)
 	tree := root
 	if base != "" {
 		tree, err = root.Tree(base)
@@ -160,7 +161,7 @@ type Trees interface {
 // directory in src; the root, "", is a directory with no hash. It returns
 // ErrPathNotFound if rev has nothing at p.
 func Locate(ctx context.Context, src Trees, rev, p string) (TreeEntry, error) {
-	p = cleanTreePath(p)
+	p = relpath.Clean(p)
 	if p == "" {
 		return TreeEntry{Kind: EntryDir}, nil
 	}
@@ -218,14 +219,6 @@ func (c ctxReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return c.r.Read(p)
-}
-
-// cleanTreePath normalises a tree path to a clean, slash-rooted-relative form:
-// leading/trailing slashes and "." segments are removed, so "", ".", "/" all
-// become "" (the root) and "/a/b/" becomes "a/b".
-func cleanTreePath(p string) string {
-	cleaned := path.Clean("/" + p)
-	return cleaned[1:] // drop the leading slash; "/" -> ""
 }
 
 // joinTreePath joins a cleaned base directory with a child name.

@@ -10,6 +10,9 @@ import (
 
 	gogit "github.com/go-git/go-git/v6"
 	"github.com/go-git/go-git/v6/plumbing/object"
+
+	"github.com/onee-only/sshtash/internal/relpath"
+	"github.com/onee-only/sshtash/internal/slots"
 )
 
 // BlameHunk is a run of consecutive lines of a file last changed by the same
@@ -44,13 +47,13 @@ func (r *Repository) Blame(ctx context.Context, rev, path string) ([]BlameHunk, 
 	if err != nil {
 		return nil, err
 	}
-	path = cleanTreePath(path)
+	path = relpath.Clean(path)
 	key := c.Hash.String() + "\x00" + path
 	if h, ok := r.blames.get(key); ok {
 		return h, nil
 	}
 
-	release, err := acquireWork(ctx)
+	release, err := slots.Work.Acquire(ctx)
 	if err != nil {
 		return nil, err
 	}

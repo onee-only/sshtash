@@ -86,38 +86,16 @@ func newLocal(t *testing.T) *Repository {
 
 var mirror = SyncOptions{Force: true, Prune: true, FollowHead: true}
 
-func TestParseRemoteURL(t *testing.T) {
-	for raw, want := range map[string]string{
-		"https://github.com/me/x.git": "https github.com",
-		"http://h:8080/x":             "http h",
-		"ssh://git@h:2222/x.git":      "ssh h",
-		"git@github.com:me/x.git":     "ssh github.com",
-	} {
-		if e, err := ParseRemoteURL(raw); err != nil || e.Scheme+" "+e.Host != want {
-			t.Errorf("%s: %+v, %v", raw, e, err)
-		}
-	}
-	for _, raw := range []string{
-		"https://me:token@github.com/x", "https://me@github.com/x", "ssh://me:pw@h/x",
-		"file:///etc", "/srv/repo.git", "git://h/x", "https://github.com", "",
-		"https://h/x.git?token=secret", "https://h/x.git?", "https://h/x.git#frag",
-	} {
-		if _, err := ParseRemoteURL(raw); !errors.Is(err, ErrRemoteURL) {
-			t.Errorf("%s: %v, want ErrRemoteURL", raw, err)
-		}
-	}
-}
-
 // TestRemoteRefused checks what a Remote may not be: credentials over
 // plain http, ssh without a key, a key for https.
 func TestRemoteRefused(t *testing.T) {
 	key, _ := testKey(t)
 	for _, rem := range []Remote{
-		{URL: "http://h/x", Auth: HTTPBasic("u", "p")},
+		{URL: "http://h/x", Auth: api.HTTPBasic("u", "p")},
 		{URL: "ssh://h/x"},
 		{URL: "https://h/x", Auth: key},
 	} {
-		if _, err := LsRemote(t.Context(), rem); !errors.Is(err, ErrRemoteURL) {
+		if _, err := LsRemote(t.Context(), rem); !errors.Is(err, api.ErrRemoteURL) {
 			t.Errorf("%+v: %v", rem.URL, err)
 		}
 	}
@@ -203,7 +181,7 @@ func TestPushMirror(t *testing.T) {
 	if _, err := local.Push(ctx, rem, mirror); err == nil {
 		t.Error("pushed without credentials")
 	}
-	rem.Auth = HTTPBasic("me", "s3cret")
+	rem.Auth = api.HTTPBasic("me", "s3cret")
 	res, err := local.Push(ctx, rem, mirror)
 	if err != nil {
 		t.Fatal(err)
@@ -237,7 +215,7 @@ func TestPushKeep(t *testing.T) {
 	local, _ := build(t, git_util.Branched)
 	up := newUpstream(t, nil)
 	base, bundle := up.https(t, "u", "p")
-	rem := Remote{URL: base + "/remote.git", CABundle: bundle, Auth: HTTPBasic("u", "p")}
+	rem := Remote{URL: base + "/remote.git", CABundle: bundle, Auth: api.HTTPBasic("u", "p")}
 	if _, err := local.Push(ctx, rem, mirror); err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +263,7 @@ func equalMaps(a, b map[string]string) bool {
 }
 
 // testKey is an ssh key, as an Auth trusting no host yet, and its signer.
-func testKey(t *testing.T) (Auth, gossh.Signer) {
+func testKey(t *testing.T) (api.Auth, gossh.Signer) {
 	t.Helper()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -295,7 +273,7 @@ func testKey(t *testing.T) (Auth, gossh.Signer) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auth, err := SSHKey(pem.EncodeToMemory(block), filepath.Join(t.TempDir(), "known_hosts"))
+	auth, err := api.SSHKey(pem.EncodeToMemory(block), filepath.Join(t.TempDir(), "known_hosts"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +292,7 @@ func TestSSH(t *testing.T) {
 
 	local := newLocal(t)
 	_, err := local.Fetch(ctx, rem, mirror)
-	var unknown *UnknownHostError
+	var unknown *api.UnknownHostError
 	if !errors.As(err, &unknown) || unknown.Line == "" || !strings.HasPrefix(unknown.Fingerprint, "SHA256:") {
 		t.Fatalf("an unknown host: %v", err)
 	}
@@ -335,7 +313,7 @@ func TestSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	rem.URL = "ssh://git@" + addr2 + "/remote.git"
-	var changed *HostKeyChangedError
+	var changed *api.HostKeyChangedError
 	if _, err := local.Fetch(ctx, rem, mirror); !errors.As(err, &changed) {
 		t.Errorf("a changed key: %v", err)
 	}
@@ -370,7 +348,7 @@ func TestRedirectDropsCredentials(t *testing.T) {
 	}))
 	defer origin.Close()
 	bundle := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: origin.Certificate().Raw})
-	refs, err := LsRemote(t.Context(), Remote{URL: origin.URL + "/remote.git", Auth: HTTPBasic("u", "secret"), CABundle: bundle})
+	refs, err := LsRemote(t.Context(), Remote{URL: origin.URL + "/remote.git", Auth: api.HTTPBasic("u", "secret"), CABundle: bundle})
 	if err != nil || len(refs) == 0 {
 		t.Errorf("the redirect: %d refs, %v", len(refs), err)
 	}

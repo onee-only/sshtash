@@ -10,7 +10,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/onee-only/sshtash/internal/access"
-	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/internal/slots"
 )
 
 // authenticate lets every client in: one with a public key by it, which
@@ -54,7 +54,7 @@ func identify(policy *access.Policy) wish.Middleware {
 			if byKey || byAddr {
 				// Fetches, files and the screens' blames and diffs: the
 				// admin's are never all held up behind anonymous ones.
-				sess.Context().SetValue(git.ReservedKey{}, true)
+				sess.Context().SetValue(slots.ReservedKey{}, true)
 			}
 
 			// The user and the command are the client's to choose: the

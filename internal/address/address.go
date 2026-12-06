@@ -14,11 +14,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"path"
 	"strconv"
 	"strings"
 
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/relpath"
 	"github.com/onee-only/sshtash/plugin/api"
 )
 
@@ -68,7 +68,7 @@ func Parse(args []string) (Target, error) {
 				}
 				p = args[i]
 			}
-			t.Path = cleanPath(p)
+			t.Path = relpath.Clean(p)
 		case a == "--":
 			addr = append(addr, args[i+1:]...)
 			i = len(args)
@@ -134,12 +134,6 @@ func ParseItem(s string) (api.Item, error) {
 		return api.Item{}, usage(fmt.Sprintf(":%s is not :<n>[.patch]", s))
 	}
 	return it, nil
-}
-
-// cleanPath is p in the tree: cleaned, so that no ".." leaves it, without a
-// leading "/", and "" for the root.
-func cleanPath(p string) string {
-	return strings.TrimPrefix(path.Clean("/"+p), "/")
 }
 
 func usage(why string) error { return fmt.Errorf("%w (%s)", ErrUsage, why) }

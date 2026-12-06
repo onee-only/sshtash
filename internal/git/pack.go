@@ -14,6 +14,7 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/transport"
 	"github.com/go-git/go-git/v6/storage"
 
+	"github.com/onee-only/sshtash/internal/slots"
 	"github.com/onee-only/sshtash/plugin/api"
 )
 
@@ -24,10 +25,10 @@ import (
 // ("version=2"); empty means version 0.
 //
 // out is closed when the exchange ends, which tells the client the server is
-// done; in is not closed. A fetch waits for a slot of its own (see packSlots)
+// done; in is not closed. A fetch waits for a slot of its own (see slots.Pack)
 // and stops when ctx is done.
 func (r *Repository) UploadPack(ctx context.Context, in io.Reader, out io.WriteCloser, gitProtocol string) error {
-	release, err := acquire(ctx, packSlots)
+	release, err := slots.Pack.Acquire(ctx)
 	if err != nil {
 		return err
 	}
@@ -47,7 +48,7 @@ func (r *Repository) UploadPack(ctx context.Context, in io.Reader, out io.WriteC
 // the caller decides who may push. Two pushes to the same repository must
 // not run at once: the caller serializes them (see Pool.Lock). out is
 // closed when the exchange ends; in is not. A push waits for a slot, of the
-// pushes' own (see pushSlots), and stops when ctx is done.
+// pushes' own (see slots.Push), and stops when ctx is done.
 func (r *Repository) ReceivePack(ctx context.Context, in io.Reader, out io.WriteCloser, gitProtocol string) error {
 	return r.ReceivePackChecked(ctx, in, out, gitProtocol, nil)
 }
@@ -64,7 +65,7 @@ type RefCheck func(u RefUpdate) error
 // then: check may read the commits the ref is to point at. A ref refused is
 // reported to the client as refused, and is not an error of the push.
 func (r *Repository) ReceivePackChecked(ctx context.Context, in io.Reader, out io.WriteCloser, gitProtocol string, check RefCheck) error {
-	release, err := acquire(ctx, pushSlots)
+	release, err := slots.Push.Acquire(ctx)
 	if err != nil {
 		return err
 	}

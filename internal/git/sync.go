@@ -17,14 +17,21 @@ import (
 	"github.com/go-git/go-git/v6/storage"
 	"github.com/go-git/go-git/v6/storage/memory"
 
+	"github.com/onee-only/sshtash/internal/git/remote"
 	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // What a sync is given and returns is the API's.
 type (
+	Remote      = api.Remote
 	RemoteRef   = api.RemoteRef
 	SyncOptions = api.SyncOptions
 	RefResult   = api.RefResult
+)
+
+var (
+	ErrRemoteEmpty = api.ErrRemoteEmpty
+	ErrLocalEmpty  = api.ErrLocalEmpty
 )
 
 // mirrored is the refs that are synced: the branches and the tags.
@@ -58,22 +65,22 @@ const maxListed = 32 << 20
 
 // LsRemote lists the refs rem has. An empty remote has none.
 func LsRemote(ctx context.Context, rem Remote) ([]RemoteRef, error) {
-	c, err := connect(rem, maxListed)
+	c, err := remote.Connect(rem, maxListed)
 	if err != nil {
 		return nil, err
 	}
-	defer c.done()
-	return c.list(ctx, rem)
+	defer c.Close()
+	return listRefs(ctx, c, rem)
 }
 
-func (c *connection) list(ctx context.Context, rem Remote) ([]RemoteRef, error) {
+func listRefs(ctx context.Context, c *remote.Conn, rem Remote) ([]RemoteRef, error) {
 	r := gogit.NewRemote(memory.NewStorage(), &config.RemoteConfig{Name: remoteName, URLs: []string{rem.URL}})
-	refs, err := r.ListContext(ctx, &gogit.ListOptions{ClientOptions: c.opts})
+	refs, err := r.ListContext(ctx, &gogit.ListOptions{ClientOptions: c.Options})
 	if errors.Is(err, transport.ErrEmptyRemoteRepository) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, c.fail(err)
+		return nil, c.Fail(err)
 	}
 	out := make([]RemoteRef, 0, len(refs))
 	for _, ref := range refs {
@@ -146,12 +153,12 @@ func (r *Repository) Push(ctx context.Context, rem Remote, opts SyncOptions) ([]
 	if len(local) == 0 {
 		return nil, ErrLocalEmpty
 	}
-	c, err := connect(rem, maxListed)
+	c, err := remote.Connect(rem, maxListed)
 	if err != nil {
 		return nil, err
 	}
-	defer c.done()
-	listed, err := c.list(ctx, rem)
+	defer c.Close()
+	listed, err := listRefs(ctx, c, rem)
 	if err != nil {
 		return nil, err
 	}
@@ -185,18 +192,18 @@ func (r *Repository) Push(ctx context.Context, rem Remote, opts SyncOptions) ([]
 	if len(specs) > 0 {
 		remote := gogit.NewRemote(r.storage, &config.RemoteConfig{Name: remoteName, URLs: []string{rem.URL}})
 		err = remote.PushContext(ctx, &gogit.PushOptions{
-			RemoteName: remoteName, RefSpecs: specs, Prune: opts.Prune && opts.Force, ClientOptions: c.opts,
+			RemoteName: remoteName, RefSpecs: specs, Prune: opts.Prune && opts.Force, ClientOptions: c.Options,
 		})
 		switch {
 		case err == nil, errors.Is(err, gogit.NoErrAlreadyUpToDate):
 		case errors.As(err, &refused):
 			// The first ref refused: what became of each is listed next.
 		default:
-			return nil, c.fail(err)
+			return nil, c.Fail(err)
 		}
 	}
 
-	listed, err = c.list(ctx, rem)
+	listed, err = listRefs(ctx, c, rem)
 	if err != nil {
 		return nil, err
 	}
@@ -250,12 +257,12 @@ func (r *Repository) isAhead(name, theirs, ours string) bool {
 // itself (see repos.Manager.Write): Fetch writes to it. An empty remote is
 // not fetched from (ErrRemoteEmpty): that would empty the repository.
 func (r *Repository) Fetch(ctx context.Context, rem Remote, opts SyncOptions) ([]RefResult, error) {
-	c, err := connect(rem, opts.MaxSize)
+	c, err := remote.Connect(rem, opts.MaxSize)
 	if err != nil {
 		return nil, err
 	}
-	defer c.done()
-	listed, err := c.list(ctx, rem)
+	defer c.Close()
+	listed, err := listRefs(ctx, c, rem)
 	if err != nil {
 		return nil, err
 	}
@@ -291,16 +298,16 @@ func (r *Repository) Fetch(ctx context.Context, rem Remote, opts SyncOptions) ([
 	return results, err
 }
 
-func fetchInto(ctx context.Context, st storage.Storer, rem Remote, c *connection, opts SyncOptions) error {
+func fetchInto(ctx context.Context, st storage.Storer, rem Remote, c *remote.Conn, opts SyncOptions) error {
 	remote := gogit.NewRemote(st, &config.RemoteConfig{Name: remoteName, URLs: []string{rem.URL}})
 	err := remote.FetchContext(ctx, &gogit.FetchOptions{
-		RemoteName: remoteName, RefSpecs: refspecs(opts.Force), ClientOptions: c.opts,
+		RemoteName: remoteName, RefSpecs: refspecs(opts.Force), ClientOptions: c.Options,
 		Force: opts.Force, Prune: opts.Prune, Tags: plumbing.NoTags,
 	})
 	if errors.Is(err, gogit.NoErrAlreadyUpToDate) {
 		return nil
 	}
-	return c.fail(err)
+	return c.Fail(err)
 }
 
 // followHead points HEAD at the branch the remote's, in listed, names, if

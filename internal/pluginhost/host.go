@@ -26,6 +26,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 
 	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/internal/git/remote"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
 	"github.com/onee-only/sshtash/internal/tasks"
@@ -500,7 +501,7 @@ func (p *running) Go(name string, fn func(ctx context.Context) error) {
 }
 
 func (p *running) ParseRemoteURL(raw string) (api.Endpoint, error) {
-	return git.ParseRemoteURL(raw)
+	return remote.ParseURL(raw)
 }
 
 func (p *running) LsRemote(ctx context.Context, rem api.Remote) ([]api.RemoteRef, error) {

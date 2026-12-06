@@ -15,7 +15,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -25,6 +24,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/internal/relpath"
 	"github.com/onee-only/sshtash/internal/tasks"
 	"github.com/onee-only/sshtash/plugin/api"
 )
@@ -287,7 +287,7 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 	defer m.tell(repo.Path, ChangedCatalog)
 	// Within the filesystem, as path.Clean would keep it; never its root,
 	// which would remove every repository.
-	rel := strings.TrimPrefix(path.Clean("/"+repo.Path), "/")
+	rel := relpath.Clean(repo.Path)
 	if rel == "" {
 		return fmt.Errorf("%w: %s is stored at the root", ErrStorageLeft, name)
 	}
@@ -309,7 +309,7 @@ func (m *Manager) Orphans(ctx context.Context) ([]string, error) {
 	used := make(map[string]bool, len(listed))
 	for _, r := range listed {
 		// The first segment: a repository stored deeper keeps what it is in.
-		top, _, _ := strings.Cut(strings.TrimPrefix(path.Clean("/"+r.Path), "/"), "/")
+		top, _, _ := strings.Cut(relpath.Clean(r.Path), "/")
 		used[top] = true
 	}
 	entries, err := m.fs.ReadDir("")

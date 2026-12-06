@@ -15,6 +15,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/internal/slots"
 )
 
 // TestRaw checks an address with --raw, without a terminal, is written as
@@ -59,7 +60,7 @@ func TestRawBusy(t *testing.T) {
 	// Every slot, as many as are free: one is taken at once while there is.
 	for {
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-		release, err := git.AcquireServe(ctx)
+		release, err := slots.Pack.Acquire(ctx)
 		cancel()
 		if err != nil {
 			break

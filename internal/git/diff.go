@@ -19,6 +19,8 @@ import (
 	"github.com/go-git/go-git/v6/utils/diff"
 	"github.com/go-git/go-git/v6/utils/merkletrie"
 	"github.com/sergi/go-diff/diffmatchpatch"
+
+	"github.com/onee-only/sshtash/internal/slots"
 )
 
 // A diff is read in two steps: Compare lists the files changed between two
@@ -30,7 +32,7 @@ import (
 // deleted blob in full; and the line diff (utils/diff.Do) can be neither
 // cancelled nor bounded in time, even through Change.PatchContext, which only
 // checks ctx between files and after a file's diff is done. So ctx is checked
-// between the steps here, work waits for a slot (see workSlots), and finished
+// between the steps here, work waits for a slot (see slots.Work), and finished
 // results are cached; a diff already computing runs to the end.
 
 const (
@@ -219,7 +221,7 @@ func (r *Repository) Compare(ctx context.Context, base, head string, mergeBase b
 		return c, nil
 	}
 
-	release, err := acquireWork(ctx)
+	release, err := slots.Work.Acquire(ctx)
 	if err != nil {
 		return Comparison{}, err
 	}
@@ -383,7 +385,7 @@ func (r *Repository) FileDiff(ctx context.Context, c Change, maxSize int64) (Fil
 		return d, nil
 	}
 
-	release, err := acquireWork(ctx)
+	release, err := slots.Work.Acquire(ctx)
 	if err != nil {
 		return FileDiff{}, err
 	}

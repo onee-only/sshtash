@@ -6,11 +6,11 @@ package metadata
 import (
 	"errors"
 	"fmt"
-	"path"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/onee-only/sshtash/internal/relpath"
 	"github.com/onee-only/sshtash/plugin/api"
 )
 
@@ -35,7 +35,7 @@ func FoldName(name string) string { return api.FoldName(name) }
 // argument, so none can escape it; it is looked up in the catalog, not on
 // a filesystem, either way.
 func NameOf(arg string) string {
-	name := strings.TrimPrefix(path.Clean("/"+arg), "/")
+	name := relpath.Clean(arg)
 	if n := len(name) - len(".git"); n >= 0 && strings.EqualFold(name[n:], ".git") {
 		name = name[:n]
 	}

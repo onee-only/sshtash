@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-package git
+// Package remote reaches a repository elsewhere, for internal/git to push to
+// or fetch from: over https, http or ssh, and nothing else, as an
+// api.Remote says.
+package remote
 
 import (
 	"context"
@@ -26,85 +29,66 @@ import (
 	"github.com/onee-only/sshtash/plugin/api"
 )
 
-// Remotes, and what is told of them, are the API's.
-type (
-	Remote              = api.Remote
-	Auth                = api.Auth
-	Endpoint            = api.Endpoint
-	UnknownHostError    = api.UnknownHostError
-	HostKeyChangedError = api.HostKeyChangedError
-)
-
-// HTTPBasic is api.HTTPBasic.
-func HTTPBasic(user, password string) Auth { return api.HTTPBasic(user, password) }
-
-// SSHKey is api.SSHKey.
-func SSHKey(pem []byte, knownHosts string) (Auth, error) { return api.SSHKey(pem, knownHosts) }
-
-var (
-	ErrRemoteURL   = api.ErrRemoteURL
-	ErrRemoteEmpty = api.ErrRemoteEmpty
-	ErrLocalEmpty  = api.ErrLocalEmpty
-)
-
-// ParseRemoteURL checks raw is a Remote's URL, and says where it points. A
+// ParseURL checks raw is a Remote's URL, and says where it points. A
 // URL with a password in it, or any user for http(s), is refused: the
 // credentials are a Remote's Auth, kept apart.
-func ParseRemoteURL(raw string) (Endpoint, error) {
+func ParseURL(raw string) (api.Endpoint, error) {
 	u, err := transport.ParseURL(raw)
 	if err != nil {
-		return Endpoint{}, fmt.Errorf("%w: %w", ErrRemoteURL, err)
+		return api.Endpoint{}, fmt.Errorf("%w: %w", api.ErrRemoteURL, err)
 	}
 	switch u.Scheme {
 	case "https", "http":
 		if u.User != nil {
-			return Endpoint{}, fmt.Errorf("%w: credentials go apart, not in the URL", ErrRemoteURL)
+			return api.Endpoint{}, fmt.Errorf("%w: credentials go apart, not in the URL", api.ErrRemoteURL)
 		}
 	case "ssh":
 		if _, set := u.User.Password(); set {
-			return Endpoint{}, fmt.Errorf("%w: a password goes apart, not in the URL", ErrRemoteURL)
+			return api.Endpoint{}, fmt.Errorf("%w: a password goes apart, not in the URL", api.ErrRemoteURL)
 		}
 	default:
-		return Endpoint{}, fmt.Errorf("%w: %q is not https, http or ssh", ErrRemoteURL, u.Scheme)
+		return api.Endpoint{}, fmt.Errorf("%w: %q is not https, http or ssh", api.ErrRemoteURL, u.Scheme)
 	}
 	if u.Hostname() == "" {
-		return Endpoint{}, fmt.Errorf("%w: no host", ErrRemoteURL)
+		return api.Endpoint{}, fmt.Errorf("%w: no host", api.ErrRemoteURL)
 	}
 	if u.Path == "" || u.Path == "/" {
-		return Endpoint{}, fmt.Errorf("%w: no repository path", ErrRemoteURL)
+		return api.Endpoint{}, fmt.Errorf("%w: no repository path", api.ErrRemoteURL)
 	}
 	// What a query says may be a token, which the URL, shown, would show.
 	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return Endpoint{}, fmt.Errorf("%w: a query or a fragment: credentials go apart, not in the URL", ErrRemoteURL)
+		return api.Endpoint{}, fmt.Errorf("%w: a query or a fragment: credentials go apart, not in the URL", api.ErrRemoteURL)
 	}
-	return Endpoint{Scheme: u.Scheme, Host: u.Hostname()}, nil
+	return api.Endpoint{Scheme: u.Scheme, Host: u.Hostname()}, nil
 }
 
 // dialTimeout is how long a connection to a remote may take to open.
 const dialTimeout = 30 * time.Second
 
-// connection is what one operation on a remote is made with: its client
+// Conn is what one operation on a remote is made with: its client
 // options, and how much more may be read.
-type connection struct {
-	opts []client.Option
+type Conn struct {
+	// Options are the client's, to reach the remote with.
+	Options []client.Option
 	// done lets go of what the connection keeps once it is done with:
 	// the idle connections of its HTTP transport, made for it alone.
 	done func()
 
 	// left is how many more bytes may be read from the remote, when
-	// limited; ErrTooLarge once they are read.
+	// limited; api.ErrTooLarge once they are read.
 	limited bool
 	left    atomic.Int64
 }
 
-// connect checks rem, and is the options to reach it with, reading at most
-// maxRead bytes from it (0 for no limit).
-func connect(rem Remote, maxRead int64) (*connection, error) {
-	end, err := ParseRemoteURL(rem.URL)
+// Connect checks rem, and is the options to reach it with, reading at most
+// maxRead bytes from it (0 for no limit). The caller calls Close once it
+// is done with it.
+func Connect(rem api.Remote, maxRead int64) (*Conn, error) {
+	end, err := ParseURL(rem.URL)
 	if err != nil {
 		return nil, err
 	}
-	c := &connection{limited: maxRead > 0, done: func() {}}
+	c := &Conn{limited: maxRead > 0, done: func() {}}
 	c.left.Store(maxRead)
 	dialer := &net.Dialer{Timeout: dialTimeout}
 	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -124,11 +108,11 @@ func connect(rem Remote, maxRead int64) (*connection, error) {
 		case nil:
 		case api.BasicAuth:
 			if end.Scheme == "http" {
-				return nil, fmt.Errorf("%w: credentials are not sent over plain http", ErrRemoteURL)
+				return nil, fmt.Errorf("%w: credentials are not sent over plain http", api.ErrRemoteURL)
 			}
 			basic = &a
 		default:
-			return nil, fmt.Errorf("%w: an ssh key for an %s URL", ErrRemoteURL, end.Scheme)
+			return nil, fmt.Errorf("%w: an ssh key for an %s URL", api.ErrRemoteURL, end.Scheme)
 		}
 		tlsConf, err := tlsConfig(rem.CABundle)
 		if err != nil {
@@ -144,14 +128,14 @@ func connect(rem Remote, maxRead int64) (*connection, error) {
 		}
 		hc := &http.Client{Transport: tr}
 		c.done = tr.CloseIdleConnections
-		c.opts = []client.Option{client.WithHTTPClient(hc), client.WithRedirectPolicy(client.FollowInitialRedirects), refuse}
+		c.Options = []client.Option{client.WithHTTPClient(hc), client.WithRedirectPolicy(client.FollowInitialRedirects), refuse}
 		if basic != nil {
-			c.opts = append(c.opts, client.WithHTTPAuth(&xhttp.BasicAuth{Username: basic.User, Password: basic.Password}))
+			c.Options = append(c.Options, client.WithHTTPAuth(&xhttp.BasicAuth{Username: basic.User, Password: basic.Password}))
 		}
 	case "ssh":
 		key, ok := rem.Auth.(api.KeyAuth)
 		if !ok {
-			return nil, fmt.Errorf("%w: ssh needs an ssh key", ErrRemoteURL)
+			return nil, fmt.Errorf("%w: ssh needs an ssh key", api.ErrRemoteURL)
 		}
 		tr := xssh.NewTransport(xssh.Options{
 			ClientConfig: func(_ context.Context, req *transport.Request) (*gossh.ClientConfig, error) {
@@ -160,7 +144,7 @@ func connect(rem Remote, maxRead int64) (*connection, error) {
 			DialContext:  dial,
 			UserSettings: noSSHConfig,
 		})
-		c.opts = []client.Option{client.WithTransport("ssh", tr), refuse}
+		c.Options = []client.Option{client.WithTransport("ssh", tr), refuse}
 	}
 	return c, nil
 }
@@ -177,7 +161,7 @@ func noSSHConfig(context.Context, *transport.Request) (*ssh_config.UserSettings,
 type refused struct{}
 
 func (refused) Handshake(context.Context, *transport.Request) (transport.Session, error) {
-	return nil, fmt.Errorf("%w: only https, http and ssh are offered", ErrRemoteURL)
+	return nil, fmt.Errorf("%w: only https, http and ssh are offered", api.ErrRemoteURL)
 }
 
 // tlsConfig trusts the system's certificates, and bundle's.
@@ -239,9 +223,9 @@ func sshConfig(key api.KeyAuth, req *transport.Request) (*gossh.ClientConfig, er
 			fp := gossh.FingerprintSHA256(k)
 			switch {
 			case knownhosts.IsHostKeyChanged(err):
-				return &HostKeyChangedError{Host: name, Fingerprint: fp}
+				return &api.HostKeyChangedError{Host: name, Fingerprint: fp}
 			case knownhosts.IsHostUnknown(err) || errors.As(err, new(*knownhostsUnknown)):
-				return &UnknownHostError{Host: name, Fingerprint: fp, Line: knownhosts.Line([]string{hostPort}, k)}
+				return &api.UnknownHostError{Host: name, Fingerprint: fp, Line: knownhosts.Line([]string{hostPort}, k)}
 			}
 			return fmt.Errorf("git: %s: %w", name, err)
 		},
@@ -253,30 +237,33 @@ type knownhostsUnknown struct{}
 
 func (*knownhostsUnknown) Error() string { return "unknown host" }
 
-// fail is err, an operation's on the remote, said as ErrTooLarge if the
+// Close lets go of what c keeps.
+func (c *Conn) Close() { c.done() }
+
+// Fail is err, an operation's on the remote, said as api.ErrTooLarge if the
 // remote sent more than the limit: the transport says only that reading
 // failed.
-func (c *connection) fail(err error) error {
+func (c *Conn) Fail(err error) error {
 	if err != nil && c.limited && c.left.Load() < 0 {
-		return fmt.Errorf("%w: the remote sent more than the limit", ErrTooLarge)
+		return fmt.Errorf("%w: the remote sent more than the limit", api.ErrTooLarge)
 	}
 	return err
 }
 
 // limitedConn is a connection to a remote read from no more than its
-// connection's limit, shared by all of them.
+// Conn's limit, shared by all of them.
 type limitedConn struct {
 	net.Conn
-	c *connection
+	c *Conn
 }
 
 func (l *limitedConn) Read(p []byte) (int, error) {
 	if l.c.left.Load() < 0 {
-		return 0, ErrTooLarge
+		return 0, api.ErrTooLarge
 	}
 	n, err := l.Conn.Read(p)
 	if l.c.left.Add(-int64(n)) < 0 {
-		return n, ErrTooLarge
+		return n, api.ErrTooLarge
 	}
 	return n, err
 }
