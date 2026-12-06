@@ -5,6 +5,7 @@ package drive
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -66,14 +67,22 @@ func TestKeyNames(t *testing.T) {
 // TestSequences checks the commands of a sequence are run, in order, as
 // those of a batch are; and held as replies.
 func TestSequences(t *testing.T) {
-	var ran []int
+	var (
+		mu  sync.Mutex
+		ran []int
+	)
 	step := func(i int) tea.Cmd {
-		return func() tea.Msg { ran = append(ran, i); return ping{} }
+		return func() tea.Msg {
+			mu.Lock()
+			defer mu.Unlock()
+			ran = append(ran, i)
+			return ping{}
+		}
 	}
 	cmd := tea.Sequence(step(1), tea.Batch(step(2), step(3)), tea.Sequence(step(4)))
 	m := Run(tea.Model(counter{}), cmd).(counter)
-	if m.msgs != 4 || fmt.Sprint(ran) != "[1 2 3 4]" {
-		t.Errorf("%d messages, ran %v; want 4, [1 2 3 4]", m.msgs, ran)
+	if r := fmt.Sprint(ran); m.msgs != 4 || r != "[1 2 3 4]" && r != "[1 3 2 4]" {
+		t.Errorf("%d messages, ran %v; want 4, 1 first, the batch, 4 last", m.msgs, ran)
 	}
 	if msgs := Replies(cmd); len(msgs) != 4 {
 		t.Errorf("replies %v, want 4", msgs)
@@ -168,4 +177,44 @@ func TestReplies(t *testing.T) {
 	if Replies(nil) != nil {
 		t.Error("a nil command has replies")
 	}
+}
+
+// recorder keeps the messages it is given, in order.
+type recorder struct{ got []int }
+
+func (r recorder) Update(msg tea.Msg) (recorder, tea.Cmd) {
+	if n, ok := msg.(int); ok {
+		r.got = append(r.got, n)
+	}
+	return r, nil
+}
+
+// TestRunConcurrently checks the commands of a batch run at once, as Bubble
+// Tea runs them, their messages delivered in the batch's order all the
+// same; and that a sequence goes on only once a batch in it is done.
+func TestRunConcurrently(t *testing.T) {
+	first, second := make(chan struct{}), make(chan struct{})
+	var after bool
+	cmd := tea.Sequence(
+		tea.Batch(
+			func() tea.Msg { <-second; return 1 },
+			func() tea.Msg { close(second); <-first; return 2 },
+			func() tea.Msg { close(first); return 3 },
+		),
+		func() tea.Msg { after = true; return 4 },
+	)
+	if got := Run(recorder{}, cmd).got; fmt.Sprint(got) != "[1 2 3 4]" || !after {
+		t.Errorf("delivered %v, want [1 2 3 4]", got)
+	}
+}
+
+// TestRunPanics checks a command's panic goes on in the test's goroutine.
+func TestRunPanics(t *testing.T) {
+	defer func() {
+		if v := recover(); v != "boom" {
+			t.Errorf("recovered %v, want boom", v)
+		}
+	}()
+	Run(recorder{}, tea.Batch(func() tea.Msg { return 1 }, func() tea.Msg { panic("boom") }))
+	t.Error("Run did not panic")
 }

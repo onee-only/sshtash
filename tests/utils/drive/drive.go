@@ -2,9 +2,9 @@
 // Copyright (C) 2026 oneee
 
 // Package drive runs a Bubble Tea model without a terminal, for tests and
-// benchmarks: commands run synchronously, in the calling goroutine, and the
-// messages they yield are fed straight back into the model, or, with Hold,
-// kept until the test delivers them, in the order it chooses.
+// benchmarks: the messages the commands it starts yield are fed back into
+// the model, in an order of their own, or, with Hold, kept until the test
+// delivers them, in the order it chooses.
 //
 // A model is anything whose Update returns its own type: a tea.Model, or a
 // screen such as the detail screen, whose Update returns its concrete type.
@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -29,38 +30,148 @@ type Model[M any] interface {
 // Run executes cmd and feeds every message it yields back into m, flattening
 // batches and sequences, until no command is left. It returns the final
 // model.
+//
+// Each command runs in a goroutine of its own, as Bubble Tea runs it: those
+// of a batch all at once, those of a sequence one after the other, each
+// once the one before has returned. Their messages are delivered one at a
+// time all the same, in the order the batch or sequence has them, so a
+// test sees the same order every run; but a command still running as the
+// model takes another's message runs alongside, and a closure that reads
+// what Update writes, or that a command of the same batch writes, is a
+// race that -race finds.
 func Run[M Model[M]](m M, cmd tea.Cmd) M {
 	if cmd == nil {
 		return m
 	}
-	msg := cmd()
-	if cmds, ok := commands(msg); ok {
-		for _, c := range cmds {
-			m = Run(m, c)
+	out := newStream()
+	go func() {
+		defer out.close()
+		exec(cmd, out)
+	}()
+	for i := 0; ; i++ {
+		msg, ok := out.at(i)
+		if !ok {
+			return m
 		}
-		return m
+		if p, ok := msg.(panicked); ok {
+			panic(p.v)
+		}
+		m = Send(m, msg)
 	}
-	if msg == nil {
-		return m
+}
+
+// exec runs cmd, and the commands of a batch or sequence it yields, as
+// Bubble Tea does, putting the messages they yield to out, in order. It
+// returns once they all have: a sequence's next command starts only then.
+func exec(cmd tea.Cmd, out *stream) {
+	msg := run(cmd)
+	cmds, batch, ok := commands(msg)
+	switch {
+	case !ok:
+		if msg != nil {
+			out.put(msg)
+		}
+	case batch:
+		each := make([]*stream, len(cmds))
+		for i, c := range cmds {
+			each[i] = newStream()
+			go func() {
+				defer each[i].close()
+				exec(c, each[i])
+			}()
+		}
+		for _, s := range each {
+			for i := 0; ; i++ {
+				msg, ok := s.at(i)
+				if !ok {
+					break
+				}
+				out.put(msg)
+			}
+		}
+	default:
+		for _, c := range cmds {
+			exec(c, out)
+		}
 	}
-	return Send(m, msg)
+}
+
+// stream is the messages commands yield, as they do, until it is closed.
+type stream struct {
+	mu   sync.Mutex
+	more *sync.Cond
+	msgs []tea.Msg
+	done bool
+}
+
+func newStream() *stream {
+	s := &stream{}
+	s.more = sync.NewCond(&s.mu)
+	return s
+}
+
+func (s *stream) put(msg tea.Msg) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.msgs = append(s.msgs, msg)
+	s.more.Broadcast()
+}
+
+func (s *stream) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.done = true
+	s.more.Broadcast()
+}
+
+// at waits for the i-th message; false if the stream closes before it.
+func (s *stream) at(i int) (tea.Msg, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for len(s.msgs) <= i && !s.done {
+		s.more.Wait()
+	}
+	if i < len(s.msgs) {
+		return s.msgs[i], true
+	}
+	return nil, false
+}
+
+// panicked is what a command that panicked yields: the panic, to go on in
+// the test's goroutine, which fails the test as it would have.
+type panicked struct{ v any }
+
+// run is cmd's message, nil for no command, or its panic.
+func run(cmd tea.Cmd) (msg tea.Msg) {
+	if cmd == nil {
+		return nil
+	}
+	defer func() {
+		if v := recover(); v != nil {
+			msg = panicked{v}
+		}
+	}()
+	return cmd()
 }
 
 // cmdsType is the type of a list of commands: what tea.Batch and
 // tea.Sequence yield, as types of their own.
-var cmdsType = reflect.TypeFor[[]tea.Cmd]()
+var (
+	cmdsType  = reflect.TypeFor[[]tea.Cmd]()
+	batchType = reflect.TypeFor[tea.BatchMsg]()
+)
 
-// commands are the commands msg holds, if it is a batch or a sequence. They
-// run one after the other either way: drive runs commands synchronously.
-func commands(msg tea.Msg) ([]tea.Cmd, bool) {
+// commands are the commands msg holds, if it is a batch or a sequence, and
+// which it is.
+func commands(msg tea.Msg) (cmds []tea.Cmd, batch, ok bool) {
 	if msg == nil {
-		return nil, false
+		return nil, false, false
 	}
 	v := reflect.ValueOf(msg)
 	if v.Kind() != reflect.Slice || !v.Type().ConvertibleTo(cmdsType) {
-		return nil, false
+		return nil, false, false
 	}
-	return v.Convert(cmdsType).Interface().([]tea.Cmd), true
+	return v.Convert(cmdsType).Interface().([]tea.Cmd), v.Type() == batchType, true
 }
 
 // Send delivers msg to m and runs whatever it starts.
@@ -86,7 +197,7 @@ func Replies(cmd tea.Cmd) []tea.Msg {
 		return nil
 	}
 	msg := cmd()
-	if cmds, ok := commands(msg); ok {
+	if cmds, _, ok := commands(msg); ok {
 		var msgs []tea.Msg
 		for _, c := range cmds {
 			msgs = append(msgs, Replies(c)...)
