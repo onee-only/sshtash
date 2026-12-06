@@ -110,6 +110,61 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+// TestCheckSPFLookups checks SPF of a domain whose record names its
+// servers by their addresses, its mail servers, or another domain's record:
+// a sender is its domain's from where those are, and from nowhere else; and
+// a lookup that fails for now is not known either way.
+func TestCheckSPFLookups(t *testing.T) {
+	base := dns{
+		txt: map[string][]string{
+			"a.example":        {"v=spf1 a:out.a.example -all"},
+			"mx.example":       {"v=spf1 mx -all"},
+			"include.example":  {"v=spf1 include:a.example -all"},
+			"redirect.example": {"v=spf1 redirect=mx.example"},
+			"exists.example":   {"v=spf1 exists:%{i}.allow.exists.example -all"},
+		},
+		ip: map[string][]string{
+			"out.a.example":                   {"192.0.2.10", "2001:db8::10"},
+			"mail1.mx.example":                {"192.0.2.20"},
+			"mail2.mx.example":                {"192.0.2.21"},
+			"192.0.2.30.allow.exists.example": {"127.0.0.2"},
+		},
+		mx: map[string][]string{"mx.example": {"mail1.mx.example", "mail2.mx.example"}},
+	}
+	for _, c := range []struct {
+		domain, ip, temp string
+		want             spf.Result
+	}{
+		{"a.example", "192.0.2.10", "", spf.Pass},
+		{"a.example", "2001:db8::10", "", spf.Pass},
+		{"a.example", "192.0.2.11", "", spf.Fail},
+		{"a.example", "192.0.2.10", "out.a.example", spf.TempError},
+		{"mx.example", "192.0.2.21", "", spf.Pass},
+		{"mx.example", "192.0.2.10", "", spf.Fail},
+		{"mx.example", "192.0.2.20", "mx.example", spf.TempError},
+		{"mx.example", "192.0.2.20", "mail1.mx.example", spf.TempError},
+		{"include.example", "192.0.2.10", "", spf.Pass},
+		{"include.example", "192.0.2.20", "", spf.Fail},
+		{"redirect.example", "192.0.2.20", "", spf.Pass},
+		{"redirect.example", "192.0.2.10", "", spf.Fail},
+		{"exists.example", "192.0.2.30", "", spf.Pass},
+		{"exists.example", "192.0.2.31", "", spf.Fail},
+	} {
+		from := "bounce@" + c.domain
+		raw := []byte("From: Sender <" + from + ">\r\nSubject: Hello\r\n\r\nHi.\r\n")
+		m, err := message.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := base
+		r.temp = map[string]bool{c.temp: c.temp != ""}
+		a := check(t.Context(), r, raw, m, net.ParseIP(c.ip), "helo.example", from)
+		if a.SPF != c.want || a.Verified != (c.want == spf.Pass) || a.Temp != (c.want == spf.TempError) {
+			t.Errorf("%s from %s, %q failing: %+v, want SPF %q", c.domain, c.ip, c.temp, a, c.want)
+		}
+	}
+}
+
 // TestForgedAdmin checks a message the admin signed, a field of its
 // header put again over it, is not the admin's: nor verified, nor taken
 // by a repository that takes nothing but the admin's.

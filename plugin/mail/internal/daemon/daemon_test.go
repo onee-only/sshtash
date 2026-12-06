@@ -36,36 +36,54 @@ import (
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
 )
 
-// dns is a DNS of the test's: TXT records, and nothing else.
-// dns answers TXT lookups from txt; those of temp fail for now, as a
-// server failing does (a temperror).
+// dns is a DNS of the test's: TXT records in txt, addresses in ip and mail
+// servers in mx, by name; the lookups of a name in temp fail for now, as a
+// server failing does (a temperror). It has no reverse records.
 type dns struct {
 	txt  map[string][]string
+	ip   map[string][]string
+	mx   map[string][]string
 	temp map[string]bool
 }
 
-func (r dns) LookupTXT(_ context.Context, name string) ([]string, error) {
+// lookup is what r has of name in records, or the error it gives.
+func lookup[T any](r dns, records map[string]T, name string) (T, error) {
 	name = strings.TrimSuffix(name, ".")
+	var none T
 	if r.temp[name] {
 		// Bare: DKIM and SPF tell a temporary error by its type.
-		return nil, &net.DNSError{Err: "server misbehaving", Name: name, IsTemporary: true}
+		return none, &net.DNSError{Err: "server misbehaving", Name: name, IsTemporary: true}
 	}
-	if v, ok := r.txt[name]; ok {
+	if v, ok := records[name]; ok {
 		return v, nil
 	}
-	return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
+	return none, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
 }
 
-func (dns) LookupMX(context.Context, string) ([]*net.MX, error) {
-	return nil, &net.DNSError{Err: "no such host", IsNotFound: true}
+func (r dns) LookupTXT(_ context.Context, name string) ([]string, error) {
+	return lookup(r, r.txt, name)
 }
 
-func (dns) LookupIPAddr(context.Context, string) ([]net.IPAddr, error) {
-	return nil, &net.DNSError{Err: "no such host", IsNotFound: true}
+func (r dns) LookupMX(_ context.Context, name string) ([]*net.MX, error) {
+	hosts, err := lookup(r, r.mx, name)
+	mx := make([]*net.MX, len(hosts))
+	for i, h := range hosts {
+		mx[i] = &net.MX{Host: h + ".", Pref: uint16(10 * (i + 1))}
+	}
+	return mx, err
 }
 
-func (dns) LookupAddr(context.Context, string) ([]string, error) {
-	return nil, &net.DNSError{Err: "no such host", IsNotFound: true}
+func (r dns) LookupIPAddr(_ context.Context, name string) ([]net.IPAddr, error) {
+	ips, err := lookup(r, r.ip, name)
+	addrs := make([]net.IPAddr, len(ips))
+	for i, ip := range ips {
+		addrs[i] = net.IPAddr{IP: net.ParseIP(ip)}
+	}
+	return addrs, err
+}
+
+func (dns) LookupAddr(_ context.Context, addr string) ([]string, error) {
+	return nil, &net.DNSError{Err: "no such host", Name: addr, IsNotFound: true}
 }
 
 // sent is a mail the daemon sent.
