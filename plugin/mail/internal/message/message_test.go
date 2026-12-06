@@ -211,3 +211,15 @@ func TestSubject(t *testing.T) {
 		}
 	}
 }
+
+// TestUnknownEncoding checks a mail in a transfer encoding that is not
+// known is read still, its body as it is.
+func TestUnknownEncoding(t *testing.T) {
+	m, err := message.Parse(crlf("From: a@example.org\nSubject: hi\nContent-Transfer-Encoding: x-unknown\n\nas it is\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.From.Addr != "a@example.org" || m.Subject != "hi" || m.Text != "as it is\n" {
+		t.Errorf("read %+v, %q, %q", m.From, m.Subject, m.Text)
+	}
+}

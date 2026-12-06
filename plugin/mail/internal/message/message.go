@@ -105,10 +105,13 @@ var Single = []string{"From", "Sender", "Reply-To", "To", "Cc", "Subject", "Date
 
 // Parse reads a mail.
 func Parse(raw []byte) (*Message, error) {
-	r, err := mail.CreateReader(bytes.NewReader(raw))
+	// Not mail.CreateReader, which has no reader for a mail in an encoding
+	// it does not know: such a mail is read as it is.
+	e, err := gomessage.Read(bytes.NewReader(raw))
 	if err != nil && !gomessage.IsUnknownCharset(err) && !gomessage.IsUnknownEncoding(err) {
 		return nil, fmt.Errorf("message: %w", err)
 	}
+	r := mail.NewReader(e)
 	h := r.Header
 	m := &Message{}
 	for _, k := range Single {
