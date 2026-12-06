@@ -18,6 +18,7 @@ import (
 	"github.com/onee-only/sshtash/plugin/api"
 	"github.com/onee-only/sshtash/plugin/text"
 	"github.com/onee-only/sshtash/plugin/tui"
+	tuijob "github.com/onee-only/sshtash/plugin/tui/job"
 )
 
 // checkTimeout is how long a remote is given to answer a check.
@@ -88,7 +89,7 @@ func (v Tab) Update(msg tea.Msg) (tui.Tab, tea.Cmd) {
 		cmd = t.m.store.changed.Wait(t.ctx, changedMsg{})
 		t.reload()
 	case checkedMsg:
-		if t.form != nil && msg.seq == t.form.seq {
+		if t.form != nil && t.form.checking.Is(msg.id) {
 			t.form.checked(msg)
 		}
 	case tea.KeyPressMsg:
@@ -388,9 +389,8 @@ type form struct {
 	every textinput.Model // the pull interval's number, "" for the plugin's
 	unit  int             // index into intervalUnits
 
-	seq      int // of the check the inputs are at
-	checking bool
-	result   *checkedMsg // the check of the inputs as they are, once it is back
+	checking tuijob.Job  // the check of the inputs as they are, until it is back
+	result   *checkedMsg // that check, once it is back
 	name     textinput.Model
 }
 
@@ -410,7 +410,7 @@ var intervalUnits = []intervalUnit{
 // checkedMsg is a check of a remote: how many branches and tags it has,
 // and this repository.
 type checkedMsg struct {
-	seq           int
+	id            uint64 // the check's job
 	remote, local int
 	err           error
 }
@@ -508,8 +508,8 @@ func (f *form) problem() string {
 
 // edited is the inputs changed: the check is of other ones.
 func (f *form) edited() {
-	f.seq++
-	f.checking, f.result = false, nil
+	f.checking.Stop()
+	f.result = nil
 	if f.field == 4 {
 		f.field = 0
 	}
@@ -533,6 +533,7 @@ func (t *tab) formKey(msg tea.KeyPressMsg) tea.Cmd {
 	f := t.form
 	switch msg.String() {
 	case "esc":
+		f.checking.Stop()
 		t.form = nil
 		return nil
 	case "tab", "down":
@@ -542,13 +543,12 @@ func (t *tab) formKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "enter":
 		return f.enter()
 	case "ctrl+t":
-		if host, fingerprint := f.unknownHost(); host != "" && !f.checking {
+		if host, fingerprint := f.unknownHost(); host != "" && !f.checking.Running() {
 			if err := t.m.trust(t.repo.Path, host, fingerprint); err != nil {
 				t.note = "Could not trust it: " + err.Error()
 				return nil
 			}
 			t.note = "Trusted " + host + "."
-			f.checking = true
 			return f.check()
 		}
 		return nil
@@ -623,13 +623,12 @@ func (f *form) focus(field int) tea.Cmd {
 // enter checks the remote; once checked, saves the mirror.
 func (f *form) enter() tea.Cmd {
 	t := f.t
-	if p := f.problem(); p != "" || f.checking {
+	if p := f.problem(); p != "" || f.checking.Running() {
 		return nil
 	}
 	// A mirror is saved only of a remote that answers: enter checks it
 	// again until it does.
 	if f.result == nil || f.result.err != nil {
-		f.checking = true
 		return f.check()
 	}
 	if f.needsName() && f.name.Value() != t.repo.Name {
@@ -661,12 +660,15 @@ func (f *form) enter() tea.Cmd {
 
 // check asks the remote what it has, and counts this repository's.
 func (f *form) check() tea.Cmd {
-	m, ctx, id, seq := f.t.m, f.t.ctx, f.t.repo.Path, f.seq
+	f.checking.Stop()
+	var ctx context.Context
+	f.checking, ctx = tuijob.Start(f.t.ctx)
+	m, id, asked := f.t.m, f.t.repo.Path, f.checking.ID()
 	url, cred := strings.TrimSpace(f.url.Value()), f.cred
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 		defer cancel()
-		msg := checkedMsg{seq: seq}
+		msg := checkedMsg{id: asked}
 		rem, err := m.remote(url, cred)
 		if err != nil {
 			msg.err = err
@@ -693,7 +695,7 @@ func (f *form) check() tea.Cmd {
 }
 
 func (f *form) checked(msg checkedMsg) {
-	f.checking = false
+	f.checking.Stop()
 	f.result = &msg
 	if unknown := (*api.UnknownHostError)(nil); errors.As(msg.err, &unknown) {
 		// Waiting to be trusted: ctrl+t trusts it.
@@ -774,7 +776,7 @@ func (f *form) view(b *strings.Builder, th tui.Theme) {
 	}
 	line("")
 	switch r := f.result; {
-	case f.checking:
+	case f.checking.Running():
 		line(th.Note.Render("Checking the remote…"))
 	case r == nil:
 		line(th.Note.Render("enter checks the remote before saving."))

@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync/atomic"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -21,6 +20,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/plugin/tui/job"
 )
 
 // PickedMsg is the ref the user picked: a branch or a tag, or the commit a
@@ -76,12 +76,11 @@ type Model struct {
 	scroll int // the first row shown
 
 	// The commit hash box (":"): whether it has focus, the lookup running
-	// (lookup is its request number, 0 for none) and the last one's error.
-	typing    bool
-	input     textinput.Model
-	lookup    uint64 // see lookups
-	hashErr   error
-	resolving bool // a lookup is running
+	// and the last one's error.
+	typing  bool
+	input   textinput.Model
+	lookup  job.Job
+	hashErr error
 }
 
 // resolvedMsg is a hash lookup's reply.
@@ -90,10 +89,6 @@ type resolvedMsg struct {
 	commit *git.Commit
 	err    error
 }
-
-// lookups numbers the lookups, process-wide, so a reply meant for another
-// copy of the picker (another repository's screen) never matches.
-var lookups atomic.Uint64
 
 // New builds a closed picker whose lookups run in ctx.
 func New(ctx context.Context, st Styles) Model {
@@ -170,10 +165,10 @@ func (m Model) SetWidth(w int) Model {
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case resolvedMsg:
-		if msg.id != m.lookup || !m.open {
+		if !m.lookup.Is(msg.id) || !m.open {
 			return m, nil
 		}
-		m.lookup, m.resolving = 0, false
+		m.lookup.Stop()
 		if msg.err != nil {
 			m.hashErr = msg.err
 			return m, nil
@@ -226,11 +221,13 @@ func (m Model) typingKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "esc":
 		return m.stopTyping(), nil
 	case "enter":
-		if m.resolving || m.resolve == nil {
+		if m.lookup.Running() || m.resolve == nil {
 			return m, nil
 		}
-		m.lookup, m.resolving, m.hashErr = lookups.Add(1), true, nil
-		ctx, resolve, id := m.ctx, m.resolve, m.lookup
+		var ctx context.Context
+		m.lookup, ctx = job.Start(m.ctx)
+		m.hashErr = nil
+		resolve, id := m.resolve, m.lookup.ID()
 		prefix := strings.TrimSpace(m.input.Value())
 		return m, func() tea.Msg {
 			c, err := resolve(ctx, prefix)
@@ -250,7 +247,8 @@ func (m Model) pick(ref git.Ref) (Model, tea.Cmd) {
 // stopTyping closes the hash box. A lookup still running is dropped when it
 // arrives.
 func (m Model) stopTyping() Model {
-	m.typing, m.resolving, m.hashErr, m.lookup = false, false, nil, 0
+	m.lookup.Stop()
+	m.typing, m.hashErr = false, nil
 	m.input.Blur()
 	return m
 }
@@ -392,7 +390,7 @@ func (m Model) renderRow(r row, names int) string {
 func (m Model) hashLines() []string {
 	lines := []string{m.styles.Header.Render("Commit"), m.input.View()}
 	switch {
-	case m.resolving:
+	case m.lookup.Running():
 		lines = append(lines, m.styles.Note.Render("resolving…"))
 	case m.hashErr != nil:
 		lines = append(lines, m.styles.Note.Render(hashErrText(m.hashErr)))

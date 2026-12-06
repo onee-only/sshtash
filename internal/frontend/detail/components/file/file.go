@@ -40,8 +40,8 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/pane"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/frontend/utils/highlight"
-	"github.com/onee-only/sshtash/internal/frontend/utils/job"
 	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/plugin/tui/job"
 )
 
 // Reader is the part of a repository the view reads; *git.Repository

@@ -20,6 +20,7 @@ import (
 	"github.com/onee-only/sshtash/plugin/remote"
 	"github.com/onee-only/sshtash/plugin/text"
 	"github.com/onee-only/sshtash/plugin/tui"
+	tuijob "github.com/onee-only/sshtash/plugin/tui/job"
 )
 
 // The filters of a list.
@@ -53,8 +54,11 @@ type tab struct {
 	kind          api.Kind
 	width, height int
 
-	seq  int // of the list asked for last
-	note string
+	// list is the list asked for last, and listCtx what it, and its
+	// next pages, are read in.
+	list    tuijob.Job
+	listCtx context.Context
+	note    string
 
 	listed  bool
 	listErr error
@@ -72,8 +76,11 @@ type tab struct {
 
 // thread is a thread opened.
 type thread struct {
-	num     int
-	seq     int
+	num int
+	// load is the thread read last, and ctx what it, and its next pages,
+	// are read in.
+	load    tuijob.Job
+	ctx     context.Context
 	loading bool
 	err     error
 	t       *api.Thread
@@ -116,22 +123,25 @@ type (
 	// listedMsg is the list read from its top, or, numbered below
 	// before, its next page.
 	listedMsg struct {
-		seq, before int
-		page        api.Threads
-		err         error
+		id     uint64
+		before int
+		page   api.Threads
+		err    error
 	}
 	threadMsg struct {
-		seq, num int
-		t        *api.Thread
-		err      error
+		id  uint64
+		num int
+		t   *api.Thread
+		err error
 	}
 	// moreMsg is the open thread's next page, of the messages after the
 	// one after.
 	moreMsg struct {
-		seq, num int
-		after    string
-		page     *api.Thread
-		err      error
+		id    uint64
+		num   int
+		after string
+		page  *api.Thread
+		err   error
 	}
 	// wholeMsg is a message of the open thread, its text whole.
 	wholeMsg struct {
@@ -166,7 +176,7 @@ func (v Tab) Goto(it pluginapi.Item) (tui.Tab, tea.Cmd, bool) {
 	t := v.t
 	return v, func() tea.Msg {
 		var th api.Thread
-		err := t.ask(t.m.client, api.PathThread, url.Values{"num": {strconv.Itoa(it.Num)}}, &th)
+		err := t.ask(t.ctx, t.m.client, api.PathThread, url.Values{"num": {strconv.Itoa(it.Num)}}, &th)
 		return gotoMsg{it: it, t: &th, err: err}
 	}, true
 }
@@ -187,8 +197,8 @@ func (t *tab) went(msg gotoMsg) tea.Cmd {
 	}
 	num := msg.it.Num
 	t.open = &thread{num: num, series: map[int]*series{}}
-	t.open.seq++
-	cmd := t.threadLoaded(threadMsg{seq: t.open.seq, num: num, t: msg.t})
+	t.open.load, t.open.ctx = tuijob.Start(t.ctx)
+	cmd := t.threadLoaded(threadMsg{id: t.open.load.ID(), num: num, t: msg.t})
 	if msg.it.Patch {
 		if t.kind == api.Patch {
 			t.open.raw = true
@@ -256,7 +266,7 @@ func (t *tab) update(msg tea.Msg) tea.Cmd {
 		}
 		return tea.Batch(cmds...)
 	case listedMsg:
-		if msg.seq != t.seq {
+		if !t.list.Is(msg.id) {
 			break
 		}
 		switch {
@@ -323,12 +333,12 @@ func (t *tab) update(msg tea.Msg) tea.Cmd {
 
 // ask asks the daemon, through c, of the tab's repository and as its
 // viewer, out decoded from its answer.
-func (t *tab) ask(c *remote.Client, path string, q url.Values, out any) error {
+func (t *tab) ask(ctx context.Context, c *remote.Client, path string, q url.Values, out any) error {
 	q.Set("repo", t.repo.Path)
 	if t.admin {
 		q.Set("admin", "1")
 	}
-	return c.JSON(t.ctx, http.MethodGet, path+"?"+q.Encode(), nil, out)
+	return c.JSON(ctx, http.MethodGet, path+"?"+q.Encode(), nil, out)
 }
 
 // pageSize is how many threads the list reads at once: a variable, for
@@ -338,7 +348,8 @@ var pageSize = 100
 // load reads the list again from its top: as many pages as it has read,
 // to keep its place.
 func (t *tab) load() tea.Cmd {
-	t.seq++
+	t.list.Stop()
+	t.list, t.listCtx = tuijob.Start(t.ctx)
 	t.paging = false
 	return t.read(0, max((len(t.items)+pageSize-1)/pageSize, 1)*pageSize)
 }
@@ -376,11 +387,11 @@ func (t *tab) read(before, limit int) tea.Cmd {
 	if before > 0 {
 		q.Set("before", strconv.Itoa(before))
 	}
-	seq := t.seq
+	ctx, id := t.listCtx, t.list.ID()
 	return func() tea.Msg {
 		var page api.Threads
-		err := t.ask(t.m.client, api.PathThreads, q, &page)
-		return listedMsg{seq: seq, before: before, page: page, err: err}
+		err := t.ask(ctx, t.m.client, api.PathThreads, q, &page)
+		return listedMsg{id: id, before: before, page: page, err: err}
 	}
 }
 
@@ -424,25 +435,26 @@ func (t *tab) listKey(msg tea.KeyPressMsg) tea.Cmd {
 // otherwise as many of its messages are read again as were.
 func (t *tab) loadThread(fresh bool) tea.Cmd {
 	o := t.open
-	o.seq++
+	o.load.Stop()
+	o.load, o.ctx = tuijob.Start(t.ctx)
 	o.loading, o.paging = fresh, false
-	seq, num, want := o.seq, o.num, 0
+	ctx, id, num, want := o.ctx, o.load.ID(), o.num, 0
 	if !fresh && o.t != nil {
 		want = len(o.t.Messages)
 	}
 	return func() tea.Msg {
-		th, err := t.readThread(num, want)
-		return threadMsg{seq: seq, num: num, t: th, err: err}
+		th, err := t.readThread(ctx, num, want)
+		return threadMsg{id: id, num: num, t: th, err: err}
 	}
 }
 
 // readThread reads the thread num, page by page until it has want
 // messages or there are no more.
-func (t *tab) readThread(num, want int) (*api.Thread, error) {
+func (t *tab) readThread(ctx context.Context, num, want int) (*api.Thread, error) {
 	var out *api.Thread
 	after := ""
 	for {
-		page, err := t.readPage(num, after)
+		page, err := t.readPage(ctx, num, after)
 		if err != nil {
 			return nil, err
 		}
@@ -460,13 +472,13 @@ func (t *tab) readThread(num, want int) (*api.Thread, error) {
 
 // readPage reads a page of the thread num: its messages after the one
 // after, or from its first.
-func (t *tab) readPage(num int, after string) (*api.Thread, error) {
+func (t *tab) readPage(ctx context.Context, num int, after string) (*api.Thread, error) {
 	q := url.Values{"num": {strconv.Itoa(num)}}
 	if after != "" {
 		q.Set("after", after)
 	}
 	var th api.Thread
-	if err := t.ask(t.m.client, api.PathThread, q, &th); err != nil {
+	if err := t.ask(ctx, t.m.client, api.PathThread, q, &th); err != nil {
 		return nil, err
 	}
 	return &th, nil
@@ -479,10 +491,10 @@ func (t *tab) readMoreMessages() tea.Cmd {
 		return nil
 	}
 	o.paging = true
-	seq, num, after := o.seq, o.num, o.t.Messages[len(o.t.Messages)-1].ID
+	ctx, id, num, after := o.ctx, o.load.ID(), o.num, o.t.Messages[len(o.t.Messages)-1].ID
 	return func() tea.Msg {
-		page, err := t.readPage(num, after)
-		return moreMsg{seq: seq, num: num, after: after, page: page, err: err}
+		page, err := t.readPage(ctx, num, after)
+		return moreMsg{id: id, num: num, after: after, page: page, err: err}
 	}
 }
 
@@ -490,7 +502,7 @@ func (t *tab) readMoreMessages() tea.Cmd {
 // one after its last message.
 func (t *tab) moreLoaded(msg moreMsg) {
 	o := t.open
-	if o == nil || o.num != msg.num || o.seq != msg.seq || o.t == nil {
+	if o == nil || o.num != msg.num || !o.load.Is(msg.id) || o.t == nil {
 		return
 	}
 	o.paging = false
@@ -511,14 +523,14 @@ func (t *tab) readWhole(id string) tea.Cmd {
 	num := t.open.num
 	return func() tea.Msg {
 		var m api.Message
-		err := t.ask(t.m.big, api.PathMessage, url.Values{"num": {strconv.Itoa(num)}, "id": {id}}, &m)
+		err := t.ask(t.ctx, t.m.big, api.PathMessage, url.Values{"num": {strconv.Itoa(num)}, "id": {id}}, &m)
 		return wholeMsg{num: num, id: id, text: m.Text, err: err}
 	}
 }
 
 func (t *tab) threadLoaded(msg threadMsg) tea.Cmd {
 	o := t.open
-	if o == nil || o.num != msg.num || o.seq != msg.seq {
+	if o == nil || o.num != msg.num || !o.load.Is(msg.id) {
 		return nil
 	}
 	fresh := o.t == nil
@@ -565,7 +577,7 @@ func (t *tab) loadSeries() tea.Cmd {
 	num := o.num
 	return func() tea.Msg {
 		var s api.Series
-		err := t.ask(t.m.big, api.PathVersion, url.Values{"num": {strconv.Itoa(num)}, "version": {strconv.Itoa(v.N)}}, &s)
+		err := t.ask(t.ctx, t.m.big, api.PathVersion, url.Values{"num": {strconv.Itoa(num)}, "version": {strconv.Itoa(v.N)}}, &s)
 		if err != nil {
 			return seriesMsg{num: num, n: v.N, s: &series{err: err}}
 		}
@@ -633,6 +645,7 @@ func (t *tab) threadKey(msg tea.KeyPressMsg) tea.Cmd {
 	page := max(t.height-2, 1)
 	switch key {
 	case "esc", "q":
+		t.open.load.Stop()
 		t.open = nil
 		return t.load()
 	case "up", "k":

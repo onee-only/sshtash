@@ -23,6 +23,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/components/repoform"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/metadata"
+	"github.com/onee-only/sshtash/plugin/tui/job"
 )
 
 // Loader returns the repositories to display per the given options (ordering,
@@ -77,14 +78,14 @@ type Model struct {
 	relabeled func(tea.Msg) tea.Cmd // waits for the tags to change; nil if they do not
 	styles    styles
 
-	// ctx is what the loads run in (see WithContext); stopLoad cancels
-	// the latest, as another supersedes it.
-	ctx      context.Context
-	stopLoad context.CancelFunc
+	// ctx is what the loads run in (see WithContext); load is the
+	// latest, stopped as another supersedes it.
+	ctx  context.Context
+	load job.Job
 
 	list    list.Model
 	loading bool
-	loadID  uint64 // the latest load; only its reply is applied
+	listed  uint64 // the load whose listing is shown, to tag again
 	err     error
 
 	sort  sortMode
@@ -206,7 +207,7 @@ func (m Model) retagCmd() tea.Cmd {
 	if m.tagger == nil || m.loading || m.err != nil {
 		return nil // the load under way, if one is, asks
 	}
-	id, tagger, ctx := m.loadID, m.tagger, m.ctx
+	id, tagger, ctx := m.listed, m.tagger, m.ctx
 	repos := make([]metadata.Repo, 0, len(m.list.Items()))
 	for _, it := range m.list.Items() {
 		if it, ok := it.(item); ok {
@@ -219,12 +220,11 @@ func (m Model) retagCmd() tea.Cmd {
 // loadCmd starts a load with the current sort and filter options, off the UI
 // goroutine, superseding any load still running: it is cancelled.
 func (m *Model) loadCmd() tea.Cmd {
-	m.stop()
-	ctx, stop := context.WithCancel(m.ctx)
-	m.stopLoad = stop
-	m.loadID++
+	m.load.Stop()
+	var ctx context.Context
+	m.load, ctx = job.Start(m.ctx)
 	m.loading = true
-	id, loader, tagger, opts := m.loadID, m.loader, m.tagger, m.listOptions()
+	id, loader, tagger, opts := m.load.ID(), m.loader, m.tagger, m.listOptions()
 	return func() tea.Msg {
 		repos, err := loader(ctx, opts)
 		msg := reposLoadedMsg{id: id, repos: repos, err: err}
@@ -232,14 +232,6 @@ func (m *Model) loadCmd() tea.Cmd {
 			msg.tags = tagger(ctx, repos)
 		}
 		return msg
-	}
-}
-
-// stop cancels the latest load, if it is running.
-func (m *Model) stop() {
-	if m.stopLoad != nil {
-		m.stopLoad()
-		m.stopLoad = nil
 	}
 }
 
@@ -330,7 +322,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, tea.Batch(m.relabelCmd(), m.retagCmd())
 
 	case retaggedMsg:
-		if msg.id != m.loadID || m.loading {
+		if msg.id != m.listed || m.loading {
 			return m, nil
 		}
 		items := slices.Clone(m.list.Items())
@@ -343,10 +335,11 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, m.list.SetItems(items)
 
 	case reposLoadedMsg:
-		if msg.id != m.loadID {
+		if !m.load.Is(msg.id) {
 			return m, nil
 		}
-		m.stop() // done: what it holds is let go
+		m.load.Stop() // done: what it holds is let go
+		m.listed = msg.id
 		m.loading = false
 		m.err = msg.err
 		if msg.err == nil {

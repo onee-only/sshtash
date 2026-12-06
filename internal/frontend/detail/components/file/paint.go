@@ -12,7 +12,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/markdown"
-	"github.com/onee-only/sshtash/internal/frontend/utils/job"
+	"github.com/onee-only/sshtash/plugin/tui/job"
 )
 
 // Work starts the background jobs the file as shown is missing (its

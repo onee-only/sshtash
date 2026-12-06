@@ -28,8 +28,8 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/markdown"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
-	"github.com/onee-only/sshtash/internal/frontend/utils/job"
 	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/plugin/tui/job"
 )
 
 // AbsentMsg tells the screen the revision shown has no README.

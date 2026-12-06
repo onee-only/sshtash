@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-// Package job is a view's work in the background: numbered, so that the
-// reply of work stopped, or begun again since, is told from the one asked
-// for last and dropped; and cancelled, if it may be, as it is stopped.
+// Package job is a view's work in the background, sshtash's screens' and a
+// plugin tab's alike: numbered, so that the reply of work stopped, or begun
+// again since, is told from the one asked for last and dropped; and
+// cancelled, if it may be, as it is stopped.
 package job
 
 import (
