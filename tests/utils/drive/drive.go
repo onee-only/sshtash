@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -46,10 +47,10 @@ func Run[M Model[M]](m M, cmd tea.Cmd) M {
 	out := newStream()
 	go func() {
 		defer out.close()
-		exec(cmd, out)
+		exec(cmd, out, true)
 	}()
 	for i := 0; ; i++ {
-		msg, ok := out.at(i)
+		msg, ok := out.at(i, nil)
 		if !ok {
 			return m
 		}
@@ -61,9 +62,10 @@ func Run[M Model[M]](m M, cmd tea.Cmd) M {
 }
 
 // exec runs cmd, and the commands of a batch or sequence it yields, as
-// Bubble Tea does, putting the messages they yield to out, in order. It
-// returns once they all have: a sequence's next command starts only then.
-func exec(cmd tea.Cmd, out *stream) {
+// Bubble Tea does, putting the messages they yield to out: in the order the
+// batch or sequence has them if ordered, else as they come. It returns once
+// they all have: a sequence's next command starts only then.
+func exec(cmd tea.Cmd, out *stream, ordered bool) {
 	msg := run(cmd)
 	cmds, batch, ok := commands(msg)
 	switch {
@@ -71,18 +73,24 @@ func exec(cmd tea.Cmd, out *stream) {
 		if msg != nil {
 			out.put(msg)
 		}
+	case batch && !ordered:
+		var wg sync.WaitGroup
+		for _, c := range cmds {
+			wg.Go(func() { exec(c, out, false) })
+		}
+		wg.Wait()
 	case batch:
 		each := make([]*stream, len(cmds))
 		for i, c := range cmds {
 			each[i] = newStream()
 			go func() {
 				defer each[i].close()
-				exec(c, each[i])
+				exec(c, each[i], true)
 			}()
 		}
 		for _, s := range each {
 			for i := 0; ; i++ {
-				msg, ok := s.at(i)
+				msg, ok := s.at(i, nil)
 				if !ok {
 					break
 				}
@@ -91,7 +99,7 @@ func exec(cmd tea.Cmd, out *stream) {
 		}
 	default:
 		for _, c := range cmds {
-			exec(c, out)
+			exec(c, out, ordered)
 		}
 	}
 }
@@ -99,42 +107,48 @@ func exec(cmd tea.Cmd, out *stream) {
 // stream is the messages commands yield, as they do, until it is closed.
 type stream struct {
 	mu   sync.Mutex
-	more *sync.Cond
+	more chan struct{} // closed by the next put or close
 	msgs []tea.Msg
 	done bool
 }
 
-func newStream() *stream {
-	s := &stream{}
-	s.more = sync.NewCond(&s.mu)
-	return s
-}
+func newStream() *stream { return &stream{more: make(chan struct{})} }
 
 func (s *stream) put(msg tea.Msg) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.msgs = append(s.msgs, msg)
-	s.more.Broadcast()
+	close(s.more)
+	s.more = make(chan struct{})
 }
 
 func (s *stream) close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.done = true
-	s.more.Broadcast()
+	close(s.more)
+	s.more = make(chan struct{})
 }
 
-// at waits for the i-th message; false if the stream closes before it.
-func (s *stream) at(i int) (tea.Msg, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for len(s.msgs) <= i && !s.done {
-		s.more.Wait()
+// at waits for the i-th message; false if the stream closes before it, or
+// stop is.
+func (s *stream) at(i int, stop <-chan time.Time) (tea.Msg, bool) {
+	for {
+		s.mu.Lock()
+		msgs, done, more := s.msgs, s.done, s.more
+		s.mu.Unlock()
+		switch {
+		case i < len(msgs):
+			return msgs[i], true
+		case done:
+			return nil, false
+		}
+		select {
+		case <-more:
+		case <-stop:
+			return nil, false
+		}
 	}
-	if i < len(s.msgs) {
-		return s.msgs[i], true
-	}
-	return nil, false
 }
 
 // panicked is what a command that panicked yields: the panic, to go on in
