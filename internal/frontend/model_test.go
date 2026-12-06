@@ -121,20 +121,12 @@ func TestEscAndQStepBack(t *testing.T) {
 	}
 }
 
-// typeText types text into m, a key per character.
-func typeText(m tea.Model, text string) tea.Model {
-	for _, c := range text {
-		m = drive.Send(m, tea.KeyPressMsg{Code: c, Text: string(c)})
-	}
-	return m
-}
-
 // TestCreateOpensRepository checks that a repository created on the index
 // opens, empty, and is listed on the way back; and that esc and q are typed
 // into the form, not taken as a step back.
 func TestCreateOpensRepository(t *testing.T) {
 	m, _ := openManaged(t)
-	tm := typeText(drive.Press(tea.Model(m), "n"), "fresh-q")
+	tm := drive.Type(drive.Press(tea.Model(m), "n"), "fresh-q")
 	if m = tm.(Model); m.screen != screenIndex || !m.index.Typing() {
 		t.Fatalf("q in the form: screen %d, typing %v", m.screen, m.index.Typing())
 	}
@@ -142,7 +134,7 @@ func TestCreateOpensRepository(t *testing.T) {
 		t.Fatalf("after creating: screen %d, view:\n%s", m.screen, plain(m))
 	}
 	m = drive.Press(tea.Model(m), "q", ":").(Model)
-	m = typeText(m, "fresh").(Model)
+	m = drive.Type(tea.Model(m), "fresh").(Model)
 	if m = drive.Press(tea.Model(m), "enter").(Model); !strings.Contains(plain(m), "fresh-q") {
 		t.Errorf("back on the index the new repository is not listed:\n%s", plain(m))
 	}
@@ -168,7 +160,7 @@ func TestPrivate(t *testing.T) {
 		tm := drive.Run(tea.Model(m), m.Init())
 		tm = drive.Send(tm, tea.WindowSizeMsg{Width: 100, Height: 30})
 		tm = drive.Press(tm, "enter", ":")
-		tm = drive.Press(typeText(tm, "hidden"), "enter")
+		tm = drive.Press(drive.Type(tm, "hidden"), "enter")
 		if got := strings.Contains(plain(tm), "hidden-one"); got != private {
 			t.Errorf("Private %v: listed %v:\n%s", private, got, plain(tm))
 		}
@@ -195,7 +187,7 @@ func TestPrivateSinceListed(t *testing.T) {
 		tm := drive.Run(tea.Model(m), m.Init())
 		tm = drive.Send(tm, tea.WindowSizeMsg{Width: 100, Height: 30})
 		tm = drive.Press(tm, "enter", ":")
-		tm = drive.Press(typeText(tm, "turning"), "enter")
+		tm = drive.Press(drive.Type(tm, "turning"), "enter")
 		if _, err := manage.Update(t.Context(), "turning-private", repos.Change{Name: "turning-private", Private: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -248,7 +240,7 @@ func createAndOpen(t *testing.T, name string) Model {
 // createIn is createAndOpen on m.
 func createIn(t *testing.T, m Model, name string) Model {
 	t.Helper()
-	tm := drive.Press(typeText(drive.Press(tea.Model(m), "n"), name), "enter", "tab")
+	tm := drive.Press(drive.Type(drive.Press(tea.Model(m), "n"), name), "enter", "tab")
 	if m = tm.(Model); m.screen != screenDetail || !strings.Contains(plain(m), "Deleting a repository") {
 		t.Fatalf("screen %d, view:\n%s", m.screen, plain(m))
 	}
@@ -260,12 +252,12 @@ func createIn(t *testing.T, m Model, name string) Model {
 // back.
 func TestRenameFollowsAddress(t *testing.T) {
 	tm := tea.Model(createAndOpen(t, "named"))
-	tm = drive.Press(typeText(drive.Press(tm, "e"), "-2"), "enter")
+	tm = drive.Press(drive.Type(drive.Press(tm, "e"), "-2"), "enter")
 	_, cmd := tm.Update(drive.Key("c"))
 	if cmd == nil || !strings.Contains(fmt.Sprint(cmd()), "ssh://example/named-2.git") {
 		t.Errorf("c after the rename did not copy the new address")
 	}
-	if tm = drive.Press(tm, "q", ":"); !strings.Contains(plain(drive.Press(typeText(tm, "named"), "enter")), "named-2") {
+	if tm = drive.Press(tm, "q", ":"); !strings.Contains(plain(drive.Press(drive.Type(tm, "named"), "enter")), "named-2") {
 		t.Errorf("the renamed repository is not listed:\n%s", plain(tm))
 	}
 }
@@ -274,7 +266,7 @@ func TestRenameFollowsAddress(t *testing.T) {
 // the index, which says so and no longer lists it.
 func TestDeleteReturnsToIndex(t *testing.T) {
 	tm := tea.Model(createAndOpen(t, "doomed"))
-	tm = drive.Press(typeText(drive.Press(tm, "D"), "doomed"), "enter")
+	tm = drive.Press(drive.Type(drive.Press(tm, "D"), "doomed"), "enter")
 	m := tm.(Model)
 	if m.screen != screenIndex || !strings.Contains(plain(m), "Deleted doomed.") {
 		t.Fatalf("screen %d, view:\n%s", m.screen, plain(m))
@@ -299,7 +291,7 @@ func (l leavingStorage) Delete(ctx context.Context, name string) error {
 func TestDeleteStorageLeft(t *testing.T) {
 	m, _ := openManagedWith(t, func(m *repos.Manager) Manager { return leavingStorage{m} })
 	tm := tea.Model(createIn(t, m, "stuck"))
-	tm = drive.Press(typeText(drive.Press(tm, "D"), "stuck"), "enter")
+	tm = drive.Press(drive.Type(drive.Press(tm, "D"), "stuck"), "enter")
 	if m = tm.(Model); m.screen != screenIndex || !strings.Contains(plain(m), "Deleted stuck, but its storage could not be removed.") {
 		t.Errorf("screen %d, view:\n%s", m.screen, plain(m))
 	}

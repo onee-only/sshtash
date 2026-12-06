@@ -203,6 +203,14 @@ func Press[M Model[M]](m M, keys ...string) M {
 	return m
 }
 
+// Type types text, a key press for each character, as Press sends them.
+func Type[M Model[M]](m M, text string) M {
+	for _, c := range text {
+		m = Send(m, tea.KeyPressMsg{Code: c, Text: string(c)})
+	}
+	return m
+}
+
 // Replies runs cmd, and the commands of any batch or sequence it yields,
 // returning the messages they yield in order without delivering them:
 // replies a test holds back, to deliver late with Send.

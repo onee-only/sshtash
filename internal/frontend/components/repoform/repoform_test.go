@@ -44,14 +44,6 @@ func focused(name, desc string) host {
 	return host{m: m}
 }
 
-// typeText types s, a key per character.
-func typeText(h host, s string) host {
-	for _, c := range s {
-		h = drive.Send(h, tea.KeyPressMsg{Code: c, Text: string(c)})
-	}
-	return h
-}
-
 func view(h host) string {
 	lines := strings.Split(ansi.Strip(h.m.View()), "\n")
 	for i, l := range lines {
@@ -64,9 +56,9 @@ func view(h host) string {
 // them, and enter hands them over trimmed, the form waiting meanwhile.
 func TestSubmits(t *testing.T) {
 	h := focused("", "")
-	h = typeText(h, "team-q?")
+	h = drive.Type(h, "team-q?")
 	h = drive.Press(h, "tab")
-	h = typeText(h, "  Quick tool, q to quit  ")
+	h = drive.Type(h, "  Quick tool, q to quit  ")
 	h = drive.Press(h, "enter")
 	// "?" is not a name's character: the form says so instead of saving.
 	if len(h.submit) != 0 || h.m.Saving() || !strings.Contains(view(h), "not '?'") {
@@ -107,7 +99,7 @@ func TestRefused(t *testing.T) {
 	if !h.m.Focused() || h.m.Saving() || !strings.Contains(view(h), "Repository already exists.") {
 		t.Fatalf("refused: focused %v, saving %v, view:\n%s", h.m.Focused(), h.m.Saving(), view(h))
 	}
-	h = drive.Press(typeText(h, "2"), "enter")
+	h = drive.Press(drive.Type(h, "2"), "enter")
 	if len(h.submit) != 2 || h.submit[1].Name != "taken2" || strings.Contains(view(h), "exists") {
 		t.Errorf("submitted %+v, view:\n%s", h.submit, view(h))
 	}
@@ -140,7 +132,7 @@ func TestChecks(t *testing.T) {
 		}
 	}
 	// The name at fault takes the next keys.
-	if h := typeText(drive.Press(drive.Press(focused("", ""), "tab"), "enter"), "z"); !strings.Contains(valueOf(h, "Name"), "z") {
+	if h := drive.Type(drive.Press(drive.Press(focused("", ""), "tab"), "enter"), "z"); !strings.Contains(valueOf(h, "Name"), "z") {
 		t.Errorf("typed outside the name at fault:\n%s", view(h))
 	}
 	if h := drive.Press(focused("  team  ", ""), "enter"); len(h.submit) != 1 || h.submit[0].Name != "team" {
@@ -153,7 +145,7 @@ func TestChecks(t *testing.T) {
 	if len(h.submit) != 1 || len(h.submit[0].Name) != metadata.MaxNameLength || len(h.submit[0].Description) != metadata.MaxDescriptionLength {
 		t.Errorf("submitted %+v, want both cut to their limits", h.submit)
 	}
-	if h := drive.Press(typeText(focused("ok", ""), "a\x01b"), "enter"); len(h.submit) != 1 || h.submit[0].Name != "okab" {
+	if h := drive.Press(drive.Type(focused("ok", ""), "a\x01b"), "enter"); len(h.submit) != 1 || h.submit[0].Name != "okab" {
 		t.Errorf("submitted %+v, want the control character dropped", h.submit)
 	}
 }
@@ -176,7 +168,7 @@ func TestFields(t *testing.T) {
 	for _, c := range []struct {
 		key, field string
 	}{{"tab", "Description"}, {"tab tab", "Name"}, {"shift+tab shift+tab", "Description"}, {"up", "Name"}, {"down", "Description"}} {
-		h = typeText(drive.Press(h, strings.Fields(c.key)...), "x")
+		h = drive.Type(drive.Press(h, strings.Fields(c.key)...), "x")
 		if valueOf(h, c.field) != "x" {
 			t.Fatalf("after %s typed outside %s:\n%s", c.key, c.field, view(h))
 		}
@@ -200,7 +192,7 @@ func TestVisibility(t *testing.T) {
 	if !strings.Contains(hints(h), "space switch") {
 		t.Errorf("hints = %q, want space offered", hints(h))
 	}
-	h = typeText(h, "xq?")
+	h = drive.Type(h, "xq?")
 	if v := view(h); !strings.Contains(v, "● Public") || valueOf(h, "Name") != "name" || strings.Contains(v, "xq") {
 		t.Errorf("keys were typed in the visibility field:\n%s", v)
 	}
@@ -268,7 +260,7 @@ func TestChecksAsTyped(t *testing.T) {
 	if v := view(h); strings.Contains(v, "required") {
 		t.Errorf("a fresh form complains:\n%s", v)
 	}
-	if h = typeText(h, "team-my repo"); !strings.Contains(underName(h), "not ' '") {
+	if h = drive.Type(h, "team-my repo"); !strings.Contains(underName(h), "not ' '") {
 		t.Errorf("under the name %q, view:\n%s", underName(h), view(h))
 	}
 	if len(h.submit) != 0 {
@@ -278,10 +270,10 @@ func TestChecksAsTyped(t *testing.T) {
 	for range len("repo") + 1 {
 		h = drive.Press(h, "backspace")
 	}
-	if h = typeText(h, "-repo"); underName(h) != "" {
+	if h = drive.Type(h, "-repo"); underName(h) != "" {
 		t.Errorf("a valid name: under it %q", underName(h))
 	}
-	if h = typeText(h, ".git"); !strings.Contains(underName(h), ".git") {
+	if h = drive.Type(h, ".git"); !strings.Contains(underName(h), ".git") {
 		t.Errorf("a .git name: under it %q", underName(h))
 	}
 
@@ -289,7 +281,7 @@ func TestChecksAsTyped(t *testing.T) {
 	if underName(h) != "A name is required." {
 		t.Errorf("enter on no name: under it %q", underName(h))
 	}
-	if h = typeText(h, "a"); underName(h) != "" {
+	if h = drive.Type(h, "a"); underName(h) != "" {
 		t.Errorf("typed a name: under it %q", underName(h))
 	}
 
@@ -299,7 +291,7 @@ func TestChecksAsTyped(t *testing.T) {
 	}
 	// Moving to the description, the name's complaint stays, under the
 	// name alone.
-	if h := drive.Press(typeText(focused("", ""), "a b"), "tab"); !strings.Contains(underName(h), "not ' '") || strings.Count(view(h), "not ' '") != 1 {
+	if h := drive.Press(drive.Type(focused("", ""), "a b"), "tab"); !strings.Contains(underName(h), "not ' '") || strings.Count(view(h), "not ' '") != 1 {
 		t.Errorf("in the description: under the name %q, view:\n%s", underName(h), view(h))
 	}
 }
@@ -312,7 +304,7 @@ func TestRefusalsWhere(t *testing.T) {
 	if underName(h) != "Repository already exists." {
 		t.Errorf("under the name %q, view:\n%s", underName(h), view(h))
 	}
-	if h = typeText(h, "2"); valueOf(h, "Name") != "taken2" || underName(h) != "" {
+	if h = drive.Type(h, "2"); valueOf(h, "Name") != "taken2" || underName(h) != "" {
 		t.Errorf("typed: name %q, under it %q; want the cursor back in the name", valueOf(h, "Name"), underName(h))
 	}
 
@@ -336,7 +328,7 @@ func TestDescriptionRefused(t *testing.T) {
 		t.Errorf("the error is not under the description:\n%s", view(h))
 	}
 	// Typed in the description, the cursor is there.
-	if h = typeText(h, "x"); valueOf(h, "Name") != "name" {
+	if h = drive.Type(h, "x"); valueOf(h, "Name") != "name" {
 		t.Errorf("the cursor is not in the description: name %q", valueOf(h, "Name"))
 	}
 

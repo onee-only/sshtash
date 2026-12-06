@@ -51,3 +51,16 @@ func GitEnv() []string {
 	}
 	return out
 }
+
+// Must is v, to be taken by a test, failing it if err is not nil:
+//
+//	repo := require.Must(svc.Get(ctx, "proj"))(t)
+func Must[T any](v T, err error) func(testing.TB) T {
+	return func(t testing.TB) T {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+}

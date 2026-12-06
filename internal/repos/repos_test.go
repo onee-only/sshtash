@@ -21,6 +21,7 @@ import (
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
+	"github.com/onee-only/sshtash/tests/utils/require"
 )
 
 // setup is a Manager over a fresh bbolt catalog and an in-memory filesystem.
@@ -34,17 +35,6 @@ func setup(t *testing.T) (*repos.Manager, *metadata.Service, billy.Filesystem) {
 	svc := metadata.NewService(store)
 	fs := memfs.New()
 	return repos.New(svc, git.NewPool(fs, 0)), svc, fs
-}
-
-// must is v, to be taken by a test, failing it if err is not nil.
-func must[T any](v T, err error) func(testing.TB) T {
-	return func(t testing.TB) T {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return v
-	}
 }
 
 // exists reports whether anything is at rel in fs.
@@ -290,14 +280,14 @@ func TestDeleteForgets(t *testing.T) {
 	if repo, err := m.Create(t.Context(), repos.Change{Name: "gone"}); err != nil || repo.Path != "same.git" {
 		t.Fatalf("Create(gone) = %+v, %v", repo, err)
 	}
-	old := must(pool.Open("same.git"))(t)
+	old := require.Must(pool.Open("same.git"))(t)
 	if err := m.Delete(t.Context(), "gone"); err != nil {
 		t.Fatal(err)
 	}
 	if repo, err := m.Create(t.Context(), repos.Change{Name: "new"}); err != nil || repo.Path != "same.git" {
 		t.Fatalf("Create(new) = %+v, %v; want it at same.git", repo, err)
 	}
-	if must(pool.Open("same.git"))(t) == old {
+	if require.Must(pool.Open("same.git"))(t) == old {
 		t.Error("the new repository is opened through the deleted one's handle")
 	}
 }

@@ -24,6 +24,7 @@ import (
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 	"github.com/onee-only/sshtash/tests/utils/gitserver"
 	plugin_util "github.com/onee-only/sshtash/tests/utils/plugin"
+	"github.com/onee-only/sshtash/tests/utils/require"
 )
 
 // remote is a repository served over https, at URL, asking for u and p
@@ -53,7 +54,7 @@ func serve(t *testing.T, fixture func(billy.Filesystem, string) *git_util.Builde
 // refs is the branches and tags at the remote, as host lists them.
 func (r *remote) refs(t *testing.T, host api.Host) map[string]string {
 	t.Helper()
-	listed, err := host.LsRemote(t.Context(), api.Remote{URL: r.URL, CABundle: must(os.ReadFile(r.CA))(t), Auth: r.auth})
+	listed, err := host.LsRemote(t.Context(), api.Remote{URL: r.URL, CABundle: require.Must(os.ReadFile(r.CA))(t), Auth: r.auth})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,17 +88,6 @@ func local(t *testing.T, host api.Host, id api.RepoID) map[string]string {
 		}
 	}
 	return refs
-}
-
-// must is v, to be taken by a test, failing it if err is not nil.
-func must[T any](v T, err error) func(testing.TB) T {
-	return func(t testing.TB) T {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return v
-	}
 }
 
 // adminTab is the one tab the admin is shown of the repository name.
@@ -168,10 +158,10 @@ func TestPull(t *testing.T) {
 	if got, want := local(t, host, repo.Path), up.refs(t, host); len(want) == 0 || !same(got, want) {
 		t.Errorf("fetched %v, want %v", got, want)
 	}
-	if head, err := must(host.Open(t.Context(), repo.Path))(t).HeadRef(t.Context()); err != nil || head.Name != "feature/widget" {
+	if head, err := require.Must(host.Open(t.Context(), repo.Path))(t).HeadRef(t.Context()); err != nil || head.Name != "feature/widget" {
 		t.Errorf("HEAD %+v, %v: not the remote's", head, err)
 	}
-	st := must(m.store.state(job{id: repo.Path}))(t)
+	st := require.Must(m.store.state(job{id: repo.Path}))(t)
 	if st.failing() || st.LastOK.IsZero() || st.NextTry.Before(st.LastOK.Add(59*time.Minute)) {
 		t.Errorf("state %+v", st)
 	}
@@ -209,7 +199,7 @@ func TestPullInterval(t *testing.T) {
 	}
 	m.syncNow(job{id: repo.Path})
 	settle(t, h, m)
-	st := must(m.store.state(job{id: repo.Path}))(t)
+	st := require.Must(m.store.state(job{id: repo.Path}))(t)
 	if st.failing() || st.NextTry.Before(st.LastOK.Add(23*time.Hour)) {
 		t.Errorf("state %+v: next try is not a day off", st)
 	}
@@ -249,7 +239,7 @@ func TestPush(t *testing.T) {
 	if got, want := up.refs(t, host), local(t, host, repo.Path); !same(got, want) {
 		t.Errorf("remote %v, want %v", got, want)
 	}
-	st := must(m.store.state(job{id: repo.Path, push: p.ID}))(t)
+	st := require.Must(m.store.state(job{id: repo.Path, push: p.ID}))(t)
 	if st.failing() || st.Pushed == "" {
 		t.Errorf("state %+v", st)
 	}
@@ -260,16 +250,16 @@ func TestPush(t *testing.T) {
 		t.Error("pushed again what was pushed")
 	}
 
-	bad := must(m.store.addPush(repo.Path, Push{URL: strings.Replace(up.URL, "127.0.0.1", "localhost", 1), Credential: "tok"}, time.Now()))(t)
+	bad := require.Must(m.store.addPush(repo.Path, Push{URL: strings.Replace(up.URL, "127.0.0.1", "localhost", 1), Credential: "tok"}, time.Now()))(t)
 	h.Changed("proj")
 	settle(t, h, m)
-	if st := must(m.store.state(job{id: repo.Path, push: bad.ID}))(t); !strings.Contains(st.Err, "not offered to localhost") || st.NextTry.IsZero() {
+	if st := require.Must(m.store.state(job{id: repo.Path, push: bad.ID}))(t); !strings.Contains(st.Err, "not offered to localhost") || st.NextTry.IsZero() {
 		t.Errorf("a credential not offered: %+v", st)
 	}
 
 	h.RemoveRepo("proj")
 	settle(t, h, m)
-	if ms := must(m.store.mirrors(repo.Path))(t); len(ms.Pushes) != 0 || len(ms.States) != 0 {
+	if ms := require.Must(m.store.mirrors(repo.Path))(t); len(ms.Pushes) != 0 || len(ms.States) != 0 {
 		t.Errorf("a deleted repository's mirrors are kept: %+v", ms)
 	}
 }
@@ -280,7 +270,7 @@ func TestTrust(t *testing.T) {
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", plugin_util.Linear)
 	m, _ := started(t, h, nil)
-	p := must(m.store.addPush(repo.Path, Push{URL: "ssh://git@host.example/x.git"}, time.Now()))(t)
+	p := require.Must(m.store.addPush(repo.Path, Push{URL: "ssh://git@host.example/x.git"}, time.Now()))(t)
 	j := job{id: repo.Path, push: p.ID}
 	if err := m.store.setState(j, State{Err: "unknown", Unknown: "host.example"}); err != nil {
 		t.Fatal(err)
@@ -310,7 +300,7 @@ func TestTrust(t *testing.T) {
 	if raw, err := os.ReadFile(string(m.conf.KnownHosts)); err != nil || string(raw) != "host.example ssh-ed25519 AAAA\n" {
 		t.Errorf("known_hosts %q, %v", raw, err)
 	}
-	if pending := must(m.store.pending())(t); len(pending) != 0 {
+	if pending := require.Must(m.store.pending())(t); len(pending) != 0 {
 		t.Errorf("still pending: %v", pending)
 	}
 	if err := m.trust(repo.Path, "host.example", "SHA256:x"); err == nil {
@@ -381,7 +371,7 @@ func TestTabAddPush(t *testing.T) {
 	if tab.Typing() {
 		t.Fatalf("not saved:\n%s", tab.View())
 	}
-	ms := must(m.store.mirrors(repo.Path))(t)
+	ms := require.Must(m.store.mirrors(repo.Path))(t)
 	if len(ms.Pushes) != 1 || ms.Pushes[0].URL != up.URL || ms.Pushes[0].Credential != "tok" || ms.Pushes[0].Keep {
 		t.Errorf("saved %+v", ms.Pushes)
 	}
@@ -391,11 +381,11 @@ func TestTabAddPush(t *testing.T) {
 
 	// Removed, once confirmed.
 	tab = drive.Press(tab, "down", "x", "n")
-	if len(must(m.store.mirrors(repo.Path))(t).Pushes) != 1 {
+	if len(require.Must(m.store.mirrors(repo.Path))(t).Pushes) != 1 {
 		t.Error("removed without y")
 	}
 	drive.Press(tab, "x", "y")
-	if len(must(m.store.mirrors(repo.Path))(t).Pushes) != 0 {
+	if len(require.Must(m.store.mirrors(repo.Path))(t).Pushes) != 0 {
 		t.Error("not removed")
 	}
 }
@@ -420,7 +410,7 @@ func TestTabPullConfirm(t *testing.T) {
 		t.Fatalf("no confirmation asked:\n%s", tab.View())
 	}
 	tab = drive.Press(tab, "enter", "x", "enter")
-	if must(m.store.mirrors(repo.Path))(t).Pull != nil {
+	if require.Must(m.store.mirrors(repo.Path))(t).Pull != nil {
 		t.Fatal("saved without the name")
 	}
 	if labels := h.Labels("proj", api.Viewer{}); len(labels) != 0 {
@@ -431,7 +421,7 @@ func TestTabPullConfirm(t *testing.T) {
 	if !h.Relabeled(func() { tab, _ = tab.Update(drive.Key("enter")) }) {
 		t.Error("the screens are not told to relabel")
 	}
-	if ms := must(m.store.mirrors(repo.Path))(t); ms.Pull == nil || ms.Pull.URL != up.URL || tab.Typing() {
+	if ms := require.Must(m.store.mirrors(repo.Path))(t); ms.Pull == nil || ms.Pull.URL != up.URL || tab.Typing() {
 		t.Fatalf("not saved: %+v\n%s", ms.Pull, tab.View())
 	}
 	if tabs := h.Tabs("proj", api.Viewer{}); len(tabs) != 0 {
@@ -506,15 +496,15 @@ func TestSSH(t *testing.T) {
 	up := gitserver.New(t, nil)
 	addr := up.SSH(t, pub)
 
-	p := must(m.store.addPush(repo.Path, Push{URL: "ssh://git@" + addr + gitserver.Path, Credential: "deploy"}, time.Now()))(t)
+	p := require.Must(m.store.addPush(repo.Path, Push{URL: "ssh://git@" + addr + gitserver.Path, Credential: "deploy"}, time.Now()))(t)
 	j := job{id: repo.Path, push: p.ID}
 	m.syncNow(j)
 	settle(t, h, m)
-	st := must(m.store.state(j))(t)
+	st := require.Must(m.store.state(j))(t)
 	if st.Unknown == "" || !strings.Contains(st.Err, "unknown host") {
 		t.Fatalf("an unknown host: %+v", st)
 	}
-	pending := must(m.store.pending())(t)
+	pending := require.Must(m.store.pending())(t)
 	if len(pending) != 1 || pending[0].Host != st.Unknown || !strings.HasPrefix(pending[0].Fingerprint, "SHA256:") {
 		t.Fatalf("pending %+v", pending)
 	}
@@ -523,12 +513,12 @@ func TestSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	settle(t, h, m)
-	if st := must(m.store.state(j))(t); st.failing() {
+	if st := require.Must(m.store.state(j))(t); st.failing() {
 		t.Fatalf("trusted, still: %+v", st)
 	}
 	rem := api.Remote{URL: "ssh://git@" + addr + gitserver.Path}
-	raw := must(os.ReadFile(key))(t)
-	rem.Auth = must(api.SSHKey(raw, string(m.conf.KnownHosts)))(t)
+	raw := require.Must(os.ReadFile(key))(t)
+	rem.Auth = require.Must(api.SSHKey(raw, string(m.conf.KnownHosts)))(t)
 	listed, err := host.LsRemote(t.Context(), rem)
 	if err != nil {
 		t.Fatal(err)
@@ -557,7 +547,7 @@ func TestTabRefusesUnanswered(t *testing.T) {
 		tab := drive.Press(adminTab(t, h, "proj").SetSize(100, 30), key)
 		tab = drive.Send(tab, tea.PasteMsg{Content: up.URL})
 		tab = drive.Press(tab, "enter", "enter", "enter")
-		if ms := must(m.store.mirrors(repo.Path))(t); ms.Pull != nil || len(ms.Pushes) != 0 {
+		if ms := require.Must(m.store.mirrors(repo.Path))(t); ms.Pull != nil || len(ms.Pushes) != 0 {
 			t.Fatalf("%s: saved a mirror of a remote that did not answer: %+v", key, ms)
 		}
 		if v := ansi.Strip(tab.View()); !strings.Contains(v, "did not answer") || !strings.Contains(v, "is not saved") {
@@ -592,7 +582,7 @@ func TestTabPullTrustsHost(t *testing.T) {
 	tab := drive.Press(adminTab(t, h, "proj").SetSize(100, 30), "m")
 	tab = drive.Send(tab, tea.PasteMsg{Content: "ssh://git@" + addr + gitserver.Path})
 	tab = drive.Press(tab, "enter", "enter")
-	if must(m.store.mirrors(repo.Path))(t).Pull != nil {
+	if require.Must(m.store.mirrors(repo.Path))(t).Pull != nil {
 		t.Fatal("made a mirror of a host not known")
 	}
 	if v := ansi.Strip(tab.View()); !strings.Contains(v, "unknown host") || !strings.Contains(v, "ctrl+t") {
@@ -603,7 +593,7 @@ func TestTabPullTrustsHost(t *testing.T) {
 		t.Fatalf("not checked again once trusted:\n%s", v)
 	}
 	tab = drive.Press(tab, "enter")
-	if p := must(m.store.mirrors(repo.Path))(t).Pull; p == nil || p.Credential != "deploy" {
+	if p := require.Must(m.store.mirrors(repo.Path))(t).Pull; p == nil || p.Credential != "deploy" {
 		t.Fatalf("not saved: %+v\n%s", p, tab.View())
 	}
 }
@@ -626,7 +616,7 @@ func TestTabPullInterval(t *testing.T) {
 		t.Fatalf("the interval is not shown as 3 days:\n%s", v)
 	}
 	tab = drive.Press(tab, "enter", "enter")
-	if p := must(m.store.mirrors(repo.Path))(t).Pull; p == nil || time.Duration(p.Interval) != 72*time.Hour {
+	if p := require.Must(m.store.mirrors(repo.Path))(t).Pull; p == nil || time.Duration(p.Interval) != 72*time.Hour {
 		t.Fatalf("saved interval %+v, want 3 days:\n%s", p, ansi.Strip(tab.View()))
 	}
 
@@ -687,10 +677,10 @@ func TestRemovePull(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Both are there before the removal.
-	if ms := must(m.store.mirrors(repo.Path))(t); ms.Pull == nil {
+	if ms := require.Must(m.store.mirrors(repo.Path))(t); ms.Pull == nil {
 		t.Fatal("the pull is not set")
 	}
-	if st := must(m.store.state(j))(t); st.Err != "boom" {
+	if st := require.Must(m.store.state(j))(t); st.Err != "boom" {
 		t.Fatalf("the state is not set: %+v", st)
 	}
 
@@ -752,7 +742,7 @@ func TestTabOnScreen(t *testing.T) {
 		ms, err := m.store.mirrors(repo.Path)
 		return err == nil && len(ms.Pushes) == 1 && strings.Contains(plain(), up.URL) && !strings.Contains(plain(), "‹ tok ›")
 	})
-	if ms := must(m.store.mirrors(repo.Path))(t); ms.Pushes[0].URL != up.URL {
+	if ms := require.Must(m.store.mirrors(repo.Path))(t); ms.Pushes[0].URL != up.URL {
 		t.Errorf("saved %+v", ms.Pushes)
 	}
 }

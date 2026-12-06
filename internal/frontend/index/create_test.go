@@ -63,13 +63,6 @@ func newScreen(c *catalog) screen {
 	return drive.Run(screen{m: m}, m.Init())
 }
 
-func typeText(s screen, text string) screen {
-	for _, c := range text {
-		s = drive.Send(s, tea.KeyPressMsg{Code: c, Text: string(c)})
-	}
-	return s
-}
-
 func plain(s screen) string { return ansi.Strip(s.m.View()) }
 
 // TestCreate checks that n shows the form, which takes every key, and that
@@ -83,9 +76,9 @@ func TestCreate(t *testing.T) {
 	if !strings.Contains(lastLine(s), "enter create") {
 		t.Errorf("hints = %q, want the form's", lastLine(s))
 	}
-	s = typeText(s, "team-q")
+	s = drive.Type(s, "team-q")
 	s = drive.Press(s, "tab")
-	s = typeText(s, "o r q ?")
+	s = drive.Type(s, "o r q ?")
 	s = drive.Press(s, "tab", "space", "enter")
 
 	if len(c.created) != 1 || c.created[0].Name != "team-q" || c.created[0].Description != "o r q ?" || !c.created[0].Private {
@@ -103,7 +96,7 @@ func TestCreate(t *testing.T) {
 // why, and that esc leaves it with nothing created.
 func TestCreateRefused(t *testing.T) {
 	c := &catalog{refuse: metadata.ErrExists}
-	s := drive.Press(typeText(drive.Press(newScreen(c), "n"), "taken"), "enter")
+	s := drive.Press(drive.Type(drive.Press(newScreen(c), "n"), "taken"), "enter")
 	if !s.m.Typing() || !strings.Contains(plain(s), "Repository already exists.") || len(s.opened) != 0 {
 		t.Fatalf("refused: typing %v, opened %+v, view:\n%s", s.m.Typing(), s.opened, plain(s))
 	}

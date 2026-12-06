@@ -4,6 +4,7 @@
 package require_test
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -30,5 +31,25 @@ func TestGitEnv(t *testing.T) {
 	}
 	if !slices.Contains(env, "SSHTASH_TEST_KEPT=1") {
 		t.Error("another variable dropped")
+	}
+}
+
+// fatal is a testing.TB that keeps whether it was failed.
+type fatal struct {
+	testing.TB
+	failed bool
+}
+
+func (f *fatal) Helper()      {}
+func (f *fatal) Fatal(...any) { f.failed = true }
+
+func TestMust(t *testing.T) {
+	if got := require.Must(7, nil)(t); got != 7 {
+		t.Errorf("Must = %d, want 7", got)
+	}
+	f := &fatal{TB: t}
+	require.Must(0, errors.New("x"))(f)
+	if !f.failed {
+		t.Error("Must of an error did not fail the test")
 	}
 }

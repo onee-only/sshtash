@@ -69,13 +69,6 @@ func newHost(t *testing.T, e manage.Editor) host {
 	return host{m: manage.New(t.Context(), manage.Styles{}, e, repo).SetSize(100, 1<<20)}
 }
 
-func typeText(h host, s string) host {
-	for _, c := range s {
-		h = drive.Send(h, tea.KeyPressMsg{Code: c, Text: string(c)})
-	}
-	return h
-}
-
 func view(h host) string { return ansi.Strip(h.m.View()) }
 
 func hints(h host) string {
@@ -126,9 +119,9 @@ func TestEdits(t *testing.T) {
 	if !h.m.Typing() || !strings.Contains(hints(h), "enter save") || !strings.Contains(view(h), "team-project") {
 		t.Fatalf("e: typing %v, hints %q, view:\n%s", h.m.Typing(), hints(h), view(h))
 	}
-	h = typeText(clear(h), "renamed-q")
+	h = drive.Type(clear(h), "renamed-q")
 	h = drive.Press(h, "tab")
-	h = typeText(clear(h), "New D e")
+	h = drive.Type(clear(h), "New D e")
 	h = drive.Press(h, "enter")
 	if len(e.updates) != 1 || e.updates[0] != "team-project → renamed-q: New D e" {
 		t.Fatalf("updates %q", e.updates)
@@ -175,11 +168,11 @@ func TestDeletes(t *testing.T) {
 	if !h.m.Typing() || !strings.Contains(view(h), "Type team-project to delete it") || hints(h) != "enter delete, esc cancel" {
 		t.Fatalf("D: typing %v, hints %q, view:\n%s", h.m.Typing(), hints(h), view(h))
 	}
-	h = drive.Press(typeText(h, "team-projec"), "enter")
+	h = drive.Press(drive.Type(h, "team-projec"), "enter")
 	if len(e.deletes) != 0 || !strings.Contains(view(h), "Type the repository's name, team-project, to delete it.") {
 		t.Fatalf("a wrong name: deletes %q, view:\n%s", e.deletes, view(h))
 	}
-	h = drive.Press(typeText(h, "t"), "enter")
+	h = drive.Press(drive.Type(h, "t"), "enter")
 	if len(e.deletes) != 1 || e.deletes[0] != "team-project" || len(h.deleted) != 1 || h.deleted[0].Err != nil || h.deleted[0].Repo.Name != "team-project" {
 		t.Fatalf("deletes %q, deleted %+v", e.deletes, h.deleted)
 	}
@@ -209,7 +202,7 @@ func TestPastes(t *testing.T) {
 // deleted, the screen told why.
 func TestDeleteStorageLeft(t *testing.T) {
 	e := &editor{err: errors.Join(repos.ErrStorageLeft, errors.New("disk"))}
-	h := drive.Press(typeText(drive.Press(newHost(t, e), "D"), "team-project"), "enter")
+	h := drive.Press(drive.Type(drive.Press(newHost(t, e), "D"), "team-project"), "enter")
 	if len(h.deleted) != 1 || !errors.Is(h.deleted[0].Err, repos.ErrStorageLeft) {
 		t.Errorf("deleted %+v", h.deleted)
 	}
@@ -219,7 +212,7 @@ func TestDeleteStorageLeft(t *testing.T) {
 // cancelled; and that a fresh confirmation starts empty.
 func TestDeleteRefused(t *testing.T) {
 	e := &editor{err: metadata.ErrNotFound}
-	h := drive.Press(typeText(drive.Press(newHost(t, e), "D"), "team-project"), "enter")
+	h := drive.Press(drive.Type(drive.Press(newHost(t, e), "D"), "team-project"), "enter")
 	if len(h.deleted) != 0 || !h.m.Typing() || !strings.Contains(view(h), "Repository not found.") {
 		t.Fatalf("deleted %+v, typing %v, view:\n%s", h.deleted, h.m.Typing(), view(h))
 	}
@@ -232,7 +225,7 @@ func TestDeleteRefused(t *testing.T) {
 	if h = drive.Press(h, "D"); strings.Contains(view(h), "not found") || strings.Contains(view(h), "team-projectteam") {
 		t.Errorf("D again:\n%s\nwant an empty confirmation", view(h))
 	}
-	if h = drive.Press(typeText(h, "team-project"), "enter"); len(e.deletes) != 3 {
+	if h = drive.Press(drive.Type(h, "team-project"), "enter"); len(e.deletes) != 3 {
 		t.Errorf("deletes %q, want the confirmation to have started empty", e.deletes)
 	}
 }
@@ -242,7 +235,7 @@ func TestDeleteRefused(t *testing.T) {
 func TestBusy(t *testing.T) {
 	e := &editor{}
 	h := drive.Press(newHost(t, e), "D")
-	h = typeText(h, "team-project")
+	h = drive.Type(h, "team-project")
 	h, cmd := h.Update(drive.Key("enter"))
 	if !strings.Contains(view(h), "Deleting…") || hints(h) != "" {
 		t.Fatalf("under way: hints %q, view:\n%s", hints(h), view(h))
@@ -255,7 +248,7 @@ func TestBusy(t *testing.T) {
 		t.Errorf("enter while deleting: deletes %q", e.deletes)
 	}
 	// A tab on another repository drops the answer.
-	elsewhere := typeText(drive.Press(host{m: manage.New(t.Context(), manage.Styles{}, e, metadata.Repo{Name: "other"})}, "D"), "other")
+	elsewhere := drive.Type(drive.Press(host{m: manage.New(t.Context(), manage.Styles{}, e, metadata.Repo{Name: "other"})}, "D"), "other")
 	elsewhere, _ = elsewhere.Update(drive.Key("enter")) // under way, its own answer not delivered
 	for _, r := range replies {
 		elsewhere = drive.Send(elsewhere, r)
