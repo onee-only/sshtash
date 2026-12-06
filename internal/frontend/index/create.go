@@ -4,6 +4,8 @@
 package index
 
 import (
+	"context"
+
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/components/repoform"
@@ -12,9 +14,10 @@ import (
 )
 
 // Creator creates an empty repository as c says, and returns its catalog
-// entry. It runs inside a tea.Cmd, off the UI goroutine,
-// so it may do blocking I/O. Its error is shown in the form.
-type Creator func(c repos.Change) (metadata.Repo, error)
+// entry. It runs inside a tea.Cmd, off the UI goroutine, in the screen's
+// context (see WithContext), so it may do blocking I/O. Its error is shown
+// in the form.
+type Creator func(ctx context.Context, c repos.Change) (metadata.Repo, error)
 
 // createdMsg is the Creator's answer.
 type createdMsg struct {
@@ -44,10 +47,18 @@ func (m Model) startCreate() (Model, tea.Cmd) {
 func (m Model) updateCreating(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case repoform.SubmitMsg:
-		create := m.create
+		ctx, create := m.ctx, m.create
+		c := repos.Change{
+			Name:        msg.Name,
+			Description: msg.Description,
+			Private:     msg.Private,
+		}
 		return m, func() tea.Msg {
-			repo, err := create(repos.Change{Name: msg.Name, Description: msg.Description, Private: msg.Private})
-			return createdMsg{repo: repo, err: err}
+			repo, err := create(ctx, c)
+			return createdMsg{
+				repo: repo,
+				err:  err,
+			}
 		}
 	case repoform.CancelMsg:
 		m.creating = false

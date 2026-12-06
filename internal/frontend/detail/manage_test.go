@@ -217,7 +217,7 @@ func TestManageFillsScreen(t *testing.T) {
 // TestManageFollowsWidth checks the form widens with the screen.
 func TestManageFollowsWidth(t *testing.T) {
 	m := newModel(t, builder(git_util.FileTree), metadata.Repo{Name: "readme", Path: "repo"}, func(m *Model) {
-		m.SetSize(40, 30)
+		*m = m.SetSize(40, 30)
 		*m = m.WithEditor(&fakeEditor{})
 	})
 	m = drive.Send(m, tea.WindowSizeMsg{Width: 100, Height: 30})

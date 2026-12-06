@@ -67,7 +67,11 @@ func (m *Model) openCmd() tea.Cmd {
 	open, repo := m.open, m.repo
 	return func() tea.Msg {
 		g, err := open(repo)
-		return openedMsg{id: id, git: g, err: err}
+		return openedMsg{
+			id:  id,
+			git: g,
+			err: err,
+		}
 	}
 }
 
@@ -77,7 +81,11 @@ func (m *Model) loadHeadCmd() tea.Cmd {
 	ctx, g := m.ctx, m.git
 	return func() tea.Msg {
 		ref, err := g.HeadRef(ctx)
-		return headLoadedMsg{id: id, ref: ref, err: err}
+		return headLoadedMsg{
+			id:  id,
+			ref: ref,
+			err: err,
+		}
 	}
 }
 
@@ -88,13 +96,24 @@ func (m *Model) loadRefsCmd() tea.Cmd {
 	return func() tea.Msg {
 		branches, err := g.Branches(ctx)
 		if err != nil {
-			return refsLoadedMsg{id: id, err: err}
+			return refsLoadedMsg{
+				id:  id,
+				err: err,
+			}
 		}
 		tags, err := g.Tags(ctx)
 		if err != nil {
-			return refsLoadedMsg{id: id, branches: branches, err: err}
+			return refsLoadedMsg{
+				id:       id,
+				branches: branches,
+				err:      err,
+			}
 		}
-		return refsLoadedMsg{id: id, branches: branches, tags: tags}
+		return refsLoadedMsg{
+			id:       id,
+			branches: branches,
+			tags:     tags,
+		}
 	}
 }
 
@@ -105,6 +124,10 @@ func (m *Model) resolveCmd(full string) tea.Cmd {
 	ctx, g := m.ctx, m.git
 	return func() tea.Msg {
 		c, err := g.Commit(ctx, full)
-		return commitLoadedMsg{id: id, commit: c, err: err}
+		return commitLoadedMsg{
+			id:     id,
+			commit: c,
+			err:    err,
+		}
 	}
 }

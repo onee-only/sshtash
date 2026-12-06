@@ -29,7 +29,7 @@ func (c *catalog) list(context.Context, metadata.ListOptions) ([]metadata.Repo, 
 	return slices.Clone(c.repos), nil
 }
 
-func (c *catalog) create(ch repos.Change) (metadata.Repo, error) {
+func (c *catalog) create(_ context.Context, ch repos.Change) (metadata.Repo, error) {
 	if c.refuse != nil {
 		return metadata.Repo{}, c.refuse
 	}
@@ -59,7 +59,7 @@ func (s screen) Update(msg tea.Msg) (screen, tea.Cmd) {
 // newScreen is a 100×30 index over c, loaded, able to create in it.
 func newScreen(c *catalog) screen {
 	m := New(c.list).WithCreator(c.create)
-	m.SetSize(100, 30)
+	m = m.SetSize(100, 30)
 	return drive.Run(screen{m: m}, m.Init())
 }
 
@@ -114,7 +114,7 @@ func TestCreateRefused(t *testing.T) {
 func TestCreateUnavailable(t *testing.T) {
 	c := &catalog{}
 	m := New(c.list)
-	m.SetSize(100, 30)
+	m = m.SetSize(100, 30)
 	s := drive.Press(drive.Run(screen{m: m}, m.Init()), "?", "n")
 	if s.m.Typing() || strings.Contains(plain(s), "New repository") || strings.Contains(plain(s), "n new") {
 		t.Errorf("typing %v, view:\n%s", s.m.Typing(), plain(s))
@@ -145,7 +145,7 @@ func TestCreateFillsScreen(t *testing.T) {
 	// more rows.
 	for h := 24; h < 30; h++ {
 		s = newScreen(many)
-		s.m.SetSize(100, h)
+		s.m = s.m.SetSize(100, h)
 		s.m = s.m.SetNotice("Deleted x.")
 		if n := len(strings.Split(s.m.View(), "\n")); n != h {
 			t.Errorf("a full list and a notice at height %d: %d lines", h, n)

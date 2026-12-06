@@ -80,7 +80,10 @@ func (m *Model) labelsCmd() tea.Cmd {
 				notes = append(notes, l.Note)
 			}
 		}
-		return labelsMsg{id: id, notes: notes}
+		return labelsMsg{
+			id:    id,
+			notes: notes,
+		}
 	}
 }
 
@@ -114,7 +117,10 @@ func (m Model) WithTabs(newTabs TabMaker, v access.Viewer) Model {
 	})
 	m.plugins = m.plugins[:0:0]
 	for _, t := range tabs {
-		m.plugins = append(m.plugins, pluginTab{id: tabIDs.Add(1), tab: t.SetSize(m.maxWidth(), max(m.contentH, 1))})
+		m.plugins = append(m.plugins, pluginTab{
+			id:  tabIDs.Add(1),
+			tab: t.SetSize(m.maxWidth(), max(m.contentH, 1)),
+		})
 	}
 	return m
 }
@@ -167,6 +173,9 @@ func (m Model) updatePlugin(i int, msg tea.Msg) (Model, tea.Cmd) {
 	p := &m.plugins[i]
 	var cmd tea.Cmd
 	p.tab, cmd = p.tab.Update(msg)
+	if ext.Failed(p.tab) {
+		m = m.gone(i, ext.GotoMsg{}) // it will not answer now
+	}
 	return m, wrapTab(p.id, cmd)
 }
 
@@ -198,14 +207,17 @@ func (m Model) replyToPlugin(msg tabMsg) (Model, tea.Cmd) {
 
 // wrapTab is cmd, a plugin tab's, replying for the tab id alone (tabMsg).
 // Batches and sequences are wrapped within, keeping their kind; the
-// runtime's other messages (a clipboard to set, a window title) are left
-// for it.
+// runtime's other messages (a clipboard to set, the window's size asked
+// for) are left for it.
 func wrapTab(id uint64, cmd tea.Cmd) tea.Cmd {
 	return teacmd.Leaves(cmd, func(c tea.Cmd) tea.Msg {
 		msg := c()
 		if msg == nil || teacmd.Runtime(msg) {
 			return msg
 		}
-		return tabMsg{id: id, msg: msg}
+		return tabMsg{
+			id:  id,
+			msg: msg,
+		}
 	})
 }

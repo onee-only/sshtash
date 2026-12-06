@@ -22,6 +22,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
+	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/storage/metadata"
 )
 
@@ -83,7 +84,10 @@ type Model struct {
 // New returns an empty, unfocused form whose enter does submit ("create",
 // "save").
 func New(styles Styles, submit string) Model {
-	m := Model{styles: styles, submit: submit}
+	m := Model{
+		styles: styles,
+		submit: submit,
+	}
 	for i := range m.inputs {
 		in := textinput.New()
 		in.Prompt = ""
@@ -206,7 +210,7 @@ func (m Model) paste(msg tea.PasteMsg) (Model, tea.Cmd) {
 	if !m.focused || m.saving || m.focus == fieldVisibility {
 		return m, nil
 	}
-	msg.Content = OneLine(msg.Content)
+	msg.Content = widget.OneLine(msg.Content)
 	var cmd tea.Cmd
 	m.inputs[m.focus], cmd = m.inputs[m.focus].Update(msg)
 	switch m.focus {
@@ -216,13 +220,6 @@ func (m Model) paste(msg tea.PasteMsg) (Model, tea.Cmd) {
 		m.descErr = ""
 	}
 	return m, cmd
-}
-
-// OneLine is s, pasted text, on one line: the line breaks at its end gone,
-// and those within it each a space.
-func OneLine(s string) string {
-	s = strings.TrimRight(s, "\r\n")
-	return strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s)
 }
 
 // checkName is what is wrong with the name typed, "" if nothing. An empty
@@ -274,7 +271,13 @@ func (m Model) submitForm() (Model, tea.Cmd) {
 	}
 	m.saving, m.err = true, ""
 	private := m.private
-	return m, func() tea.Msg { return SubmitMsg{Name: name, Description: desc, Private: private} }
+	return m, func() tea.Msg {
+		return SubmitMsg{
+			Name:        name,
+			Description: desc,
+			Private:     private,
+		}
+	}
 }
 
 // message is how err reads in the form: the catalog's reasons without its

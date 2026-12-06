@@ -246,7 +246,7 @@ func (h *Harness) Screen(name string, v access.Viewer, w, height int) *Screen {
 	m := detail.New(ctx, repo, open, "ssh://example/"+repo.Path, true, limits).
 		WithTabs(h.host.Tabs, v).
 		WithLabels(h.host.Labels, h.host.Relabeled, v)
-	m.SetSize(w, height)
+	m = m.SetSize(w, height)
 	s := &Screen{l: drive.Start(m, m.Init())}
 	h.t.Cleanup(func() { s.l.Model().Stop(); cancel() })
 	return s

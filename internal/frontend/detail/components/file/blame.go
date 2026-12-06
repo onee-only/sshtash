@@ -66,7 +66,12 @@ func (m *Model) startBlame(want string) tea.Cmd {
 	g, rev, p, id := m.git, m.rev, m.path, m.blameJob.ID()
 	return func() tea.Msg {
 		hunks, err := g.Blame(ctx, rev, p)
-		return blamedMsg{job: id, key: want, hunks: hunks, err: err}
+		return blamedMsg{
+			job:   id,
+			key:   want,
+			hunks: hunks,
+			err:   err,
+		}
 	}
 }
 
@@ -124,9 +129,14 @@ func (m Model) blameKey(msg tea.KeyPressMsg) (_ Model, _ tea.Cmd, ok bool) {
 	case "d":
 		if h, ok := hunkAt(m.hunks, m.line); ok {
 			p := m.path
-			return m, func() tea.Msg { return DiffMsg{Commit: h.Commit, Path: p} }, true
+			return m, func() tea.Msg {
+				return DiffMsg{
+					Commit: h.Commit,
+					Path:   p,
+				}
+			}, true
 		}
-		return m, nil, true
+		return m, nil, false // no blame yet: the file's own diff
 	case ":", "r":
 		// Find and rendering would hide the column; it goes first.
 		if msg.String() == ":" || m.markdown() {
@@ -153,9 +163,9 @@ func (m *Model) revealCursor() {
 	}
 	vp, l := &m.vp, m.line
 	start, end, total := l, l, len(m.lines)
-	if starts := m.rowStarts(); starts != nil {
+	if m.rowStarts() != nil {
 		total = m.rows.Total
-		start = starts[l]
+		start = m.rows.Row(l)
 		end = start + m.rows.Height(l) - 1
 	}
 	vp.SetYOffset(cursor.Follow(vp.YOffset(), start, end, total, vp.Height()))
@@ -192,7 +202,12 @@ func (m Model) openBlamed() tea.Cmd {
 		return notice("Already at " + git.ShortHash(h.Commit) + ".")
 	}
 	y := m.vp.YOffset()
-	return func() tea.Msg { return JumpMsg{Commit: h.Commit, Offset: y} }
+	return func() tea.Msg {
+		return JumpMsg{
+			Commit: h.Commit,
+			Offset: y,
+		}
+	}
 }
 
 // kindName names a kind of file that is not text, for notes.
@@ -217,7 +232,7 @@ func (m Model) blameNarrow() bool {
 
 // blameWidth is how wide the blame column is, separator included.
 func blameWidth(narrow bool) int {
-	w := 7 + 1 + len(text.DateLayout) // hash, date
+	w := 7 + 1 + text.DateWidth // hash, date
 	if !narrow {
 		w += blameAuthorWidth + 1
 	}
@@ -247,9 +262,9 @@ func (m Model) blameLabel(hunks []git.BlameHunk, i int, soft, narrow, cursor boo
 				author := widget.Truncate(h.Author, blameAuthorWidth)
 				label += author + strings.Repeat(" ", blameAuthorWidth-ansi.StringWidth(author)) + " "
 			}
-			label += h.When.Format(text.DateLayout)
+			label += text.Date(h.When)
 		}
-		return m.styles.BlameCursor.Render(label+strings.Repeat(" ", width-ansi.StringWidth(label))) + rule
+		return m.styles.BlameCursor.Render(label+strings.Repeat(" ", max(0, width-ansi.StringWidth(label)))) + rule
 	case !ok, soft && i == last:
 		return strings.Repeat(" ", width) + rule
 	case soft, i > h.Start && i < last:
@@ -262,7 +277,7 @@ func (m Model) blameLabel(hunks []git.BlameHunk, i int, soft, narrow, cursor boo
 		author := widget.Truncate(h.Author, blameAuthorWidth)
 		out += m.styles.Author.Render(author) + strings.Repeat(" ", blameAuthorWidth-ansi.StringWidth(author)) + " "
 	}
-	return out + m.styles.Date.Render(h.When.Format(text.DateLayout)) + rule
+	return out + m.styles.Date.Render(text.Date(h.When)) + rule
 }
 
 // blameInfo is the blame's state for the path line: "" once it is shown (or

@@ -59,7 +59,11 @@ func Hits(lines []string, q string) ([]Hit, bool) {
 				if len(hits) == Limit {
 					return hits, true
 				}
-				hits = append(hits, Hit{Line: i, Col: col, End: col + w})
+				hits = append(hits, Hit{
+					Line: i,
+					Col:  col,
+					End:  col + w,
+				})
 			}
 			off = max(end, start+1)
 		}
@@ -77,7 +81,12 @@ type Painter struct {
 
 // NewPainter paints matches with hit, and the current one with current.
 func NewPainter(hit, current lipgloss.Style) Painter {
-	return Painter{hit: hit, current: current, hitOpen: text.SGROpen(hit), currentOpen: text.SGROpen(current)}
+	return Painter{
+		hit:         hit,
+		current:     current,
+		hitOpen:     text.SGROpen(hit),
+		currentOpen: text.SGROpen(current),
+	}
 }
 
 // Line paints, on base, the matches of hits that are on line l. base is the

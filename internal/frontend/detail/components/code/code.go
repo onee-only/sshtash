@@ -96,7 +96,12 @@ func key(rev, dir string) string { return rev + "\x00" + dir }
 
 // New builds the tab at the root, whose loads run in ctx.
 func New(ctx context.Context, st Styles) Model {
-	return Model{ctx: ctx, styles: st, width: 1, height: 1}
+	return Model{
+		ctx:    ctx,
+		styles: st,
+		width:  1,
+		height: 1,
+	}
 }
 
 // SetSize sets the width and height of the tab's content area.
@@ -192,10 +197,16 @@ func (m Model) shown() bool {
 // load lists the directory asked for. A directory the revision does not
 // have is replaced by its nearest ancestor that it does.
 func (m *Model) load() tea.Cmd {
-	m.job, m.loading = job.New(), key(m.rev, m.dir)
-	ctx, r, rev, dir, id := m.ctx, m.git, m.rev, m.dir, m.job.ID()
+	m.job.Stop()
+	var ctx context.Context
+	m.job, ctx = job.Start(m.ctx)
+	m.loading = key(m.rev, m.dir)
+	r, rev, dir, id := m.git, m.rev, m.dir, m.job.ID()
 	return func() tea.Msg {
-		msg := loadedMsg{job: id, rev: rev}
+		msg := loadedMsg{
+			job: id,
+			rev: rev,
+		}
 		msg.dir, msg.entries, msg.err = browse.NearestDir(ctx, r, rev, dir)
 		if msg.dir != dir {
 			msg.missing = dir
@@ -279,7 +290,12 @@ func (m Model) press(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return m, cmd
 		default:
 			rev := m.rev
-			return m, func() tea.Msg { return OpenMsg{Entry: e, Rev: rev} }
+			return m, func() tea.Msg {
+				return OpenMsg{
+					Entry: e,
+					Rev:   rev,
+				}
+			}
 		}
 	case "d":
 		rev := m.rev

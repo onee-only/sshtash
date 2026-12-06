@@ -75,15 +75,22 @@ func (m Model) openComparePicker() (Model, tea.Cmd) {
 // pickerOptions opens the picker on the refs listed so far.
 func (m Model) pickerOptions(seed, title string) picker.Options {
 	return picker.Options{
-		Branches: m.refs.branches, Tags: m.refs.tags, Loaded: m.refs.loaded, Err: m.refs.err,
-		Seed: seed, Title: title, Resolve: m.git.ResolveCommit,
+		Branches: m.refs.branches,
+		Tags:     m.refs.tags,
+		Loaded:   m.refs.loaded,
+		Err:      m.refs.err,
+		Seed:     seed,
+		Title:    title,
+		Resolve:  m.git.ResolveCommit,
 	}
 }
 
 // jumpTo moves to another revision, remembering the current one on the back
 // stack so esc can return to it. Choosing the ref already shown re-resolves it
-// (picking up a moved branch) without adding to the stack.
+// (picking up a moved branch) without adding to the stack. The user's choice
+// is kept over a Target's revision still being found.
 func (m Model) jumpTo(ref git.Ref) (Model, tea.Cmd) {
+	m.goal.rev, m.req.find = "", 0
 	if m.ref.Full != "" && ref.Full != m.ref.Full {
 		if len(m.back) == backLimit {
 			m.back = append(m.back[:0:0], m.back[1:]...)
@@ -95,7 +102,12 @@ func (m Model) jumpTo(ref git.Ref) (Model, tea.Cmd) {
 
 // snapshot records the current revision as the user is leaving it.
 func (m Model) snapshot() revState {
-	s := revState{ref: m.ref, rev: m.rev, tab: m.tab, code: m.code.Place()}
+	s := revState{
+		ref:  m.ref,
+		rev:  m.rev,
+		tab:  m.tab,
+		code: m.code.Place(),
+	}
 	s.history = m.history.Place()
 	s.file = m.file.Place()
 	return s
@@ -141,7 +153,7 @@ func (m Model) pin(ref git.Ref, rev string) (Model, tea.Cmd) {
 	}
 	m.code = m.code.Reset()
 	m.readme = m.readme.Reset()
-	m.file = m.file.Unload()
+	m.file = m.file.Reset()
 	m.history = m.history.Reset()
 	m.ref = ref
 	m.rev = ""

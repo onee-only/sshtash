@@ -59,6 +59,15 @@ func TestFit(t *testing.T) {
 			t.Errorf("Fit(%d) = %q, %v; want %q, %v", c.width, got, dropped, c.want, c.dropped)
 		}
 	}
+
+	// None to leave out: none is, and more is not offered.
+	kept := []Binding{
+		Bind("↑/↓", "scroll"),
+		Bind("esc", "close"),
+	}
+	if got, dropped := s.Fit(10, more, kept...); ansi.Strip(got) != "↑/↓ scroll • esc close" || dropped {
+		t.Errorf("Fit(10) of bindings never dropped = %q, %v", ansi.Strip(got), dropped)
+	}
 }
 
 func TestWrap(t *testing.T) {

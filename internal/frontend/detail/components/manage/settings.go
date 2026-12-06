@@ -64,7 +64,12 @@ func (m Model) Init() tea.Cmd {
 		ctx, get, tab := m.ctx, st.Get, m.id
 		cmds = append(cmds, func() tea.Msg {
 			v, err := get(ctx)
-			return settingReadMsg{tab: tab, i: i, value: v, err: err}
+			return settingReadMsg{
+				tab:   tab,
+				i:     i,
+				value: v,
+				err:   err,
+			}
 		})
 	}
 	return tea.Batch(cmds...)
@@ -163,9 +168,15 @@ func (m Model) saveSettings() (Model, tea.Cmd) {
 	return m, func() tea.Msg {
 		saved := map[int]settingSaved{}
 		for i, st := range changed {
-			saved[i] = settingSaved{chosen: chosen[i], err: st.Set(ctx, st.Choices[chosen[i]].Value)}
+			saved[i] = settingSaved{
+				chosen: chosen[i],
+				err:    st.Set(ctx, st.Choices[chosen[i]].Value),
+			}
 		}
-		return settingsSavedMsg{tab: tab, saved: saved}
+		return settingsSavedMsg{
+			tab:   tab,
+			saved: saved,
+		}
 	}
 }
 

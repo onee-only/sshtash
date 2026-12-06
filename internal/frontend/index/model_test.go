@@ -33,7 +33,7 @@ func byOrder(_ context.Context, opts metadata.ListOptions) ([]metadata.Repo, err
 func TestStaleListingDropped(t *testing.T) {
 	for _, order := range drive.Orders(3) {
 		m := New(byOrder)
-		m.SetSize(100, 30)
+		m = m.SetSize(100, 30)
 		h := drive.Hold(m, m.Init())
 		h.Press("o", "o")
 		if h.Len() != 3 {
@@ -55,7 +55,7 @@ func TestStaleListingDropped(t *testing.T) {
 // its newest listing arrives.
 func TestLoadingUntilNewest(t *testing.T) {
 	m := New(byOrder)
-	m.SetSize(100, 30)
+	m = m.SetSize(100, 30)
 	h := drive.Hold(m, m.Init())
 	h.Press("r")
 	if h.Deliver(0); !h.Model().loading {
@@ -71,7 +71,7 @@ func TestLoadingUntilNewest(t *testing.T) {
 // it opens.
 func TestNoOpenWhileLoading(t *testing.T) {
 	m := New(byOrder)
-	m.SetSize(100, 30)
+	m = m.SetSize(100, 30)
 	h := drive.Hold(m, m.Init())
 	h.Settle()
 	h.Press("r")
@@ -104,7 +104,7 @@ func TestShrunkListingSelects(t *testing.T) {
 	for _, shrink := range [][]string{{"r"}, {":", "1", "enter"}} {
 		n = 5
 		m := New(load)
-		m.SetSize(100, 30)
+		m = m.SetSize(100, 30)
 		m = drive.Run(m, m.Init())
 		m = drive.Press(m, "down", "down", "down", "down") // on r4
 		n = 2
@@ -134,7 +134,7 @@ func hintLines(m Model) string {
 // behind "? more", least useful first, and ? shows them all.
 func TestFooterFitsAndExpands(t *testing.T) {
 	m := New(byOrder)
-	m.SetSize(100, 30)
+	m = m.SetSize(100, 30)
 	m, _ = m.Update(m.Init()())
 	if f := hintLines(m); !strings.Contains(f, "r refresh") || strings.Contains(f, "?") {
 		t.Errorf("wide footer = %q, want every hint and no ?", f)
@@ -173,7 +173,7 @@ func TestTags(t *testing.T) {
 		return tags
 	}
 	m := New(two).WithTags(tagger, nil)
-	m.SetSize(100, 30)
+	m = m.SetSize(100, 30)
 	m = drive.Run(m, m.Init())
 	view := ansi.Strip(m.View())
 	if len(asked) != 2 || !strings.Contains(view, "copy (mirror)") || strings.Contains(view, "own (mirror)") {
@@ -194,7 +194,7 @@ func TestRetag(t *testing.T) {
 		return func() tea.Msg { return msg }
 	}
 	m := New(two).WithTags(func(context.Context, []metadata.Repo) map[string][]string { return tags }, relabeled)
-	m.SetSize(100, 30)
+	m = m.SetSize(100, 30)
 	batch, _ := m.Init()().(tea.BatchMsg)
 	if len(batch) != 2 || waits != 1 {
 		t.Fatalf("Init: %d commands, %d waits", len(batch), waits)
@@ -213,6 +213,28 @@ func TestRetag(t *testing.T) {
 	}
 }
 
+// TestRetagDuringLoad checks tags changed as a load ran, after it asked
+// for them, are asked for again once it is done.
+func TestRetagDuringLoad(t *testing.T) {
+	two := func(context.Context, metadata.ListOptions) ([]metadata.Repo, error) {
+		return []metadata.Repo{{Name: "copy", Path: "a.git"}, {Name: "own", Path: "b.git"}}, nil
+	}
+	tags := map[string][]string{"a.git": {"mirror"}}
+	relabeled := func(msg tea.Msg) tea.Cmd { return func() tea.Msg { return msg } }
+	m := New(two).WithTags(func(context.Context, []metadata.Repo) map[string][]string { return tags }, relabeled)
+	m = m.SetSize(100, 30)
+	batch, _ := m.Init()().(tea.BatchMsg)
+	loaded := batch[1]() // the load, its tags asked for
+	tags = map[string][]string{"b.git": {"new"}}
+	m, _ = m.Update(batch[0]()) // the change, as it runs
+	m, cmd := m.Update(loaded)
+	m = drive.Run(m, cmd)
+	view := ansi.Strip(m.View())
+	if !strings.Contains(view, "own (new)") || strings.Contains(view, "copy (mirror)") {
+		t.Errorf("the tags as they changed during the load are not shown:\n%s", view)
+	}
+}
+
 // TestLoadCancelled checks a load superseded by another, as the sort
 // changes, is cancelled, and the one that superseded it is not; the
 // session's end cancels them too.
@@ -224,7 +246,7 @@ func TestLoadCancelled(t *testing.T) {
 	}
 	session, end := context.WithCancel(t.Context())
 	m := New(loader).WithContext(session)
-	m.SetSize(100, 30)
+	m = m.SetSize(100, 30)
 	first := m.Init()
 	m, second := m.Update(tea.KeyPressMsg{Code: 'o', Text: "o"})
 	if second == nil {
@@ -263,7 +285,7 @@ func TestLongNotes(t *testing.T) {
 	} {
 		for _, width := range []int{80, 120} {
 			m := New(c.loader)
-			m.SetSize(width, 24)
+			m = m.SetSize(width, 24)
 			m = drive.Run(m, m.Init())
 			m = c.set(m)
 			lines := strings.Split(m.View(), "\n")

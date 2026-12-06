@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -31,9 +32,9 @@ type goal struct {
 	rev  string
 	path string
 	item address.Item
-	// asked is how many plugin tabs are finding out whether item is theirs;
-	// found, one said it is.
-	asked int
+	// asked are the plugin tabs, by id, still finding out whether item is
+	// theirs; found, one said it is.
+	asked []uint64
 	found bool
 }
 
@@ -58,7 +59,11 @@ type (
 
 // WithTarget has the screen open at t.
 func (m Model) WithTarget(t Target) Model {
-	m.goal = goal{rev: t.Rev, path: t.Path, item: t.Item}
+	m.goal = goal{
+		rev:  t.Rev,
+		path: t.Path,
+		item: t.Item,
+	}
 	if t.Path != "" {
 		m.tab = tabCode // not the README, for a moment
 	}
@@ -71,7 +76,12 @@ func (m *Model) findRevCmd(rev string) tea.Cmd {
 	ctx, g := m.ctx, m.git
 	return func() tea.Msg {
 		ref, err := git.FindRev(ctx, g, rev)
-		return revFoundMsg{id: id, rev: rev, ref: ref, err: err}
+		return revFoundMsg{
+			id:  id,
+			rev: rev,
+			ref: ref,
+			err: err,
+		}
 	}
 }
 
@@ -119,7 +129,11 @@ func (m *Model) findPathCmd() tea.Cmd {
 	m.goal.path = ""
 	id := track(&m.req.path)
 	return func() tea.Msg {
-		msg := pathFoundMsg{id: id, rev: rev, path: p}
+		msg := pathFoundMsg{
+			id:   id,
+			rev:  rev,
+			path: p,
+		}
 		e, err := git.Locate(ctx, g, rev, p)
 		if err == nil {
 			msg.entry = e
@@ -171,27 +185,29 @@ func (m *Model) gotoItem() tea.Cmd {
 			continue
 		}
 		m.plugins[i].tab = t
-		m.goal.asked++
+		m.goal.asked = append(m.goal.asked, m.plugins[i].id)
 		cmds = append(cmds, wrapTab(m.plugins[i].id, cmd))
 	}
-	if m.goal.asked == 0 {
+	if len(m.goal.asked) == 0 {
 		m.noItem()
 	}
 	return tea.Batch(cmds...)
 }
 
-// gone is a plugin tab's answer to Goto: if it has the item, it is shown;
-// if none has, the screen says so.
+// gone is the plugin tab i's answer to Goto: if it has the item, it is
+// shown; if none has, the screen says so. A tab answers once: what more it
+// says is not heard, nor what a tab not asked says.
 func (m Model) gone(i int, msg ext.GotoMsg) Model {
-	if m.goal.asked == 0 {
+	id := m.plugins[i].id
+	if !slices.Contains(m.goal.asked, id) {
 		return m
 	}
-	m.goal.asked--
+	m.goal.asked = slices.DeleteFunc(slices.Clone(m.goal.asked), func(a uint64) bool { return a == id })
 	switch {
 	case msg.Found && !m.goal.found:
 		m.goal.found = true
 		m.tab = tabPlugin + tab(i)
-	case m.goal.asked == 0 && !m.goal.found:
+	case len(m.goal.asked) == 0 && !m.goal.found:
 		m.noItem()
 	}
 	return m
@@ -205,7 +221,10 @@ func (m *Model) noItem() {
 // link is the address of what the screen shows, pinned to the commit
 // shown: raw, as it is written raw, else as it is shown.
 func (m Model) link(raw bool) address.Target {
-	t := address.Target{Repo: m.repo.Name, Raw: raw}
+	t := address.Target{
+		Repo: m.repo.Name,
+		Raw:  raw,
+	}
 	if i, ok := m.pluginShown(); ok {
 		if l, ok := m.plugins[i].tab.(ext.Linker); ok {
 			if it := l.Link(); !it.IsZero() {

@@ -149,7 +149,7 @@ func TestLists(t *testing.T) {
 		t.Errorf("cursor on %q, want the newest", cursorOn(h))
 	}
 	c := commits[2]
-	date := c.Committer.When.Format(text.DateLayout)
+	date := text.Date(c.Committer.When)
 	for _, row := range lines(h) {
 		if !strings.Contains(row, c.Subject) {
 			continue

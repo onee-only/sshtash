@@ -28,7 +28,10 @@ type Model struct {
 
 // New returns a collapsed footer drawn with styles.
 func New(styles keyhint.Styles) Model {
-	return Model{styles: styles, width: 1}
+	return Model{
+		styles: styles,
+		width:  1,
+	}
 }
 
 // SetWidth sets how many columns the footer may take; it is at least 1.

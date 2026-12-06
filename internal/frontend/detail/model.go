@@ -225,10 +225,11 @@ func (m *Model) Init() tea.Cmd {
 // SetSize sets the screen's size before Init. Later resizes arrive as
 // tea.WindowSizeMsg, through Update, which also re-renders what depends on
 // the width.
-func (m *Model) SetSize(width, height int) {
+func (m Model) SetSize(width, height int) Model {
 	m.width = width
 	m.height = height
 	m.layout()
+	return m
 }
 
 // Update handles messages for the detail screen. After every message the
@@ -259,7 +260,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	case relabeledMsg:
 		// Waiting first, then asking: no change is missed.
-		return m, tea.Batch(m.relabelCmd(), m.labelsCmd())
+		cmd := tea.Batch(m.relabelCmd(), m.labelsCmd())
+		return m, cmd
 
 	case labelsMsg:
 		if msg.id != m.req.labels {
@@ -291,6 +293,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			m.head.none = true
 		default:
 			m.head.err = msg.err
+		}
+		if m.ref.Full != "" {
+			return m, nil // the user chose one meanwhile
 		}
 		if m.goal.rev != "" {
 			// HEAD's, if it is not there.
@@ -356,8 +361,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		return m.closeFile()
 
 	case file.MissingMsg:
-		if msg.Path != m.file.Path() {
-			return m, nil
+		if msg.Path != m.file.Path() || msg.Rev != m.rev {
+			return m, nil // another file, or revision, since
 		}
 		m.file = m.file.Close()
 		m.tab = tabCode
@@ -412,7 +417,12 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	case manage.DeletedMsg:
 		m, _ = m.leave()
-		return m, func() tea.Msg { return DeletedMsg{Repo: msg.Repo, Err: msg.Err} }
+		return m, func() tea.Msg {
+			return DeletedMsg{
+				Repo: msg.Repo,
+				Err:  msg.Err,
+			}
+		}
 
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)

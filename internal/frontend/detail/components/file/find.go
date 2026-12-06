@@ -223,20 +223,20 @@ func (m Model) rowStarts() []int {
 }
 
 // hitRow is the viewport row a match starts on, which with wrapping may be a
-// continuation row of its line. starts is rowStarts.
-func (m Model) hitRow(h find.Hit, starts []int) int {
-	if starts == nil {
+// continuation row of its line.
+func (m Model) hitRow(h find.Hit) int {
+	if m.rowStarts() == nil {
 		return h.Line
 	}
-	return starts[h.Line] + h.Col/m.contentWidth()
+	return m.rows.Row(h.Line) + h.Col/m.contentWidth()
 }
 
 // firstHitInView is the first match at or below the top of the view, or the
 // first match when there is none below.
 func (m Model) firstHitInView() int {
-	y, starts := m.vp.YOffset(), m.rowStarts()
+	y := m.vp.YOffset()
 	for i, h := range m.hits {
-		if m.hitRow(h, starts) >= y {
+		if m.hitRow(h) >= y {
 			return i
 		}
 	}
@@ -251,7 +251,7 @@ func (m *Model) revealHit() {
 	}
 	h := m.hits[m.cur]
 	vp := &m.vp
-	if row, y, height := m.hitRow(h, m.rowStarts()), vp.YOffset(), vp.Height(); row < y || row >= y+height {
+	if row, y, height := m.hitRow(h), vp.YOffset(), vp.Height(); row < y || row >= y+height {
 		vp.SetYOffset(row - height/2)
 	}
 	if m.wrap {

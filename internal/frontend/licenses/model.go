@@ -57,7 +57,11 @@ func defaultStyles() styles {
 
 // New is the screen listing notices, width by height.
 func New(notices []license.Notice, width, height int) Model {
-	m := Model{notices: notices, footer: footer.New(keyhint.DefaultStyles()), styles: defaultStyles()}
+	m := Model{
+		notices: notices,
+		footer:  footer.New(keyhint.DefaultStyles()),
+		styles:  defaultStyles(),
+	}
 	return m.SetSize(width, height)
 }
 

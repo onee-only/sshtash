@@ -127,11 +127,16 @@ func defaultStyles() styles {
 			Foreground(subtle),
 	}
 	s.file = file.Styles{
-		Note: s.dim, Path: s.filePath, Rule: s.tabRule, LineNumber: s.lineNumber,
+		Note:       s.dim,
+		Path:       s.filePath,
+		Rule:       s.tabRule,
+		LineNumber: s.lineNumber,
 		BlameCursor: lipgloss.NewStyle().
 			Foreground(palette.Bright).
 			Background(accent),
-		Hash: s.hash, Author: s.entryFile, Date: s.entryDate,
+		Hash:   s.hash,
+		Author: s.entryFile,
+		Date:   s.entryDate,
 		FindHit: lipgloss.NewStyle().
 			Foreground(palette.Bright).
 			Background(subtle),
@@ -149,10 +154,20 @@ func defaultStyles() styles {
 			Foreground(palette.Bright),
 	}
 	s.readme = readme.Styles{Note: s.dim}
-	s.code = code.Styles{Note: s.dim, Cursor: s.cursor, Dir: s.entryDir, File: s.entryFile}
+	s.code = code.Styles{
+		Note:   s.dim,
+		Cursor: s.cursor,
+		Dir:    s.entryDir,
+		File:   s.entryFile,
+	}
 	s.history = history.Styles{
-		Note: s.dim, Cursor: s.cursor, Hash: s.hash, Subject: s.subject, Date: s.entryDate,
-		Body: s.commitBody, More: s.commitMore,
+		Note:    s.dim,
+		Cursor:  s.cursor,
+		Hash:    s.hash,
+		Subject: s.subject,
+		Date:    s.entryDate,
+		Body:    s.commitBody,
+		More:    s.commitMore,
 		Page: widget.PageStyles{
 			Active:   lipgloss.NewStyle().Foreground(palette.Bright),
 			Disabled: lipgloss.NewStyle().Foreground(subtle),
@@ -179,7 +194,9 @@ func defaultStyles() styles {
 		Note: s.dim,
 	}
 	s.manage = manage.Styles{
-		Label: s.dim, Value: lipgloss.NewStyle().Foreground(palette.Bright), Note: s.dim,
+		Label:   s.dim,
+		Value:   lipgloss.NewStyle().Foreground(palette.Bright),
+		Note:    s.dim,
 		Heading: lipgloss.NewStyle().Foreground(palette.Green).Bold(true),
 		Danger:  lipgloss.NewStyle().Foreground(palette.Red).Bold(true),
 		Error:   lipgloss.NewStyle().Foreground(palette.Red),
@@ -191,9 +208,18 @@ func defaultStyles() styles {
 		},
 	}
 	s.diff = diff.Styles{
-		Note: s.dim, Subject: s.subject, Hash: s.hash, Rule: s.tabRule,
-		Path: s.filePath, File: s.entryFile, Renamed: s.entryDir, Cursor: s.cursor,
-		Add: s.diffAdd, Delete: s.diffDelete, Hunk: s.diffHunk, LineNumber: s.lineNumber,
+		Note:       s.dim,
+		Subject:    s.subject,
+		Hash:       s.hash,
+		Rule:       s.tabRule,
+		Path:       s.filePath,
+		File:       s.entryFile,
+		Renamed:    s.entryDir,
+		Cursor:     s.cursor,
+		Add:        s.diffAdd,
+		Delete:     s.diffDelete,
+		Hunk:       s.diffHunk,
+		LineNumber: s.lineNumber,
 	}
 	return s
 }

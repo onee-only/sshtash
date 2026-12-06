@@ -26,7 +26,7 @@ func BenchmarkView(b *testing.B) {
 		}
 	}
 	m := New(func(context.Context, metadata.ListOptions) ([]metadata.Repo, error) { return repos, nil })
-	m.SetSize(120, 40)
+	m = m.SetSize(120, 40)
 	m, _ = m.Update(m.Init()())
 	for b.Loop() {
 		_ = m.View()

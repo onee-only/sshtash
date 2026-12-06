@@ -46,7 +46,7 @@ func TestUpdateTimesFromClock(t *testing.T) {
 		{Name: "unknown"},
 	}
 	m := newModel(func(context.Context, metadata.ListOptions) ([]metadata.Repo, error) { return repos, nil }, func() time.Time { return now })
-	m.SetSize(100, 30)
+	m = m.SetSize(100, 30)
 	m, _ = m.Update(m.Init()())
 
 	lines := strings.Split(ansi.Strip(m.View()), "\n")
@@ -80,7 +80,7 @@ func TestMarksPrivate(t *testing.T) {
 		{Name: "open", Created: created},
 	}
 	m := New(func(context.Context, metadata.ListOptions) ([]metadata.Repo, error) { return repos, nil })
-	m.SetSize(100, 30)
+	m = m.SetSize(100, 30)
 	m, _ = m.Update(m.Init()())
 	v := ansi.Strip(m.View())
 	for _, want := range []string{"hidden private (2026-03-14)", "secret private", "open (2026-03-14)"} {

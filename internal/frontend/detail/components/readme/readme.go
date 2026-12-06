@@ -78,13 +78,16 @@ type Model struct {
 // New builds the tab, whose loads run in ctx, within l.
 func New(ctx context.Context, st Styles, l limits.Limits) Model {
 	return Model{
-		ctx:     ctx,
-		styles:  st,
-		limits:  l,
-		width:   1,
-		height:  1,
-		vp:      viewport.New(),
-		renders: markdown.Renders{MaxBytes: l.RenderSize},
+		ctx:    ctx,
+		styles: st,
+		limits: l,
+		width:  1,
+		height: 1,
+		vp:     viewport.New(),
+		renders: markdown.Renders{
+			MaxBytes: l.RenderSize,
+			Slots:    l.Renders,
+		},
 	}
 }
 
@@ -114,11 +117,19 @@ func (m Model) Load(r browse.Reader, rev string) (Model, tea.Cmd) {
 		m.rev = rev
 		return m, nil
 	}
-	m.rev, m.job = rev, job.New()
-	ctx, id, maxSize := m.ctx, m.job.ID(), m.limits.FileSize
+	m.job.Stop()
+	var ctx context.Context
+	m.rev = rev
+	m.job, ctx = job.Start(m.ctx)
+	id, maxSize := m.job.ID(), m.limits.FileSize
 	return m, func() tea.Msg {
 		readme, err := browse.ReadReadme(ctx, r, rev, maxSize)
-		return loadedMsg{job: id, rev: rev, readme: readme, err: err}
+		return loadedMsg{
+			job:    id,
+			rev:    rev,
+			readme: readme,
+			err:    err,
+		}
 	}
 }
 
@@ -171,7 +182,7 @@ func (m Model) Work() (Model, tea.Cmd) {
 	// One at a time: a resize asks for a render at every width it passes
 	// through, and a render cannot be stopped. Once the one in flight is
 	// done, the width wanted then is rendered.
-	cmd := m.renders.Start(m.want(), m.shown, m.readme.Raw)
+	cmd := m.renders.Start(m.ctx, m.want(), m.shown, m.readme.Raw)
 	return m, cmd
 }
 
@@ -181,7 +192,11 @@ func (m Model) want() markdown.Key {
 	if m.rev == "" || m.loaded != m.rev || m.readme.Name == "" || m.err != nil {
 		return markdown.Key{}
 	}
-	return markdown.Key{ID: m.rev, Width: markdown.Width(m.width), Dark: m.dark}
+	return markdown.Key{
+		ID:    m.rev,
+		Width: markdown.Width(m.width),
+		Dark:  m.dark,
+	}
 }
 
 // apply shows a rendering, if it is the one wanted now. A new README starts
@@ -231,7 +246,7 @@ func (m Model) note() (string, bool) {
 	case m.rev == "" || m.loaded != m.rev:
 		return "Loading…", true
 	case errors.Is(m.err, git.ErrTooLarge):
-		return m.readme.Name + " is too large to display (" + m.limits.TooLarge() + ").", true
+		return m.limits.TooLarge(m.readme.Name), true
 	case m.err != nil:
 		return "Failed to load README:\n" + m.err.Error(), true
 	case m.readme.Name == "":

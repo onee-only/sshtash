@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-git/go-billy/v6"
 
@@ -59,6 +60,15 @@ func TestBlameColumn(t *testing.T) {
 	}
 	if !hasHint(h, "a", "no blame") || !hasHint(h, "enter", "open commit") || !hasHint(h, "↑/↓", "line") || hasHint(h, ":", "find") {
 		t.Errorf("hints = %+v", h.m.Hints())
+	}
+	ds := 0
+	for _, b := range h.m.Hints() {
+		if b.Key == "d" {
+			ds++
+		}
+	}
+	if ds != 1 {
+		t.Errorf("%d hints for d, want its diff alone", ds)
 	}
 	if place := h.m.Place(); !place.Blame || place.Line != 0 {
 		t.Errorf("Place = %+v, want blame on", place)
@@ -353,7 +363,7 @@ func TestBlameRunning(t *testing.T) {
 		"turned off":       func(h host) host { return drive.Press(h, "a") },
 		"closing":          func(h host) host { h.m = h.m.Close(); return h.work() },
 		"another file":     func(h host) host { h.m = h.m.Open("x"); return h.work() },
-		"another revision": func(h host) host { h.m = h.m.Unload(); return h.work() },
+		"another revision": func(h host) host { h.m = h.m.Reset(); return h.work() },
 	} {
 		b := &blockingBlames{Repository: r, release: make(chan struct{}), ended: make(chan error, 4)}
 		h := newHost(t, b).show("poem.txt", commits[0].Hash)
@@ -410,5 +420,34 @@ func TestBlameFailed(t *testing.T) {
 	h := drive.Press(newHost(t, failingBlames{r}).show("poem.txt", commits[0].Hash), "a")
 	if !strings.HasSuffix(bar(h), "  blame failed: history unreadable") {
 		t.Errorf("path line = %q", bar(h))
+	}
+}
+
+// farBlames dates every commit blamed when.
+type farBlames struct {
+	*git.Repository
+	when time.Time
+}
+
+func (f farBlames) Blame(ctx context.Context, rev, path string) ([]git.BlameHunk, error) {
+	hunks, err := f.Repository.Blame(ctx, rev, path)
+	for i := range hunks {
+		hunks[i].When = f.when
+	}
+	return hunks, err
+}
+
+// TestBlameFarDate checks a commit dated past year 9999, or before year 0,
+// keeps the blame column its width, on the cursor's line too.
+func TestBlameFarDate(t *testing.T) {
+	r, commits := repo(t, git_util.MultiAuthor)
+	for _, when := range []time.Time{
+		time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(-1, 12, 31, 0, 0, 0, 0, time.UTC),
+	} {
+		h := drive.Press(newHost(t, farBlames{Repository: r, when: when}).show("poem.txt", commits[0].Hash), "a")
+		if l := lineWith(h, "│ line one"); !strings.Contains(l, "…") {
+			t.Errorf("%v: line one = %q, want its date cut", when, l)
+		}
 	}
 }

@@ -52,6 +52,13 @@ func Guard(t Tab, tc TabContext, title string, recover Recover) Tab {
 	return g
 }
 
+// Failed reports whether t is a tab Guard made that has failed: it is
+// called no more, and so answers nothing it was asked (see Linker.Goto).
+func Failed(t Tab) bool {
+	g, ok := t.(guardedTab)
+	return ok && g.failed.Load()
+}
+
 // call calls fn, a call of the tab's, unless it has failed; it reports
 // whether fn returned.
 func (g guardedTab) call(what string, fn func()) bool {
@@ -147,6 +154,9 @@ func (g guardedTab) Goto(it address.Item) (Tab, tea.Cmd, bool) {
 	}
 	if t != nil {
 		g.tab = t
+	}
+	if c == nil {
+		c = func() tea.Msg { return GotoMsg{} } // it found nothing to find out
 	}
 	return g, g.cmd(c), true
 }

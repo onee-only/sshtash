@@ -24,7 +24,7 @@ func BenchmarkLoad(b *testing.B) {
 	m := file.New(b.Context(), styles, sizes).SetSize(100, 30).Open("big.go")
 	b.SetBytes(int64(len(data)))
 	for b.Loop() {
-		_, cmd := m.Unload().Load(r, commits[0].Hash)
+		_, cmd := m.Reset().Load(r, commits[0].Hash)
 		cmd()
 	}
 }

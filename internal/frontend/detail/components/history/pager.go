@@ -10,7 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/git"
 )
 
@@ -34,7 +33,7 @@ var errClosed = errors.New("history: pager closed")
 // Pages may be asked for concurrently (the user pages twice quickly); they
 // are served one at a time over the shared walk.
 type pager struct {
-	git   browse.Reader
+	git   Reader
 	rev   string
 	limit int // pagerCacheLimit; overridable in tests
 
@@ -48,8 +47,12 @@ type pager struct {
 
 // newPager pages the history of rev, best a commit hash so that it cannot
 // move between pages.
-func newPager(r browse.Reader, rev string) *pager {
-	return &pager{git: r, rev: rev, limit: pagerCacheLimit}
+func newPager(r Reader, rev string) *pager {
+	return &pager{
+		git:   r,
+		rev:   rev,
+		limit: pagerCacheLimit,
+	}
 }
 
 // Rev is the revision whose history h pages.

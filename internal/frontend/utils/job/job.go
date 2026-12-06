@@ -26,7 +26,10 @@ type Job struct {
 // do it in.
 func Start(ctx context.Context) (Job, context.Context) {
 	ctx, stop := context.WithCancel(ctx)
-	return Job{id: next.Add(1), stop: stop}, ctx
+	return Job{
+		id:   next.Add(1),
+		stop: stop,
+	}, ctx
 }
 
 // New is work that is not cancelled, only its reply dropped.

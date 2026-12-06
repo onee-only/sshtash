@@ -22,7 +22,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/frontend/utils/cursor"
 	"github.com/onee-only/sshtash/internal/frontend/utils/job"
@@ -71,6 +70,12 @@ type loadedMsg struct {
 	err     error
 }
 
+// Reader is the part of a repository the tab reads its history through;
+// *git.Repository satisfies it.
+type Reader interface {
+	Log(ctx context.Context, rev string) (*git.LogIter, error)
+}
+
 // Model is the History tab. Its zero value is not usable; build it with New.
 type Model struct {
 	ctx      context.Context
@@ -79,7 +84,7 @@ type Model struct {
 
 	width, height int
 
-	git   browse.Reader
+	git   Reader
 	rev   string // the revision asked for ("" = none)
 	pager *pager
 	job   job.Job // the load in flight
@@ -114,7 +119,14 @@ const maxBody = 16 << 10
 
 // New builds the tab, whose loads run in ctx.
 func New(ctx context.Context, st Styles) Model {
-	return Model{ctx: ctx, styles: st, pageSize: PageSize, width: 1, height: 1, bodies: new(bodyCache)}
+	return Model{
+		ctx:      ctx,
+		styles:   st,
+		pageSize: PageSize,
+		width:    1,
+		height:   1,
+		bodies:   new(bodyCache),
+	}
 }
 
 // WithPageSize sets how many commits a page holds.
@@ -132,7 +144,7 @@ func (m Model) SetSize(width, height int) Model {
 
 // Load shows rev's history, read through r, loading its first page (or the
 // page Resume asked for) unless it is shown or loading already.
-func (m Model) Load(r browse.Reader, rev string) (Model, tea.Cmd) {
+func (m Model) Load(r Reader, rev string) (Model, tea.Cmd) {
 	if rev == "" {
 		return m, nil
 	}
@@ -165,7 +177,10 @@ func (m Model) Place() Place {
 	if !m.shown() || m.cursor >= len(m.commits) {
 		return Place{}
 	}
-	return Place{Page: m.page, Commit: m.commits[m.cursor].Hash}
+	return Place{
+		Page:   m.page,
+		Commit: m.commits[m.cursor].Hash,
+	}
 }
 
 // Close stops reading the history: the load in flight, if any, and its
@@ -199,7 +214,14 @@ func (m *Model) loadPage(page int) tea.Cmd {
 	pager, rev, size, id := m.pager, m.rev, m.pageSize, m.job.ID()
 	return func() tea.Msg {
 		commits, hasNext, err := pager.Page(ctx, page, size)
-		return loadedMsg{job: id, rev: rev, page: page, commits: commits, hasNext: hasNext, err: err}
+		return loadedMsg{
+			job:     id,
+			rev:     rev,
+			page:    page,
+			commits: commits,
+			hasNext: hasNext,
+			err:     err,
+		}
 	}
 }
 
@@ -375,7 +397,7 @@ func (m Model) row(c git.Commit, active bool) string {
 		marker = m.styles.Cursor.Render("> ")
 	}
 	hash := git.ShortHash(c.Hash)
-	date := c.Committer.When.Format(text.DateLayout)
+	date := text.Date(c.Committer.When)
 
 	more := !active && hasBody(c)
 	// The subject gets what is left after the hash and the date, keeping
@@ -419,7 +441,11 @@ func (m Model) body(c git.Commit) []string {
 		lines[i] = indent + l
 	}
 	if m.bodies != nil {
-		*m.bodies = bodyCache{hash: c.Hash, width: m.width, lines: lines}
+		*m.bodies = bodyCache{
+			hash:  c.Hash,
+			width: m.width,
+			lines: lines,
+		}
 	}
 	return lines
 }

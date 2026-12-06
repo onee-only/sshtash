@@ -27,6 +27,7 @@ import (
 	"github.com/onee-only/sshtash/internal/server/conn/access"
 	"github.com/onee-only/sshtash/internal/storage/metadata"
 	"github.com/onee-only/sshtash/internal/utils/address"
+	"github.com/onee-only/sshtash/internal/utils/slots"
 )
 
 // Options configures a new Model. Transport layers (local terminal / SSH PTY)
@@ -191,10 +192,8 @@ func New(opts Options) Model {
 		return svc.List(ctx, opts)
 	}
 	var create index.Creator
-	if manage := opts.Manage; manage != nil {
-		create = func(c repos.Change) (metadata.Repo, error) {
-			return manage.Create(ctx, c)
-		}
+	if opts.Manage != nil {
+		create = opts.Manage.Create
 	}
 
 	open := opts.Open
@@ -233,6 +232,7 @@ func New(opts Options) Model {
 		limits: limits.Limits{
 			FileSize:   opts.FileSize,
 			RenderSize: opts.RenderSize,
+			Renders:    slots.New(1, 0),
 		},
 		target:   opts.Target,
 		greeted:  opts.Target == nil, // by Init
@@ -276,7 +276,10 @@ func (m Model) findTarget() tea.Cmd {
 	ctx, svc, name, private := m.ctx, m.svc, m.target.Repo, m.private
 	return func() tea.Msg {
 		repo, err := svc.Visible(ctx, name, private)
-		return targetMsg{repo: repo, err: err}
+		return targetMsg{
+			repo: repo,
+			err:  err,
+		}
 	}
 }
 
@@ -295,17 +298,22 @@ func (m Model) targetFound(msg targetMsg) (tea.Model, tea.Cmd) {
 		return m.toIndex()
 	}
 	m.screen = screenDetail // as openDetail asks, from the index
-	model, cmd := m.openDetail(msg.repo, detail.Target{Rev: t.Rev, Path: t.Path, Item: t.Item})
+	model, cmd := m.openDetail(msg.repo, detail.Target{
+		Rev:  t.Rev,
+		Path: t.Path,
+		Item: t.Item,
+	})
 	return model, cmd
 }
 
 // toIndex shows the index, listed again: started, the first time.
 func (m Model) toIndex() (tea.Model, tea.Cmd) {
 	m.screen = screenIndex
-	m.index.SetSize(m.width, m.height)
+	m.index = m.index.SetSize(m.width, m.height)
 	if !m.listed {
 		m.listed = true
-		return m, m.index.Init()
+		cmd := m.index.Init()
+		return m, cmd
 	}
 	var cmd tea.Cmd
 	m.index, cmd = m.index.Refresh()
@@ -352,7 +360,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case hello.DoneMsg:
-		// Advance to the repository index and kick off its initial load now.
+		// Advance to the repository index and kick off its initial load
+		// now: from the hello screen, if it is still shown.
+		if m.screen != screenHello {
+			return m, nil
+		}
 		return m.toIndex()
 
 	case targetMsg:
@@ -423,9 +435,10 @@ func (m Model) openDetail(repo metadata.Repo, t detail.Target) (tea.Model, tea.C
 	if m.labels != nil {
 		m.detail = m.detail.WithLabels(m.labels, m.relabeled, access.Viewer{Admin: m.private})
 	}
-	m.detail.SetSize(m.width, m.height)
+	m.detail = m.detail.SetSize(m.width, m.height)
 	m.screen = screenDetail
-	return m, m.detail.Init()
+	cmd := m.detail.Init()
+	return m, cmd
 }
 
 // addrOf is repo's clone address, "" when unknown.

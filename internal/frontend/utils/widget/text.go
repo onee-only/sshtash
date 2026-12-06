@@ -31,6 +31,13 @@ func Ago(now, t time.Time) string {
 	return t.Format("2006-01-02")
 }
 
+// OneLine is s, pasted text, on one line: the line breaks at its end gone,
+// and those within it each a space.
+func OneLine(s string) string {
+	s = strings.TrimRight(s, "\r\n")
+	return strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s)
+}
+
 // FirstLine is s up to its first line break: an error, say, on one line.
 func FirstLine(s string) string {
 	first, _, _ := strings.Cut(s, "\n")

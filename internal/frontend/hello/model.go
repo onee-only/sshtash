@@ -73,9 +73,12 @@ func defaultStyles() styles {
 // they are refined by terminal queries and resize events.
 func New(term string, width, height int, source string) Model {
 	return Model{
-		width: width, height: height,
-		version: license.Version(), source: source,
-		probes: probes{term: term}, styles: defaultStyles(),
+		width:   width,
+		height:  height,
+		version: license.Version(),
+		source:  source,
+		probes:  probes{term: term},
+		styles:  defaultStyles(),
 	}
 }
 

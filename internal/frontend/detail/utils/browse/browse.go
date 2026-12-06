@@ -19,5 +19,4 @@ import (
 type Reader interface {
 	Tree(ctx context.Context, rev, dir string) ([]git.TreeEntry, error)
 	Blob(ctx context.Context, hash string, maxSize int64) ([]byte, error)
-	Log(ctx context.Context, rev string) (*git.LogIter, error)
 }

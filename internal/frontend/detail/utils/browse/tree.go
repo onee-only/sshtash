@@ -34,7 +34,10 @@ func ReadReadme(ctx context.Context, r Reader, rev string, maxSize int64) (Readm
 	if err != nil {
 		return Readme{Name: e.Name}, err
 	}
-	return Readme{Name: e.Name, Raw: string(data)}, nil
+	return Readme{
+		Name: e.Name,
+		Raw:  string(data),
+	}, nil
 }
 
 // pickReadme chooses the best README among a directory's entries: a Markdown
@@ -128,7 +131,10 @@ func ReadFile(ctx context.Context, r Reader, rev, p string, entry *git.TreeEntry
 		entry = &e
 	}
 	if entry.Kind == git.EntrySubmodule {
-		return File{Kind: Submodule, Target: entry.Hash}, nil
+		return File{
+			Kind:   Submodule,
+			Target: entry.Hash,
+		}, nil
 	}
 	data, err := r.Blob(ctx, entry.Hash, maxSize)
 	if err != nil {
@@ -153,7 +159,10 @@ func lookup(ctx context.Context, r Reader, rev, p string) (git.TreeEntry, error)
 	if err != nil { // the directory is gone too
 		dir, _, _ = NearestDir(ctx, r, rev, dir)
 	}
-	return git.TreeEntry{}, &MissingError{Path: p, Dir: dir}
+	return git.TreeEntry{}, &MissingError{
+		Path: p,
+		Dir:  dir,
+	}
 }
 
 // Classify tells what kind of file the entry e with content data is.

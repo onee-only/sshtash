@@ -413,3 +413,28 @@ func TestWindowFollowsCursor(t *testing.T) {
 		t.Errorf("after shrinking the cursor is out of view:\n%s", view(tall))
 	}
 }
+
+// waitingTree lists nothing until its context is done, saying so on ended.
+type waitingTree struct {
+	browse.Reader
+	ended chan error
+}
+
+func (w waitingTree) Tree(ctx context.Context, _, _ string) ([]git.TreeEntry, error) {
+	<-ctx.Done()
+	w.ended <- ctx.Err()
+	return nil, ctx.Err()
+}
+
+// TestResetCancels checks a listing the tab no longer wants, the revision
+// reset, is cancelled, not only its reply dropped.
+func TestResetCancels(t *testing.T) {
+	r, commits := repo(t, moving)
+	w := waitingTree{Reader: r, ended: make(chan error, 1)}
+	m, cmd := code.New(t.Context(), code.Styles{}).SetSize(100, 20).Load(w, commits[0].Hash)
+	go cmd()
+	m.Reset()
+	if err := <-w.ended; !errors.Is(err, context.Canceled) {
+		t.Errorf("the listing ended with %v", err)
+	}
+}

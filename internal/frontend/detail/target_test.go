@@ -45,6 +45,29 @@ func TestTargetRevision(t *testing.T) {
 	}
 }
 
+// TestTargetRevisionChosenOver checks a revision the user chose as the
+// screen opens is kept over HEAD's, or a Target's, found after.
+func TestTargetRevisionChosenOver(t *testing.T) {
+	repo := metadata.Repo{Name: "tagged", Path: "repo"}
+	m := newModel(t, builder(git_util.Tagged), repo)
+	if len(m.refs.tags) == 0 {
+		t.Fatal("no tags")
+	}
+	// As it opens: no revision yet, HEAD and a Target's being found.
+	m.ref, m.rev = git.Ref{}, ""
+	m.goal.rev = m.refs.tags[0].Name
+	find, head := m.findRevCmd(m.goal.rev), m.loadHeadCmd()
+
+	chosen := m.refs.branches[0]
+	m, cmd := m.jumpTo(chosen)
+	m = drive.Run(m, cmd)
+	m = drive.Run(m, head)
+	m = drive.Run(m, find)
+	if m.ref.Full != chosen.Full || m.rev == "" {
+		t.Errorf("ref = %+v; want the one chosen, %+v", m.ref, chosen)
+	}
+}
+
 func TestTargetPath(t *testing.T) {
 	repo := metadata.Repo{Name: "file-tree", Path: "repo"}
 	m := newModel(t, builder(git_util.FileTree), repo, aimed(Target{Path: "internal"}))
@@ -125,6 +148,54 @@ func TestTargetItem(t *testing.T) {
 	m = newModel(t, builder(git_util.LinearHistory), repo, aimed(Target{Item: address.Item{Num: 3}}))
 	if m.notice != "poem:3: nothing has that number" {
 		t.Errorf("no tabs: notice %q", m.notice)
+	}
+}
+
+// brokenLinkTab is a fake tab that takes every item, and answers as reply
+// says: it may panic, or say nothing.
+type brokenLinkTab struct {
+	linkTab
+	reply func() tea.Cmd
+}
+
+func (b brokenLinkTab) Goto(address.Item) (ext.Tab, tea.Cmd, bool) { return b, b.reply(), true }
+
+func (b brokenLinkTab) SetSize(w, h int) ext.Tab {
+	b.linkTab = b.linkTab.SetSize(w, h).(linkTab)
+	return b
+}
+
+// TestTargetItemUnanswered checks the screen says nothing has the item when
+// a tab asked fails before it answers, or has no command to answer with.
+func TestTargetItemUnanswered(t *testing.T) {
+	repo := metadata.Repo{Name: "poem", Path: "repo"}
+	recover := func(_ string, fn func()) (panicked bool) {
+		defer func() {
+			if recover() != nil {
+				panicked = true
+			}
+		}()
+		fn()
+		return false
+	}
+	no := func() tea.Msg { return ext.GotoMsg{} }
+	for name, reply := range map[string]func() tea.Cmd{
+		"panics":  func() tea.Cmd { return func() tea.Msg { panic("in Goto's command") } },
+		"nil":     func() tea.Cmd { return nil },
+		"batched": func() tea.Cmd { return tea.Batch(no, func() tea.Msg { panic("after") }) },
+	} {
+		tabs := func(m *Model) {
+			*m = m.WithTabs(func(_ context.Context, tc ext.TabContext) []ext.Tab {
+				return []ext.Tab{
+					ext.Guard(brokenLinkTab{linkTab: linkTab{fakeTab: fakeTab{title: "Alpha"}}, reply: reply}, tc, "Alpha", recover),
+					ext.Guard(linkTab{fakeTab: fakeTab{title: "Beta"}}, tc, "Beta", recover),
+				}
+			}, access.Viewer{})
+		}
+		m := newModel(t, builder(git_util.LinearHistory), repo, tabs, aimed(Target{Item: address.Item{Num: 3}}))
+		if !strings.Contains(plainView(m), "poem:3: nothing has that number") {
+			t.Errorf("%s: tab %v, notice %q", name, m.tab, m.notice)
+		}
 	}
 }
 

@@ -53,7 +53,7 @@ func newModelIn(t *testing.T, ctx context.Context, build fixture, repo metadata.
 	}
 	open := func(metadata.Repo) (Git, error) { return git.Open(fs, "repo") }
 	m := New(ctx, repo, open, "ssh://example/"+repo.Path, true, sizes)
-	m.SetSize(100, 30)
+	m = m.SetSize(100, 30)
 	for _, c := range configure {
 		c(&m)
 	}
@@ -177,7 +177,7 @@ func TestTipCommitLoaded(t *testing.T) {
 func TestOpenFailureIsReported(t *testing.T) {
 	open := func(metadata.Repo) (Git, error) { return nil, errors.New("disk on fire") }
 	m := New(context.Background(), metadata.Repo{Name: "broken", Path: "repo"}, open, "", true, sizes)
-	m.SetSize(100, 30)
+	m = m.SetSize(100, 30)
 	m = drive.Run(m, m.Init())
 	plain := plainView(m)
 	if !strings.Contains(plain, "Failed to open repository") || !strings.Contains(plain, "disk on fire") {
@@ -225,7 +225,7 @@ func TestHeadFailureIsReported(t *testing.T) {
 		return brokenHead{r}, err
 	}
 	m := New(context.Background(), metadata.Repo{Name: "linear", Path: "repo"}, open, "", true, sizes)
-	m.SetSize(100, 30)
+	m = m.SetSize(100, 30)
 	m = drive.Run(m, m.Init())
 
 	plain := plainView(m)

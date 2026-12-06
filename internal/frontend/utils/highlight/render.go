@@ -59,7 +59,12 @@ func newTheme(dark bool) *theme {
 func toSGR(e chroma.StyleEntry) sgr {
 	var s ansi.Style
 	if e.Colour.IsSet() {
-		s = s.ForegroundColor(color.RGBA{R: e.Colour.Red(), G: e.Colour.Green(), B: e.Colour.Blue(), A: 0xff})
+		s = s.ForegroundColor(color.RGBA{
+			R: e.Colour.Red(),
+			G: e.Colour.Green(),
+			B: e.Colour.Blue(),
+			A: 0xff,
+		})
 	}
 	if e.Bold == chroma.Yes {
 		s = s.Bold()

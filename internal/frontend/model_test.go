@@ -15,6 +15,7 @@ import (
 	"github.com/onee-only/sshtash/assets/license"
 	"github.com/onee-only/sshtash/internal/frontend/detail"
 	"github.com/onee-only/sshtash/internal/frontend/ext"
+	"github.com/onee-only/sshtash/internal/frontend/hello"
 	"github.com/onee-only/sshtash/internal/frontend/index"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/repos"
@@ -361,6 +362,16 @@ func TestLicensesFromHello(t *testing.T) {
 	}
 	if m = drive.Press(tea.Model(m), "esc").(Model); m.screen != screenHello {
 		t.Errorf("esc on the list: screen %d, want hello", m.screen)
+	}
+}
+
+// TestHelloDoneLate checks enter on the hello screen, answered once the
+// user has gone on to the licenses, does not take them from it.
+func TestHelloDoneLate(t *testing.T) {
+	m := drive.Press(tea.Model(openStub(t)), "esc").(Model)
+	m = drive.Press(tea.Model(m), "l").(Model)
+	if tm, _ := m.Update(hello.DoneMsg{}); tm.(Model).screen != screenLicenses {
+		t.Errorf("screen %d, want the licenses still", tm.(Model).screen)
 	}
 }
 

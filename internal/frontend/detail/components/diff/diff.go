@@ -167,7 +167,11 @@ func New(ctx context.Context, st Styles, l limits.Limits) Model {
 // commit when it is that ref's tip.
 func (m Model) Open(r Reader, commit, focus, tipOf string) (Model, tea.Cmd) {
 	m.git, m.tipOf = r, tipOf
-	return m.show(Model{commit: commit, focus: focus, focusOpen: focus != ""})
+	return m.show(Model{
+		commit:    commit,
+		focus:     focus,
+		focusOpen: focus != "",
+	})
 }
 
 // OpenFixed shows the diff r lists for no commit (Compare is asked with
@@ -187,7 +191,13 @@ func (m Model) CompareWith(base git.Ref) (Model, tea.Cmd) {
 	if m.commit == "" || m.title != "" {
 		return m, nil
 	}
-	next := Model{commit: m.commit, base: base, twoDot: m.twoDot, own: m.own, wrap: m.wrap}
+	next := Model{
+		commit: m.commit,
+		base:   base,
+		twoDot: m.twoDot,
+		own:    m.own,
+		wrap:   m.wrap,
+	}
 	if m.base.Full == "" {
 		next.own = m.cursor
 	}
@@ -209,7 +219,11 @@ func (m Model) show(d Model) (Model, tea.Cmd) {
 	g, commit, base, mergeBase := m.git, m.commit, m.base.Full, !m.twoDot
 	return m, func() tea.Msg {
 		cmp, err := g.Compare(ctx, base, commit, mergeBase)
-		return listedMsg{job: job, cmp: cmp, err: err}
+		return listedMsg{
+			job: job,
+			cmp: cmp,
+			err: err,
+		}
 	}
 }
 
@@ -315,7 +329,12 @@ func (m Model) Work() (Model, tea.Cmd) {
 	g, c, maxSize := m.git, m.changes[i], m.limits.FileSize
 	return m, func() tea.Msg {
 		d, err := g.FileDiff(ctx, c, maxSize)
-		return diffedMsg{job: job, index: i, diff: d, err: err}
+		return diffedMsg{
+			job:   job,
+			index: i,
+			diff:  d,
+			err:   err,
+		}
 	}
 }
 
@@ -361,7 +380,11 @@ func (m *Model) applyFile(msg diffedMsg) {
 	}
 	// The slice is shared with older copies of the Model; they are not
 	// used again.
-	m.files[msg.index] = result{done: true, diff: msg.diff, err: msg.err}
+	m.files[msg.index] = result{
+		done: true,
+		diff: msg.diff,
+		err:  msg.err,
+	}
 	m.trim()
 	if m.open && m.cursor == msg.index {
 		m.layout(true)
@@ -423,7 +446,11 @@ func (m Model) back() (Model, tea.Cmd) {
 		m.open = false
 		return m, nil
 	case m.base.Full != "":
-		return m.show(Model{commit: m.commit, cursor: m.own, wrap: m.wrap})
+		return m.show(Model{
+			commit: m.commit,
+			cursor: m.own,
+			wrap:   m.wrap,
+		})
 	}
 	return m.Close(), nil
 }
@@ -463,10 +490,7 @@ func (m *Model) layout(reset bool) {
 	m.shown = m.cursor
 	y := vp.YOffset()
 
-	vp.LeftGutterFunc = viewport.NoGutter
-	vp.SoftWrap = false
-	vp.SetHorizontalStep(0)
-	vp.SetXOffset(0)
+	pane.Clear(vp)
 	m.oldNo, m.newNo = nil, nil
 	if note := fileNote(m.changes[m.cursor], f, m.limits); note != "" {
 		vp.SetContent(m.styles.Note.Render(note))
@@ -474,12 +498,8 @@ func (m *Model) layout(reset bool) {
 	}
 
 	lines := m.lines(f.diff)
-	vp.LeftGutterFunc = m.gutter()
-	if !m.wrap {
-		vp.SetHorizontalStep(pane.HorizontalStep)
-		if pad := pane.SidePad(vp, false); pad != "" {
-			lines[text.Widest(lines)] += pad
-		}
+	if pad := pane.Code(vp, m.gutter(), m.wrap); pad != "" {
+		lines[text.Widest(lines)] += pad
 	}
 	pane.SetLines(vp, lines, m.wrap)
 	vp.SetYOffset(y)

@@ -21,7 +21,7 @@ import (
 func (m Model) Work() (Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	// One render at a time (see markdown.Renders).
-	cmds = append(cmds, m.renders.Start(m.renderWant(), m.mdKey, m.raw))
+	cmds = append(cmds, m.renders.Start(m.ctx, m.renderWant(), m.mdKey, m.raw))
 	switch want := m.paintWant(); {
 	case want == m.color || want == (key{}):
 		m.stopPaint()
@@ -43,7 +43,10 @@ func (m Model) paintWant() key {
 	if !m.loaded() || m.kind != browse.Text || m.lexer == nil {
 		return key{}
 	}
-	return key{id: m.key, dark: m.dark}
+	return key{
+		id:   m.key,
+		dark: m.dark,
+	}
 }
 
 // startPaint highlights the file for want in the background.
@@ -55,7 +58,12 @@ func (m *Model) startPaint(want key) tea.Cmd {
 	paint, lexer, lines, id := m.highlight, m.lexer, m.lines, m.paintJob.ID()
 	return func() tea.Msg {
 		painted, err := paint(ctx, lexer, lines, want.dark)
-		return paintedMsg{job: id, key: want, lines: painted, err: err}
+		return paintedMsg{
+			job:   id,
+			key:   want,
+			lines: painted,
+			err:   err,
+		}
 	}
 }
 
@@ -83,7 +91,11 @@ func (m Model) renderWant() markdown.Key {
 	if !m.loaded() || !m.rendered || !m.markdown() {
 		return markdown.Key{}
 	}
-	return markdown.Key{ID: m.key, Width: markdown.Width(m.width), Dark: m.dark}
+	return markdown.Key{
+		ID:    m.key,
+		Width: markdown.Width(m.width),
+		Dark:  m.dark,
+	}
 }
 
 // applyRender shows the rendered Markdown, if it is for the file as shown

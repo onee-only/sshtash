@@ -29,7 +29,6 @@ func TestRuntime(t *testing.T) {
 		{tea.SetClipboard("x")(), true},
 		{tea.SetPrimaryClipboard("x")(), true},
 		{tea.RequestWindowSize(), true},
-		{tea.Println("x")(), true},
 
 		{tea.KeyPressMsg{Code: 'q', Text: "q"}, false},
 		{tea.PasteMsg{Content: "x"}, false},
@@ -39,6 +38,7 @@ func TestRuntime(t *testing.T) {
 		{tea.Suspend(), false},
 		{tea.Raw("\x1b]52;c;eA==\x07")(), false},
 		{tea.ClearScreen(), false},
+		{tea.Println("x")(), false}, // nothing in the alternate screen
 		{tea.ReadClipboard(), false},
 		{reply{}, false},
 		{nil, false},

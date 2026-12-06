@@ -28,6 +28,26 @@ func SidePad(vp *viewport.Model, wrap bool) string {
 	return strings.Repeat(" ", ansi.StringWidth(vp.LeftGutterFunc(viewport.GutterContext{})))
 }
 
+// Clear has vp show what it is given next as it is: no gutter, no
+// wrapping, no scrolling sideways, from its left edge.
+func Clear(vp *viewport.Model) {
+	vp.LeftGutterFunc = viewport.NoGutter
+	vp.SoftWrap = false
+	vp.SetHorizontalStep(0)
+	vp.SetXOffset(0)
+}
+
+// Code has vp show lines of code (see SetLines) beside gutter, scrolled
+// sideways unless they are wrapped; it returns what to append to the widest
+// of them so that its end can be scrolled to (see SidePad).
+func Code(vp *viewport.Model, gutter viewport.GutterFunc, wrap bool) (pad string) {
+	vp.LeftGutterFunc = gutter
+	if !wrap {
+		vp.SetHorizontalStep(HorizontalStep)
+	}
+	return SidePad(vp, wrap)
+}
+
 // Rows is where the lines SetLines gave the viewport are: Starts holds the
 // row each line starts on, and Total how many rows there are. Without
 // wrapping, a line is its row.
@@ -113,7 +133,11 @@ func SetLines(vp *viewport.Model, lines []string, wrap bool) Rows {
 		gutter = viewport.NoGutter
 	}
 	width := max(vp.Width()-ansi.StringWidth(gutter(viewport.GutterContext{})), 1)
-	r := Rows{Starts: make([]int, len(lines)), lines: len(lines), width: width}
+	r := Rows{
+		Starts: make([]int, len(lines)),
+		lines:  len(lines),
+		width:  width,
+	}
 	var rows []string
 	for i, l := range lines {
 		r.Starts[i] = len(rows)

@@ -7,6 +7,7 @@ package text
 
 import (
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -16,8 +17,21 @@ import (
 // TabWidth is the tab stop width text is expanded to.
 const TabWidth = 4
 
-// DateLayout is how commit dates are shown.
-const DateLayout = "2006-01-02"
+// dateLayout is how commit dates are shown.
+const dateLayout = "2006-01-02"
+
+// DateWidth is how wide a date is shown (see Date).
+const DateWidth = len(dateLayout)
+
+// Date is t as a commit's date is shown, DateWidth cells wide: a year past
+// 9999, or before 0, which a commit may claim, is cut to fit.
+func Date(t time.Time) string {
+	s := t.Format(dateLayout)
+	if len(s) > DateWidth {
+		s = s[:DateWidth-1] + "…"
+	}
+	return s
+}
 
 // MinPathWidth is the least of a path that a line cutting it keeps.
 const MinPathWidth = 8

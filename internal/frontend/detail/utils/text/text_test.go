@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -58,6 +59,23 @@ func TestLines(t *testing.T) {
 	}
 	if got := Lines(""); len(got) != 1 || got[0] != "" {
 		t.Errorf("Lines(\"\") = %q, want one empty line", got)
+	}
+}
+
+// TestDate checks a date is DateWidth cells, whatever its year.
+func TestDate(t *testing.T) {
+	for _, tc := range []struct {
+		t    time.Time
+		want string
+	}{
+		{time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC), "2026-12-06"},
+		{time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), "10000-01-…"},
+		{time.Date(-1, 12, 31, 0, 0, 0, 0, time.UTC), "-0001-12-…"},
+	} {
+		got := Date(tc.t)
+		if got != tc.want || ansi.StringWidth(got) != DateWidth {
+			t.Errorf("Date(%v) = %q, want %q, %d cells", tc.t, got, tc.want, DateWidth)
+		}
 	}
 }
 

@@ -23,6 +23,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/components/repoform"
 	"github.com/onee-only/sshtash/internal/frontend/utils/job"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
+	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/storage/metadata"
 )
 
@@ -86,7 +87,10 @@ type Model struct {
 	list    list.Model
 	loading bool
 	listed  uint64 // the load whose listing is shown, to tag again
-	err     error
+	// retag is that the tags may have changed as a load ran, after it
+	// asked for them: it asks again once it is done.
+	retag bool
+	err   error
 
 	sort  sortMode
 	query string // the active filter query, empty when unfiltered
@@ -214,7 +218,12 @@ func (m Model) retagCmd() tea.Cmd {
 			repos = append(repos, it.repo)
 		}
 	}
-	return func() tea.Msg { return retaggedMsg{id: id, tags: tagger(ctx, repos)} }
+	return func() tea.Msg {
+		return retaggedMsg{
+			id:   id,
+			tags: tagger(ctx, repos),
+		}
+	}
 }
 
 // loadCmd starts a load with the current sort and filter options, off the UI
@@ -227,7 +236,11 @@ func (m *Model) loadCmd() tea.Cmd {
 	id, loader, tagger, opts := m.load.ID(), m.loader, m.tagger, m.listOptions()
 	return func() tea.Msg {
 		repos, err := loader(ctx, opts)
-		msg := reposLoadedMsg{id: id, repos: repos, err: err}
+		msg := reposLoadedMsg{
+			id:    id,
+			repos: repos,
+			err:   err,
+		}
 		if err == nil && tagger != nil {
 			msg.tags = tagger(ctx, repos)
 		}
@@ -260,12 +273,13 @@ func (m Model) SetNotice(s string) Model {
 // (whose height varies with the search line and expanded help). The list is
 // capped at maxListWidth; any extra terminal width is used by View to center
 // the list.
-func (m *Model) SetSize(width, height int) {
+func (m Model) SetSize(width, height int) Model {
 	m.width = width
 	m.height = height
 	m.footer = m.footer.SetWidth(width)
 	m.form = m.form.SetWidth(m.listWidth() - listIndent)
 	m.relayout()
+	return m
 }
 
 // titleHeight is the number of lines the title line occupies, including the
@@ -307,18 +321,19 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		if !m.filtering {
 			return m, nil
 		}
-		paste.Content = repoform.OneLine(paste.Content)
+		paste.Content = widget.OneLine(paste.Content)
 		var cmd tea.Cmd
 		m.filter, cmd = m.filter.Update(paste)
 		return m, cmd
 	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.SetSize(msg.Width, msg.Height)
+		m = m.SetSize(msg.Width, msg.Height)
 		return m, nil
 
 	case relabeledMsg:
 		// Waiting first, then asking: no change is missed.
+		m.retag = m.loading
 		return m, tea.Batch(m.relabelCmd(), m.retagCmd())
 
 	case retaggedMsg:
@@ -342,10 +357,15 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		m.listed = msg.id
 		m.loading = false
 		m.err = msg.err
+		retag := m.retag
+		m.retag = false
 		if msg.err == nil {
 			items := make([]list.Item, len(msg.repos))
 			for i, r := range msg.repos {
-				items[i] = item{repo: r, tags: msg.tags[r.Path]}
+				items[i] = item{
+					repo: r,
+					tags: msg.tags[r.Path],
+				}
 			}
 			cmd := m.list.SetItems(items)
 			// The list keeps the cursor where it was on its page, past the
@@ -353,6 +373,9 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			// selected. The last is.
 			if n := len(items); n > 0 && m.list.Index() >= n {
 				m.list.Select(n - 1)
+			}
+			if retag {
+				cmd = tea.Batch(cmd, m.retagCmd())
 			}
 			return m, cmd
 		}

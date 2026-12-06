@@ -61,7 +61,8 @@ func (i item) createdString() string {
 // relTime renders a duration as a compact relative time such as " 3mo ago" or
 // "45m  ago": a right-aligned two-digit count, a left-aligned two-char unit,
 // then "ago". Every result is relTimeWidth columns wide, so a column of them
-// lines up on both edges. Durations are clamped to 99 of their unit.
+// lines up on both edges, which widget.Ago's, for prose, do not. Durations
+// are clamped to 99 of their unit.
 func relTime(d time.Duration) string {
 	if d < 0 {
 		d = 0
@@ -109,7 +110,12 @@ type delegate struct {
 	now    func() time.Time // the clock update times are told by
 }
 
-func newDelegate(s styles, now func() time.Time) delegate { return delegate{styles: s, now: now} }
+func newDelegate(s styles, now func() time.Time) delegate {
+	return delegate{
+		styles: s,
+		now:    now,
+	}
+}
 
 func (d delegate) Height() int  { return 2 }
 func (d delegate) Spacing() int { return 1 }

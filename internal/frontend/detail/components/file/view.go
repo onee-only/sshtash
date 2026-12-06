@@ -58,7 +58,7 @@ func (m Model) gutter() viewport.GutterFunc {
 // errText explains why a file could not be loaded, within l.
 func errText(err error, l limits.Limits) string {
 	if errors.Is(err, git.ErrTooLarge) {
-		return "File too large to display (" + l.TooLarge() + ")."
+		return l.TooLarge("File")
 	}
 	return "Failed to load file:\n" + err.Error()
 }
@@ -226,7 +226,9 @@ func (m Model) Hints(extra ...keyhint.Binding) []keyhint.Binding {
 		}
 		hints = append(hints, keyhint.Bind("r", desc).Dropped(1))
 	}
-	hints = append(hints, keyhint.Bind("d", "diff").Dropped(5))
+	if !m.blameShown() {
+		hints = append(hints, keyhint.Bind("d", "diff").Dropped(5))
+	}
 	hints = append(hints, extra...)
 	if m.query != "" {
 		return append(hints, keyhint.Bind("esc/q", "clear find"))

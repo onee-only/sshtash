@@ -30,3 +30,17 @@ func TestAgo(t *testing.T) {
 		t.Errorf("FirstLine %q", got)
 	}
 }
+
+// TestOneLine checks pasted text is put on one line: breaks at its end
+// dropped, those within it spaces.
+func TestOneLine(t *testing.T) {
+	for in, want := range map[string]string{
+		"name":           "name",
+		"name\n":         "name",
+		"a\r\nb\nc\rd\n": "a b c d",
+	} {
+		if got := widget.OneLine(in); got != want {
+			t.Errorf("OneLine(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

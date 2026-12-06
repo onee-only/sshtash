@@ -24,6 +24,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/components/repoform"
 	"github.com/onee-only/sshtash/internal/frontend/utils/cursor"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
+	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/repos"
 	"github.com/onee-only/sshtash/internal/storage/metadata"
 )
@@ -116,7 +117,11 @@ func New(ctx context.Context, st Styles, editor Editor, repo metadata.Repo) Mode
 	is.Cursor.Blink = false
 	in.SetStyles(is)
 	return Model{
-		ctx: ctx, id: tabs.Add(1), styles: st, editor: editor, repo: repo,
+		ctx:     ctx,
+		id:      tabs.Add(1),
+		styles:  st,
+		editor:  editor,
+		repo:    repo,
 		form:    repoform.New(st.Form, "save"),
 		confirm: in,
 		width:   1,
@@ -182,7 +187,12 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, nil
 		}
 		m.mode = viewing
-		return m, func() tea.Msg { return DeletedMsg{Repo: msg.repo, Err: msg.err} }
+		return m, func() tea.Msg {
+			return DeletedMsg{
+				Repo: msg.repo,
+				Err:  msg.err,
+			}
+		}
 	case settingReadMsg:
 		return m.settingRead(msg), nil
 	case settingsSavedMsg:
@@ -203,7 +213,7 @@ func (m Model) paste(msg tea.PasteMsg) (Model, tea.Cmd) {
 	case m.mode == editing:
 		m.form, cmd = m.form.Update(msg)
 	case m.mode == deleting && !m.busy:
-		msg.Content = repoform.OneLine(msg.Content)
+		msg.Content = widget.OneLine(msg.Content)
 		m.confirm, cmd = m.confirm.Update(msg)
 	}
 	return m, cmd
@@ -267,8 +277,17 @@ func (m Model) confirmKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 func (m Model) save(msg repoform.SubmitMsg) tea.Cmd {
 	ctx, editor, name, tab := m.ctx, m.editor, m.repo.Name, m.id
 	return func() tea.Msg {
-		repo, err := editor.Update(ctx, name, repos.Change{Name: msg.Name, Description: msg.Description, Private: msg.Private})
-		return savedMsg{tab: tab, name: name, repo: repo, err: err}
+		repo, err := editor.Update(ctx, name, repos.Change{
+			Name:        msg.Name,
+			Description: msg.Description,
+			Private:     msg.Private,
+		})
+		return savedMsg{
+			tab:  tab,
+			name: name,
+			repo: repo,
+			err:  err,
+		}
 	}
 }
 
@@ -276,7 +295,11 @@ func (m Model) save(msg repoform.SubmitMsg) tea.Cmd {
 func (m Model) remove() tea.Cmd {
 	ctx, editor, repo, tab := m.ctx, m.editor, m.repo, m.id
 	return func() tea.Msg {
-		return deletedMsg{tab: tab, repo: repo, err: editor.Delete(ctx, repo.Name)}
+		return deletedMsg{
+			tab:  tab,
+			repo: repo,
+			err:  editor.Delete(ctx, repo.Name),
+		}
 	}
 }
 

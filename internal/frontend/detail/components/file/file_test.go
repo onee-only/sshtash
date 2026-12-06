@@ -114,7 +114,7 @@ func (h host) show(p, rev string) host {
 // at moves the open file to rev, as the screen does when it pins another
 // revision.
 func (h host) at(rev string) host {
-	h.m = h.m.Unload()
+	h.m = h.m.Reset()
 	return h.load(rev)
 }
 
@@ -261,7 +261,7 @@ func TestNonText(t *testing.T) {
 	for p, want := range map[string]string{
 		"empty.txt":  "(empty file)",
 		"image.bin":  "Binary file not shown.",
-		"big.log":    "File too large to display (over 1 MiB).",
+		"big.log":    "File is too large to display (over 1 MiB).",
 		"link":       "Symbolic link to src/main.go",
 		"vendor/lib": "Submodule at commit " + git_util.FileKindsSubmoduleCommit,
 	} {
@@ -460,7 +460,7 @@ func TestRendersOneAtATimeAcrossRevisions(t *testing.T) {
 		t.Fatal("r started no render")
 	}
 	// The screen pins another revision while it runs.
-	h.m = h.m.Unload()
+	h.m = h.m.Reset()
 	var load tea.Cmd
 	h.m, load = h.m.Load(r, commits[1].Hash)
 	var work tea.Cmd
@@ -612,7 +612,7 @@ func TestHighlightCancelled(t *testing.T) {
 	for name, move := range map[string]func(file.Model) file.Model{
 		"closing":            func(m file.Model) file.Model { return m.Close() },
 		"another file":       func(m file.Model) file.Model { return m.Open("crlf.txt") },
-		"another revision":   func(m file.Model) file.Model { return m.Unload() },
+		"another revision":   func(m file.Model) file.Model { return m.Reset() },
 		"another background": func(m file.Model) file.Model { m, _ = m.SetDark(false).Work(); return m },
 	} {
 		b := newBlockingHighlighter()
@@ -654,13 +654,15 @@ func TestJobsStopWithTheContext(t *testing.T) {
 // dropped.
 func TestStaleLoad(t *testing.T) {
 	r, commits := repo(t, moveFixture)
-	h := newHost(t, r)
-	h.m = h.m.Open("kept.txt")
-	var old, cmd tea.Cmd
-	h.m, old = h.m.Load(r, commits[1].Hash)
-	h.m = h.m.Unload()
-	h.m, cmd = h.m.Load(r, commits[0].Hash)
 	for _, order := range drive.Orders(2) {
+		// Afresh for each order: a load done stops its job, whose context
+		// a copy of the view shares.
+		h := newHost(t, r)
+		h.m = h.m.Open("kept.txt")
+		var old, cmd tea.Cmd
+		h.m, old = h.m.Load(r, commits[1].Hash)
+		h.m = h.m.Reset()
+		h.m, cmd = h.m.Load(r, commits[0].Hash)
 		held := drive.Hold(h, tea.Batch(old, cmd))
 		held.Deliver(order...)
 		if got := held.Settle(); top(got) != "1 │ changed" {
@@ -690,7 +692,7 @@ func TestFollowsRevision(t *testing.T) {
 	if h = h.load(commits[1].Hash); top(h) != "  4 │ more" {
 		t.Errorf("resumed at %q, want line 4 on top", top(h))
 	}
-	h.m = h.m.Unload().Restore(10)
+	h.m = h.m.Reset().Restore(10)
 	if h = h.load(commits[1].Hash); top(h) != " 11 │ more" {
 		t.Errorf("restored at %q, want line 11 on top", top(h))
 	}
@@ -704,7 +706,11 @@ func TestFollowsRevision(t *testing.T) {
 func TestMissing(t *testing.T) {
 	r, commits := repo(t, moveFixture)
 	h := newHost(t, r).show("gone/deep/old.txt", commits[1].Hash)
-	if h = h.at(commits[0].Hash); h.last() != (file.MissingMsg{Path: "gone/deep/old.txt", Dir: ""}) {
+	want := file.MissingMsg{
+		Rev:  commits[0].Hash,
+		Path: "gone/deep/old.txt",
+	}
+	if h = h.at(commits[0].Hash); h.last() != want {
 		t.Errorf("asked %+v, want the missing file and the root", h.asked)
 	}
 }

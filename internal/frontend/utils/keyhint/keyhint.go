@@ -28,7 +28,12 @@ type Binding struct {
 }
 
 // Bind is a Binding of key to desc, never left out by Fit.
-func Bind(key, desc string) Binding { return Binding{Key: key, Desc: desc} }
+func Bind(key, desc string) Binding {
+	return Binding{
+		Key:  key,
+		Desc: desc,
+	}
+}
 
 // Dropped returns b as left out by Fit at rank n (see Binding.Drop).
 func (b Binding) Dropped(n int) Binding {
@@ -77,6 +82,9 @@ func (s Styles) Fit(width int, more Binding, bs ...Binding) (string, bool) {
 			break
 		}
 		keep = slices.Delete(keep, drop, drop+1)
+	}
+	if len(keep) == len(bs) {
+		return s.Line(bs...), false // none could be left out
 	}
 	return s.Line(append(keep, more)...), true
 }

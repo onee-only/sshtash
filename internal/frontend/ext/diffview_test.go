@@ -46,9 +46,6 @@ func TestDiffView(t *testing.T) {
 	if v = drive.Press(v, "esc"); v.IsOpen() {
 		t.Error("esc from the list did not close it")
 	}
-	if a, d := ext.DiffCount([]byte("a\nb\n"), []byte("a\nc\nd\n"), 0); a != 2 || d != 1 {
-		t.Errorf("DiffCount %d %d", a, d)
-	}
 }
 
 // TestDiffViewHunks checks files that are their hunks are shown as they
@@ -84,5 +81,26 @@ func TestDiffViewHunks(t *testing.T) {
 	}
 	if out := ansi.Strip(drive.Press(v, "down", "down", "enter").View()); !strings.Contains(out, "Renamed without changes.") {
 		t.Errorf("b.go:\n%s", out)
+	}
+}
+
+// TestDiffViewHunksTooLarge checks a file whose hunks are over the size is
+// not shown, as its content would not be.
+func TestDiffViewHunksTooLarge(t *testing.T) {
+	files := []ext.DiffFile{{
+		Path:   "big.txt",
+		Status: ext.ChangeModified,
+		Hunks: []ext.DiffHunk{{
+			NewCount: 1,
+			Lines:    []ext.DiffLine{{Op: ext.DiffAdd, Text: strings.Repeat("x", 100)}},
+		}},
+	}}
+	v, cmd := ext.NewDiffView(t.Context(), ext.Theme{}, "big", files, 50)
+	v = drive.Run(v.SetSize(80, 20), cmd)
+	for range 4 {
+		v = drive.Send(v, nil)
+	}
+	if out := ansi.Strip(drive.Press(v, "enter").View()); !strings.Contains(out, "too large") || strings.Contains(out, "xxxx") {
+		t.Errorf("big.txt:\n%s", out)
 	}
 }

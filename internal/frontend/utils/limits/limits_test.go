@@ -7,10 +7,10 @@ import "testing"
 
 // TestTooLarge checks how large is too large is said.
 func TestTooLarge(t *testing.T) {
-	if got := (Limits{FileSize: 10}).TooLarge(); got != "over 10 bytes" {
+	if got := (Limits{FileSize: 10}).TooLarge("File"); got != "File is too large to display (over 10 bytes)." {
 		t.Errorf("TooLarge = %q", got)
 	}
-	if got := (Limits{FileSize: 1 << 20}).TooLarge(); got != "over 1 MiB" {
+	if got := (Limits{FileSize: 1 << 20}).TooLarge("README.md"); got != "README.md is too large to display (over 1 MiB)." {
 		t.Errorf("TooLarge = %q", got)
 	}
 }

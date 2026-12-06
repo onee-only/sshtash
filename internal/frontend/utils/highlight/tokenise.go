@@ -45,11 +45,17 @@ func Highlight(ctx context.Context, lexer chroma.Lexer, lines []string, dark boo
 	if maxBytes > 0 && int64(size) > maxBytes {
 		return nil, ErrTooLarge
 	}
-	it, err := chroma.Coalesce(lexer).Tokenise(nil, strings.Join(lines, "\n"))
+	// Not EnsureLF, chroma's default, which makes a lone CR a newline: the
+	// tokens would run a line ahead of the painter from there.
+	it, err := chroma.Coalesce(lexer).Tokenise(&chroma.TokeniseOptions{State: "root"}, strings.Join(lines, "\n"))
 	if err != nil {
 		return nil, err
 	}
-	p := painter{theme: themeFor(dark), lines: lines, out: make([]string, 0, len(lines))}
+	p := painter{
+		theme: themeFor(dark),
+		lines: lines,
+		out:   make([]string, 0, len(lines)),
+	}
 	for t := it(); t != chroma.EOF && !p.done(); t = it() {
 		if err := ctx.Err(); err != nil {
 			return nil, err

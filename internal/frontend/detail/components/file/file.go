@@ -20,7 +20,7 @@
 //
 // The file, its display modes, its find and whether blame is on are kept
 // across revisions: the screen unloads the content when it pins another
-// revision (Unload) and loads it there (Load). The view's place, for going
+// revision (Reset) and loads it there (Load). The view's place, for going
 // back to it later, is a Place.
 package file
 
@@ -60,10 +60,10 @@ type Highlighter func(ctx context.Context, lexer chroma.Lexer, lines []string, d
 // CloseMsg asks the screen to close the view, which was showing Path.
 type CloseMsg struct{ Path string }
 
-// MissingMsg says the revision has no file at Path (it was removed, or is a
-// directory there); Dir is its nearest ancestor directory that the revision
+// MissingMsg says the revision Rev has no file at Path (it was removed, or
+// is a directory there); Dir is its nearest ancestor directory that Rev
 // has, for the screen to list in its place.
-type MissingMsg struct{ Path, Dir string }
+type MissingMsg struct{ Rev, Path, Dir string }
 
 // DiffMsg asks the screen for the diff of Commit, opened on Path.
 type DiffMsg struct{ Commit, Path string }
@@ -167,7 +167,7 @@ type Model struct {
 	blameJob job.Job
 	blaming  string
 	// The Markdown renders: not the content's, so that dropping the
-	// content (Unload) does not forget the one in flight.
+	// content (Reset) does not forget the one in flight.
 	renders markdown.Renders
 }
 
@@ -239,7 +239,10 @@ func New(ctx context.Context, st Styles, l limits.Limits) Model {
 		input:   newFindInput(),
 		width:   1,
 		height:  1,
-		renders: markdown.Renders{MaxBytes: l.RenderSize},
+		renders: markdown.Renders{
+			MaxBytes: l.RenderSize,
+			Slots:    l.Renders,
+		},
 	}
 }
 
@@ -294,7 +297,11 @@ func (m Model) Place() Place {
 	if m.path == "" {
 		return Place{}
 	}
-	p := Place{Path: m.path, Blame: m.blame, Line: m.line}
+	p := Place{
+		Path:  m.path,
+		Blame: m.blame,
+		Line:  m.line,
+	}
 	if m.loaded() {
 		p.Offset = m.vp.YOffset()
 	}
@@ -303,7 +310,7 @@ func (m Model) Place() Place {
 
 // Close closes the view, cancelling its jobs.
 func (m Model) Close() Model {
-	m = m.Unload()
+	m = m.Reset()
 	m.input.Blur()
 	m.path, m.from, m.fromRev = "", git.TreeEntry{}, ""
 	m.wrap, m.rendered, m.blame, m.line, m.narrow, m.pad = false, false, false, 0, false, ""
@@ -311,10 +318,10 @@ func (m Model) Close() Model {
 	return m
 }
 
-// Unload drops the content, for the screen to load the file at another
+// Reset drops the content, for the screen to load the file at another
 // revision, cancelling the jobs made for it. The file, its modes and its find
 // are kept.
-func (m Model) Unload() Model {
+func (m Model) Reset() Model {
 	m.stopPaint()
 	m.stopBlame()
 	m.loading.Stop()
@@ -336,15 +343,20 @@ func (m Model) Load(r Reader, rev string) (Model, tea.Cmd) {
 		return m, nil
 	}
 	m.git, m.rev = r, rev
-	m.loading = job.New()
-	ctx, id, p, maxSize := m.ctx, m.loading.ID(), m.path, m.limits.FileSize
+	m.loading.Stop()
+	var ctx context.Context
+	m.loading, ctx = job.Start(m.ctx)
+	id, p, maxSize := m.loading.ID(), m.path, m.limits.FileSize
 	var entry *git.TreeEntry
 	if m.fromRev == rev {
 		e := m.from
 		entry = &e
 	}
 	return m, func() tea.Msg {
-		msg := loadedMsg{job: id, path: p}
+		msg := loadedMsg{
+			job:  id,
+			path: p,
+		}
 		f, err := browse.ReadFile(ctx, r, rev, p, entry, maxSize)
 		var missing *browse.MissingError
 		if errors.As(err, &missing) {
@@ -359,7 +371,13 @@ func (m Model) Load(r Reader, rev string) (Model, tea.Cmd) {
 // readContent prepares a file read for the view (or the error reading it):
 // text is split into lines, and its language detected.
 func readContent(k, p string, f browse.File, err error) content {
-	c := content{key: k, err: err, kind: f.Kind, size: f.Size, target: f.Target}
+	c := content{
+		key:    k,
+		err:    err,
+		kind:   f.Kind,
+		size:   f.Size,
+		target: f.Target,
+	}
 	if err != nil || f.Kind != browse.Text {
 		return c
 	}
@@ -433,7 +451,12 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 // applyLoad shows a loaded file, where it is to be scrolled to.
 func (m Model) applyLoad(msg loadedMsg) (Model, tea.Cmd) {
 	if msg.missing {
-		return m, func() tea.Msg { return MissingMsg{Path: msg.path, Dir: msg.dir} }
+		missing := MissingMsg{
+			Rev:  m.rev,
+			Path: msg.path,
+			Dir:  msg.dir,
+		}
+		return m, func() tea.Msg { return missing }
 	}
 	m.stopPaint()
 	m.content = msg.content
@@ -470,10 +493,7 @@ func (m *Model) layout(reset bool) {
 	vp := &m.vp
 	y := vp.YOffset()
 	m.rows = pane.Rows{}
-	vp.LeftGutterFunc = viewport.NoGutter
-	vp.SoftWrap = false
-	vp.SetHorizontalStep(0)
-	vp.SetXOffset(0)
+	pane.Clear(vp)
 
 	switch {
 	case m.err != nil:
@@ -486,12 +506,8 @@ func (m *Model) layout(reset bool) {
 		vp.SetContent(m.md)
 	case m.kind == browse.Text:
 		m.narrow = m.blameNarrow()
-		vp.LeftGutterFunc = m.gutter()
-		if !m.wrap {
-			vp.SetHorizontalStep(pane.HorizontalStep)
-		}
 		lines := m.base()
-		m.shown, m.pad = nil, pane.SidePad(vp, m.wrap)
+		m.shown, m.pad = nil, pane.Code(vp, m.gutter(), m.wrap)
 		switch {
 		case m.findActive():
 			m.syncFind()
@@ -543,7 +559,12 @@ func (m Model) press(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "d":
 		if m.rev != "" {
 			commit, p := m.rev, m.path
-			return m, func() tea.Msg { return DiffMsg{Commit: commit, Path: p} }
+			return m, func() tea.Msg {
+				return DiffMsg{
+					Commit: commit,
+					Path:   p,
+				}
+			}
 		}
 	case ":":
 		return m.startFind()

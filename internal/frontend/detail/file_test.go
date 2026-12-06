@@ -13,6 +13,7 @@ import (
 	"github.com/go-git/go-billy/v6"
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/components/code"
+	"github.com/onee-only/sshtash/internal/frontend/detail/components/file"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/storage/metadata"
 	"github.com/onee-only/sshtash/tests/utils/drive"
@@ -195,6 +196,19 @@ func TestFileViewMissingAtRevision(t *testing.T) {
 	}
 	if want := "/  · gone/deep/old.txt not found at " + git.ShortHash(m.rev); !strings.Contains(plainView(m), want) {
 		t.Errorf("view lacks %q:\n%s", want, plainView(m))
+	}
+}
+
+// TestFileViewMissingStale checks a file found missing at a revision the
+// screen has since left does not close the file shown.
+func TestFileViewMissingStale(t *testing.T) {
+	m := openPath(t, newFileKindsModel(t), "src/main.go")
+	m = drive.Send(m, file.MissingMsg{
+		Rev:  "0000000000000000000000000000000000000000",
+		Path: "src/main.go",
+	})
+	if !m.file.IsOpen() {
+		t.Error("a revision left behind closed the file")
 	}
 }
 

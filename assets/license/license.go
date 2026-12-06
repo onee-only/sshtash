@@ -13,7 +13,9 @@ import (
 	"encoding/json"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strings"
+	"sync"
 )
 
 //go:generate go run gen.go
@@ -43,13 +45,16 @@ type Notice struct {
 
 // Notices are those of what the running binary was built with: Go's first,
 // then each module's, as its build info lists them. Nil if it has none.
-func Notices() []Notice {
+func Notices() []Notice { return slices.Clone(built()) }
+
+// built is Notices, found once: they do not change as the binary runs.
+var built = sync.OnceValue(func() []Notice {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return nil
 	}
 	return notices(info, credits())
-}
+})
 
 // credits is credits.json's notices, by module.
 func credits() map[string]string {

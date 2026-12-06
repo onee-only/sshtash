@@ -25,7 +25,6 @@ var runtime = typesOf(
 	tea.SetClipboard("")(),
 	tea.SetPrimaryClipboard("")(),
 	tea.RequestWindowSize(),
-	tea.Println("")(),
 )
 
 func none() tea.Msg { return nil }

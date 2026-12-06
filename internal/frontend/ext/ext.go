@@ -61,6 +61,12 @@ type Theme struct {
 // What a tab's commands reply comes back to that tab alone, a batch's and
 // a sequence's too: a tab is not told other tabs' or the screen's
 // messages, but for tea.BackgroundColorMsg, RevMsg and RenamedMsg.
+//
+// Its methods run on the screen's goroutine, and must not block: the
+// session waits on each, with no way to cut it short. What takes time is
+// done in its commands, which must return once the context it was made in
+// (the screen's, which ends as the screen closes) is done. A panic, in a method or a command, is caught
+// (see Guard), and stops the tab; nothing stops one that hangs.
 type Tab interface {
 	// Init is the tab's first command, run as the screen opens.
 	Init() tea.Cmd

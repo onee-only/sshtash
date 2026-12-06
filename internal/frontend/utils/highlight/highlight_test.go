@@ -169,6 +169,25 @@ func TestHighlightPreservesText(t *testing.T) {
 	}
 }
 
+// TestHighlightLoneCR checks a carriage return within a line is the line's,
+// not a newline: the lines after it are highlighted still.
+func TestHighlightLoneCR(t *testing.T) {
+	lines := []string{
+		"x := 1 // a\rb",
+		"y := 2",
+		"z := 3",
+	}
+	got, err := Highlight(context.Background(), Detect("main.go", ""), lines, true, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range lines {
+		if !strings.Contains(got[i], "\x1b[") {
+			t.Errorf("line %d is not styled: %q", i, got[i])
+		}
+	}
+}
+
 func TestHighlightColorsMultilineComment(t *testing.T) {
 	got, err := Highlight(context.Background(), Detect("main.go", ""), []string{"/* line one", "line two */"}, true, 0)
 	if err != nil {

@@ -102,7 +102,11 @@ func New(ctx context.Context, st Styles) Model {
 	is := in.Styles()
 	is.Cursor.Blink = false
 	in.SetStyles(is)
-	return Model{ctx: ctx, styles: st, input: in}
+	return Model{
+		ctx:    ctx,
+		styles: st,
+		input:  in,
+	}
 }
 
 // Open opens the picker on o's refs, the cursor on its seed.
@@ -150,9 +154,9 @@ func (m Model) Selected() (git.Ref, bool) {
 
 // SetSize sets the columns and the lines the picker may take: a ref's name
 // too long for the columns is cut, so the commit box beside the list stays
-// on screen (0 columns: none is).
-func (m Model) SetSize(w, h int) Model {
-	m.width, m.height = max(w, 0), h
+// on screen (0 columns: none is, unsized).
+func (m Model) SetSize(width, height int) Model {
+	m.width, m.height = max(width, 0), max(height, 1)
 	return m.follow()
 }
 
@@ -225,7 +229,11 @@ func (m Model) typingKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		prefix := strings.TrimSpace(m.input.Value())
 		return m, func() tea.Msg {
 			c, err := resolve(ctx, prefix)
-			return resolvedMsg{id: id, commit: c, err: err}
+			return resolvedMsg{
+				id:     id,
+				commit: c,
+				err:    err,
+			}
 		}
 	}
 	var cmd tea.Cmd
@@ -321,7 +329,10 @@ func (m Model) rows() (rows []row, cursorRow int) {
 			if i > 0 {
 				rows = append(rows, row{ref: -1})
 			}
-			rows = append(rows, row{header: groupLabel(r.Kind), ref: -1})
+			rows = append(rows, row{
+				header: groupLabel(r.Kind),
+				ref:    -1,
+			})
 			prevKind = r.Kind
 		}
 		if i == m.cursor {

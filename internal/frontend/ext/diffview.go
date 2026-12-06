@@ -127,21 +127,20 @@ func (v DiffView) View() string {
 // Hints are the view's key hints.
 func (v DiffView) Hints() []keyhint.Binding { return v.m.Hints() }
 
-// DiffCount is how many lines the diff of old to new adds and deletes, as
-// a DiffView counts them; 0 and 0 for binary content, or over size bytes
-// (if positive).
-func DiffCount(old, new []byte, size int64) (added, deleted int) {
-	d := git.DiffContent(old, new, size)
-	return d.Added, d.Deleted
-}
-
 // fixedFiles is files, read as a repository's diff is.
 type fixedFiles []DiffFile
 
 func (f fixedFiles) Compare(context.Context, string, string, bool) (git.Comparison, error) {
-	cmp := git.Comparison{Head: "fixed", Changes: make([]git.Change, len(f))}
+	cmp := git.Comparison{
+		Head:    "fixed",
+		Changes: make([]git.Change, len(f)),
+	}
 	for i, file := range f {
-		c := git.Change{Status: gitStatus[file.Status], FromKind: git.EntryFile, ToKind: git.EntryFile}
+		c := git.Change{
+			Status:   gitStatus[file.Status],
+			FromKind: git.EntryFile,
+			ToKind:   git.EntryFile,
+		}
 		id := strconv.Itoa(i)
 		switch file.Status {
 		case ChangeAdded:
@@ -170,7 +169,7 @@ func (f fixedFiles) FileDiff(_ context.Context, c git.Change, maxSize int64) (gi
 		return git.FileDiff{}, nil
 	}
 	if f[i].sent() {
-		return hunksDiff(f[i]), nil
+		return hunksDiff(f[i], maxSize), nil
 	}
 	var old, new []byte
 	if c.FromHash != "" {
@@ -205,16 +204,32 @@ var (
 	gitOp = map[DiffOp]git.DiffOp{DiffContext: git.DiffContext, DiffAdd: git.DiffAdd, DiffDelete: git.DiffDelete}
 )
 
-// hunksDiff is the diff of a file that is its hunks.
-func hunksDiff(f DiffFile) git.FileDiff {
+// hunksDiff is the diff of a file that is its hunks: TooLarge, as a
+// file's content would be, if their lines are over maxSize bytes (if
+// positive).
+func hunksDiff(f DiffFile, maxSize int64) git.FileDiff {
 	if f.Binary {
 		return git.FileDiff{Binary: true}
+	}
+	if maxSize > 0 {
+		var size int64
+		for _, h := range f.Hunks {
+			for _, l := range h.Lines {
+				size += int64(len(l.Text)) + 1
+			}
+		}
+		if size > maxSize {
+			return git.FileDiff{TooLarge: true}
+		}
 	}
 	d := git.FileDiff{Hunks: make([]git.Hunk, len(f.Hunks))}
 	for i, h := range f.Hunks {
 		lines := make([]git.DiffLine, len(h.Lines))
 		for j, l := range h.Lines {
-			lines[j] = git.DiffLine{Op: gitOp[l.Op], Text: l.Text}
+			lines[j] = git.DiffLine{
+				Op:   gitOp[l.Op],
+				Text: l.Text,
+			}
 			switch l.Op {
 			case DiffAdd:
 				d.Added++
@@ -222,7 +237,13 @@ func hunksDiff(f DiffFile) git.FileDiff {
 				d.Deleted++
 			}
 		}
-		d.Hunks[i] = git.Hunk{OldStart: h.OldStart, OldCount: h.OldCount, NewStart: h.NewStart, NewCount: h.NewCount, Lines: lines}
+		d.Hunks[i] = git.Hunk{
+			OldStart: h.OldStart,
+			OldCount: h.OldCount,
+			NewStart: h.NewStart,
+			NewCount: h.NewCount,
+			Lines:    lines,
+		}
 	}
 	return d
 }
