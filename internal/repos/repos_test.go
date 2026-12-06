@@ -36,6 +36,17 @@ func setup(t *testing.T) (*repos.Manager, *metadata.Service, billy.Filesystem) {
 	return repos.New(svc, git.NewPool(fs, 0)), svc, fs
 }
 
+// must is v, to be taken by a test, failing it if err is not nil.
+func must[T any](v T, err error) func(testing.TB) T {
+	return func(t testing.TB) T {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+}
+
 // exists reports whether anything is at rel in fs.
 func exists(fs billy.Filesystem, rel string) bool {
 	_, err := fs.Lstat(rel)
@@ -264,6 +275,33 @@ func TestDelete(t *testing.T) {
 	}
 }
 
+// TestDeleteForgets checks a deleted repository's handle is let go of: a
+// repository stored at its path after has a handle of its own, not sharing
+// the deleted one's caches.
+func TestDeleteForgets(t *testing.T) {
+	store, err := metadata.OpenBolt(filepath.Join(t.TempDir(), "sshtash.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	pool := git.NewPool(memfs.New(), 0)
+	m := repos.New(metadata.NewService(store), pool)
+	m.SetIDs(func() string { return "same" })
+	if repo, err := m.Create(t.Context(), repos.Change{Name: "gone"}); err != nil || repo.Path != "same.git" {
+		t.Fatalf("Create(gone) = %+v, %v", repo, err)
+	}
+	old := must(pool.Open("same.git"))(t)
+	if err := m.Delete(t.Context(), "gone"); err != nil {
+		t.Fatal(err)
+	}
+	if repo, err := m.Create(t.Context(), repos.Change{Name: "new"}); err != nil || repo.Path != "same.git" {
+		t.Fatalf("Create(new) = %+v, %v; want it at same.git", repo, err)
+	}
+	if must(pool.Open("same.git"))(t) == old {
+		t.Error("the new repository is opened through the deleted one's handle")
+	}
+}
+
 // stuckFS is a filesystem that removes nothing.
 type stuckFS struct{ billy.Filesystem }
 
@@ -453,6 +491,47 @@ func TestWrite(t *testing.T) {
 	called := false
 	if err := m.Write(ctx, repo, func(*git.Repository) (bool, error) { called = true; return true, nil }); !errors.Is(err, metadata.ErrNotFound) || called {
 		t.Errorf("a deleted repository: %v, written %v", err, called)
+	}
+}
+
+// ctxStore is a catalog that does nothing for a context that is done.
+type ctxStore struct{ metadata.Store }
+
+func (s ctxStore) GetByPath(ctx context.Context, path string) (metadata.Repo, error) {
+	if err := ctx.Err(); err != nil {
+		return metadata.Repo{}, err
+	}
+	return s.Store.GetByPath(ctx, path)
+}
+
+func (s ctxStore) Modify(ctx context.Context, name string, change func(metadata.Repo) (metadata.Repo, error)) (metadata.Repo, error) {
+	if err := ctx.Err(); err != nil {
+		return metadata.Repo{}, err
+	}
+	return s.Store.Modify(ctx, name, change)
+}
+
+// TestWriteCutOff checks a write cut off as it goes, as when its client
+// is, is recorded still, by a catalog that heeds the context too.
+func TestWriteCutOff(t *testing.T) {
+	store, err := metadata.OpenBolt(filepath.Join(t.TempDir(), "sshtash.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	svc := metadata.NewService(ctxStore{store})
+	m := repos.New(svc, git.NewPool(memfs.New(), 0))
+	repo, err := m.Create(t.Context(), repos.Change{Name: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut, cancel := context.WithCancel(t.Context())
+	err = m.Write(cut, repo, func(*git.Repository) (bool, error) { cancel(); return true, context.Canceled })
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Write = %v, want it cut off", err)
+	}
+	if after, err := svc.Get(t.Context(), "one"); err != nil || !after.LastUpdate.After(repo.LastUpdate) {
+		t.Errorf("LastUpdate %v, %v; was %v", after.LastUpdate, err, repo.LastUpdate)
 	}
 }
 

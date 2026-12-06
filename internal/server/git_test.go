@@ -369,6 +369,76 @@ func TestGitPushRefused(t *testing.T) {
 	}
 }
 
+// failingFS is fs, failing to remove what ends with name.
+type failingFS struct {
+	billy.Filesystem
+	name string
+}
+
+func (f failingFS) Chroot(p string) (billy.Filesystem, error) {
+	c, err := f.Filesystem.Chroot(p)
+	if err != nil {
+		return nil, err
+	}
+	return failingFS{c, f.name}, nil
+}
+
+func (f failingFS) Remove(p string) error {
+	if strings.HasSuffix(p, f.name) {
+		return errors.New("the disk failed")
+	}
+	return f.Filesystem.Remove(p)
+}
+
+// TestGitPushFailsPartway checks a push that fails after some of its refs
+// were written is recorded as the repository's last update and told to the
+// plugins, as one that went through is; one that changed nothing is not.
+func TestGitPushFailsPartway(t *testing.T) {
+	plugins := &refusing{}
+	p := startPushWith(t, failingFS{memfs.New(), "refs/heads/doomed"}, plugins)
+	p.admin.mustGit(t, "work", "remote", "add", "origin", p.admin.url("proj"))
+	p.commit(t, "first")
+	p.admin.mustGit(t, "work", "push", "-q", "origin", "main", "main:doomed")
+	told := func() int {
+		plugins.mu.Lock()
+		defer plugins.mu.Unlock()
+		return len(plugins.changed)
+	}
+	updated := func() time.Time {
+		t.Helper()
+		repo, err := p.svc.Get(t.Context(), "proj")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return repo.LastUpdate
+	}
+
+	before := updated()
+	if out, err := p.admin.git(t, "work", "push", "origin", ":doomed"); err == nil {
+		t.Errorf("a push that failed went through: %s", out)
+	}
+	if after := updated(); !after.Equal(before) {
+		t.Errorf("a push that changed nothing: LastUpdate %v, was %v", after, before)
+	}
+	if n := told(); n != 1 {
+		t.Errorf("a push that changed nothing: told %d times, want only the first push's", n)
+	}
+
+	second := p.commit(t, "second")
+	if out, err := p.admin.git(t, "work", "push", "origin", "main", ":doomed"); err == nil || !strings.Contains(out, "main -> main") || !strings.Contains(out, "[remote rejected] doomed") {
+		t.Errorf("a push that failed partway: %v, %q", err, out)
+	}
+	if got := p.head(t, "proj", "refs/heads/main"); got != second {
+		t.Fatalf("main = %q, want %s written before the push failed", got, second)
+	}
+	if after := updated(); !after.After(before) {
+		t.Errorf("a push that failed partway: LastUpdate %v, was %v", after, before)
+	}
+	if n := told(); n != 2 {
+		t.Errorf("a push that failed partway: told %d times, want 2", n)
+	}
+}
+
 // TestGitPushConcurrently checks pushes to one repository at once all land.
 func TestGitPushConcurrently(t *testing.T) {
 	p := startPush(t)
