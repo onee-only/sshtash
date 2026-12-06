@@ -266,7 +266,7 @@ func (m Model) hints() []keyhint.Binding {
 	}
 	shown, onPlugin := m.pluginShown()
 	if onPlugin && m.plugins[shown].tab.Typing() {
-		return m.plugins[shown].tab.Hints()
+		return pluginHints(m.plugins[shown].tab)
 	}
 	var hints []keyhint.Binding
 	if m.uninitialized() {
@@ -277,7 +277,7 @@ func (m Model) hints() []keyhint.Binding {
 			hints = append(hints, m.manage.Hints()...)
 		}
 		if onPlugin {
-			hints = append(hints, m.plugins[shown].tab.Hints()...)
+			hints = append(hints, pluginHints(m.plugins[shown].tab)...)
 		}
 		if m.remoteAddr != "" {
 			hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(1), linkHint.Dropped(2))
@@ -295,7 +295,7 @@ func (m Model) hints() []keyhint.Binding {
 		hints = append(hints, m.history.Hints()...)
 	}
 	if onPlugin {
-		hints = append(hints, m.plugins[shown].tab.Hints()...)
+		hints = append(hints, pluginHints(m.plugins[shown].tab)...)
 	}
 	if m.remoteAddr != "" {
 		hints = append(hints, keyhint.Bind("c", "copy remote").Dropped(5), linkHint.Dropped(6))

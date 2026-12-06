@@ -249,8 +249,8 @@ func TestRepoMatches(t *testing.T) {
 		"doohick": false,
 	}
 	for q, want := range cases {
-		if got := r.Matches(q); got != want {
-			t.Errorf("Matches(%q) = %v, want %v", q, got, want)
+		if got := matches(r, q); got != want {
+			t.Errorf("matches(%q) = %v, want %v", q, got, want)
 		}
 	}
 }

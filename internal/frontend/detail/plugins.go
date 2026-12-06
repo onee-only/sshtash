@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/teacmd"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/plugin/api"
@@ -193,4 +194,14 @@ func wrapTab(id uint64, cmd tea.Cmd) tea.Cmd {
 		}
 		return tabMsg{id: id, msg: msg}
 	})
+}
+
+// pluginHints are t's hints, as the screen's.
+func pluginHints(t tui.Tab) []keyhint.Binding {
+	hs := t.Hints()
+	hints := make([]keyhint.Binding, len(hs))
+	for i, h := range hs {
+		hints[i] = keyhint.Binding(h)
+	}
+	return hints
 }

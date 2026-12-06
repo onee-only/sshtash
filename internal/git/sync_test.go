@@ -26,6 +26,7 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/transport/ssh/knownhosts"
 	gossh "golang.org/x/crypto/ssh"
 
+	"github.com/onee-only/sshtash/plugin/api"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 	"github.com/onee-only/sshtash/tests/utils/gitserver"
 )
@@ -298,7 +299,7 @@ func testKey(t *testing.T) (Auth, gossh.Signer) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return auth, auth.(sshKey).signer
+	return auth, auth.(api.KeyAuth).Signer
 }
 
 // TestSSH checks an ssh remote's host is checked against known_hosts: an
@@ -317,7 +318,7 @@ func TestSSH(t *testing.T) {
 	if !errors.As(err, &unknown) || unknown.Line == "" || !strings.HasPrefix(unknown.Fingerprint, "SHA256:") {
 		t.Fatalf("an unknown host: %v", err)
 	}
-	if err := os.WriteFile(auth.(sshKey).knownHosts, []byte(unknown.Line+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(auth.(api.KeyAuth).KnownHosts, []byte(unknown.Line+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := local.Fetch(ctx, rem, mirror); err != nil {
@@ -330,7 +331,7 @@ func TestSSH(t *testing.T) {
 	// Another server at the same address: another key.
 	addr2 := up.SSH(t, signer.PublicKey())
 	line := strings.Replace(unknown.Line, knownhosts.Normalize(addr), knownhosts.Normalize(addr2), 1)
-	if err := os.WriteFile(auth.(sshKey).knownHosts, []byte(line+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(auth.(api.KeyAuth).KnownHosts, []byte(line+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	rem.URL = "ssh://git@" + addr2 + "/remote.git"

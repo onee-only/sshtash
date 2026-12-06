@@ -384,7 +384,7 @@ func backoff(n int, interval time.Duration) time.Duration {
 
 // remote is url, with the credential named cred ("" for none).
 func (m *Mirror) remote(url, cred string) (api.Remote, error) {
-	end, err := api.ParseRemoteURL(url)
+	end, err := m.host.ParseRemoteURL(url)
 	if err != nil {
 		return api.Remote{}, err
 	}

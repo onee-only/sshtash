@@ -460,7 +460,18 @@ func (p *running) Open(ctx context.Context, id api.RepoID) (api.Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return r, nil
+	return reader{r}, nil
+}
+
+// reader is a repository, as a plugin reads it.
+type reader struct{ *git.Repository }
+
+func (r reader) Log(ctx context.Context, rev string) (api.LogIter, error) {
+	l, err := r.Repository.Log(ctx, rev)
+	if err != nil {
+		return nil, err
+	}
+	return l, nil
 }
 
 func (p *running) Go(name string, fn func(ctx context.Context) error) {
@@ -486,6 +497,10 @@ func (p *running) Go(name string, fn func(ctx context.Context) error) {
 			p.log.Error("Plugin task failed", "task", name, "error", err)
 		}
 	}()
+}
+
+func (p *running) ParseRemoteURL(raw string) (api.Endpoint, error) {
+	return git.ParseRemoteURL(raw)
 }
 
 func (p *running) LsRemote(ctx context.Context, rem api.Remote) ([]api.RemoteRef, error) {

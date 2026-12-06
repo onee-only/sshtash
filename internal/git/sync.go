@@ -16,36 +16,16 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/transport"
 	"github.com/go-git/go-git/v6/storage"
 	"github.com/go-git/go-git/v6/storage/memory"
+
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
-// RemoteRef is a ref a remote has: Hash, or Target for a symbolic one
-// (HEAD, most often).
-type RemoteRef struct {
-	Name, Hash, Target string
-}
-
-// SyncOptions is how Push and Fetch bring the branches and tags of one
-// repository to the other.
-type SyncOptions struct {
-	// Force changes a ref that has moved elsewhere than ahead: a branch
-	// rewritten, a tag moved. Without it, such a ref is left, and said so.
-	Force bool
-	// Prune deletes the refs the other repository does not have.
-	Prune bool
-	// MaxSize is how much Fetch may read from the remote, 0 for no limit:
-	// over it, nothing is fetched (ErrTooLarge).
-	MaxSize int64
-	// FollowHead has Fetch point HEAD where the remote's does.
-	FollowHead bool
-}
-
-// RefResult is what became of a ref Push or Fetch was to change: Old is
-// where it was, New where it is now ("" for absent). Err says why it is not
-// where it was to be, "" if it is.
-type RefResult struct {
-	Name, Old, New string
-	Err            string
-}
+// What a sync is given and returns is the API's.
+type (
+	RemoteRef   = api.RemoteRef
+	SyncOptions = api.SyncOptions
+	RefResult   = api.RefResult
+)
 
 // mirrored is the refs that are synced: the branches and the tags.
 var mirrored = []string{"refs/heads/", "refs/tags/"}

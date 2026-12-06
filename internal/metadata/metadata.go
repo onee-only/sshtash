@@ -17,12 +17,13 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"time"
+
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // ErrNotFound is returned by Store and Service when no repository with the
-// requested name exists.
-var ErrNotFound = errors.New("metadata: repository not found")
+// requested name exists: the API's.
+var ErrNotFound = api.ErrNotFound
 
 // ErrExists is returned by Store and Service when a repository is created, or
 // renamed, under a name another repository has.
@@ -74,34 +75,13 @@ type ListOptions struct {
 	Limit int
 }
 
-// Repo is the stored metadata for a single repository. It is the catalog
-// entry, not the git repository itself: Path tells callers where to open the
-// repository through internal/git.
-type Repo struct {
-	// Name is the repository's unique, human-facing identifier (e.g.
-	// "my-project"; see ValidateName). It is the key used throughout the
-	// catalog.
-	Name string
-	// Path is the location at which the repository can be opened, relative to
-	// the filesystem that holds repositories.
-	Path string
-	// Description is a short human description managed outside of git.
-	Description string
-	// Created is when the repository was added to the catalog, if tracked.
-	// Zero when unknown.
-	Created time.Time
-	// LastUpdate is the repository's most recent activity, if tracked. Zero
-	// when unknown.
-	LastUpdate time.Time
-	// Private repositories are the admin's alone: to anyone else, they do
-	// not exist.
-	Private bool `json:",omitempty"`
-}
+// Repo is a repository as catalogued: the API's.
+type Repo = api.Repo
 
-// Matches reports whether the repository passes a listing's filter query: an
-// empty query matches everything, otherwise the query must be a
-// case-insensitive substring of the Name or the Description.
-func (r Repo) Matches(query string) bool {
+// matches reports whether r passes a listing's filter query: an empty query
+// matches everything, otherwise the query must be a case-insensitive
+// substring of the Name or the Description.
+func matches(r Repo, query string) bool {
 	if query == "" {
 		return true
 	}
@@ -114,7 +94,7 @@ func (r Repo) Matches(query string) bool {
 // paginated: whether r matches the Query, and is public if only public
 // repositories are listed.
 func (o ListOptions) Keeps(r Repo) bool {
-	return (!o.PublicOnly || !r.Private) && r.Matches(o.Query)
+	return (!o.PublicOnly || !r.Private) && matches(r, o.Query)
 }
 
 // Store is the persistence boundary for repository metadata, implemented by

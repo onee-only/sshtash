@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // ErrInvalid is returned, wrapped with what is wrong, for a name or a
@@ -25,7 +27,7 @@ const (
 
 // FoldName is the key of name in any case: names that differ in case alone
 // share it.
-func FoldName(name string) string { return strings.ToLower(name) }
+func FoldName(name string) string { return api.FoldName(name) }
 
 // NameOf is the name a client's repository argument stands for:
 // "/project.git", "project.git" and "project" all name "project", the

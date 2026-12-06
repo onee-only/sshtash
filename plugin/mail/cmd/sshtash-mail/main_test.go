@@ -13,7 +13,8 @@ import (
 )
 
 // TestNoScreen checks sshtash-mail is built with nothing of the screen,
-// which it has none of: it imports plugin/api, not plugin or plugin/tui.
+// which it has none of: it imports plugin/api, not plugin or plugin/tui;
+// nor of the repositories, which plugin/api has only the types of.
 func TestNoScreen(t *testing.T) {
 	require.Binaries(t, "go")
 	cmd := exec.Command("go", "list", "-deps", "-tags", "plugin_all", ".")
@@ -24,7 +25,8 @@ func TestNoScreen(t *testing.T) {
 	}
 	screen := []string{
 		"charm.land/bubbletea/",
-		"github.com/onee-only/sshtash/internal/frontend",
+		"github.com/go-git/",
+		"github.com/onee-only/sshtash/internal/",
 		"github.com/onee-only/sshtash/plugin/tui",
 	}
 	for _, pkg := range strings.Fields(string(out)) {

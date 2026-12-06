@@ -41,6 +41,9 @@ type Host interface {
 	// does not wait.
 	Relabel()
 
+	// ParseRemoteURL checks raw is a Remote's URL, with no credentials in
+	// it, and says where it points: ErrRemoteURL if it is not.
+	ParseRemoteURL(raw string) (Endpoint, error)
 	// LsRemote lists the refs rem has.
 	LsRemote(ctx context.Context, rem Remote) ([]RemoteRef, error)
 	// Push brings rem's branches and tags to the repository id's, and
@@ -79,7 +82,7 @@ type Reader interface {
 	// ResolveCommit is the commit a hash prefix names.
 	ResolveCommit(ctx context.Context, prefix string) (*Commit, error)
 	// Log walks the history from rev, newest first.
-	Log(ctx context.Context, rev string) (*LogIter, error)
+	Log(ctx context.Context, rev string) (LogIter, error)
 	// Tree lists the directory dir ("" for the root) at rev.
 	Tree(ctx context.Context, rev, dir string) ([]TreeEntry, error)
 	// Blob is the file hash, or ErrTooLarge if it is over maxSize bytes.

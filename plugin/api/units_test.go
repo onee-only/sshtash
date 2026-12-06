@@ -4,7 +4,6 @@
 package api
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -70,15 +69,5 @@ func TestSize(t *testing.T) {
 		if err := bad.UnmarshalText([]byte(text)); err == nil || !strings.Contains(err.Error(), "512KiB") {
 			t.Errorf("%q: %v, want a size error", text, err)
 		}
-	}
-}
-
-func TestParseRemoteURL(t *testing.T) {
-	e, err := ParseRemoteURL("https://github.com/me/x.git")
-	if err != nil || e.Scheme != "https" || e.Host != "github.com" {
-		t.Errorf("good URL: %+v, %v", e, err)
-	}
-	if _, err := ParseRemoteURL("https://me:token@github.com/x"); !errors.Is(err, ErrRemoteURL) {
-		t.Errorf("credentials in a URL: %v, want ErrRemoteURL", err)
 	}
 }

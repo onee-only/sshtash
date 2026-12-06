@@ -13,6 +13,8 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/cache"
 	"github.com/go-git/go-git/v6/plumbing/transport"
 	"github.com/go-git/go-git/v6/storage"
+
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // UploadPack serves one git-upload-pack exchange, the server side of a clone,
@@ -50,11 +52,8 @@ func (r *Repository) ReceivePack(ctx context.Context, in io.Reader, out io.Write
 	return r.ReceivePackChecked(ctx, in, out, gitProtocol, nil)
 }
 
-// RefUpdate is one ref a push changes: Name from Old to New, full hashes.
-// Old is "" for a ref the push creates, New "" for one it deletes.
-type RefUpdate struct {
-	Name, Old, New string
-}
+// RefUpdate is the API's: one ref a push changes.
+type RefUpdate = api.RefUpdate
 
 // RefCheck decides whether a push may make u. Its error refuses that ref
 // alone, and is what the client is told of it; the push's other refs go on.

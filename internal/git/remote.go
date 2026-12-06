@@ -22,97 +22,30 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/transport/ssh/knownhosts"
 	"github.com/kevinburke/ssh_config"
 	gossh "golang.org/x/crypto/ssh"
+
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
-// Remote is a repository elsewhere, to push to or fetch from (see Push,
-// Fetch and LsRemote): over https, http or ssh, and nothing else. Nothing
-// of the user running sshtash is read for it: no ~/.ssh/config, no
-// known_hosts but the one its Auth names, no agent, no git credentials.
-type Remote struct {
-	// URL is the remote's, as git takes it: https://host/path,
-	// ssh://user@host/path or user@host:path. It carries no credentials:
-	// those are Auth.
-	URL string
-	// Auth is how sshtash proves itself to the remote: nil for not at all,
-	// which ssh does not allow.
-	Auth Auth
-	// CABundle is PEM certificates trusted for https besides the system's.
-	CABundle []byte
-}
+// Remotes, and what is told of them, are the API's.
+type (
+	Remote              = api.Remote
+	Auth                = api.Auth
+	Endpoint            = api.Endpoint
+	UnknownHostError    = api.UnknownHostError
+	HostKeyChangedError = api.HostKeyChangedError
+)
 
-// Auth is a Remote's credentials: HTTPBasic or SSHKey.
-type Auth interface{ isAuth() }
+// HTTPBasic is api.HTTPBasic.
+func HTTPBasic(user, password string) Auth { return api.HTTPBasic(user, password) }
 
-type httpBasic struct{ user, password string }
+// SSHKey is api.SSHKey.
+func SSHKey(pem []byte, knownHosts string) (Auth, error) { return api.SSHKey(pem, knownHosts) }
 
-func (httpBasic) isAuth() {}
-
-// HTTPBasic is a user and password (a token, most often) for https. It is
-// sent to the remote's origin alone: a redirect elsewhere goes without it.
-// It is never sent over plain http.
-func HTTPBasic(user, password string) Auth { return httpBasic{user, password} }
-
-type sshKey struct {
-	signer     gossh.Signer
-	knownHosts string
-}
-
-func (sshKey) isAuth() {}
-
-// SSHKey is a private key, in PEM without a passphrase, for ssh; the
-// remote's host key is checked against the known_hosts file knownHosts,
-// which may not exist yet (no host is known then).
-func SSHKey(pem []byte, knownHosts string) (Auth, error) {
-	signer, err := gossh.ParsePrivateKey(pem)
-	if err != nil {
-		return nil, fmt.Errorf("git: the ssh key: %w", err)
-	}
-	if knownHosts == "" {
-		return nil, errors.New("git: an ssh key needs a known_hosts file")
-	}
-	return sshKey{signer: signer, knownHosts: knownHosts}, nil
-}
-
-// Errors of Remotes.
 var (
-	// ErrRemoteURL is a URL that is no Remote's.
-	ErrRemoteURL = errors.New("git: not a remote URL")
-	// ErrRemoteEmpty is a remote with no refs: nothing is fetched from it,
-	// so a mirror of it is not emptied.
-	ErrRemoteEmpty = errors.New("git: the remote repository is empty")
-	// ErrLocalEmpty is a push of a repository with no branches or tags,
-	// which would empty the remote: nothing is pushed.
-	ErrLocalEmpty = errors.New("git: the repository has no branches or tags to push")
+	ErrRemoteURL   = api.ErrRemoteURL
+	ErrRemoteEmpty = api.ErrRemoteEmpty
+	ErrLocalEmpty  = api.ErrLocalEmpty
 )
-
-// UnknownHostError is an ssh remote whose host key known_hosts does not
-// have. Line is the known_hosts line that trusts it.
-type UnknownHostError struct {
-	Host        string // as known_hosts names it
-	Fingerprint string // SHA256:...
-	Line        string
-}
-
-func (e *UnknownHostError) Error() string {
-	return fmt.Sprintf("git: %s is an unknown host (key %s)", e.Host, e.Fingerprint)
-}
-
-// HostKeyChangedError is an ssh remote whose host key is not the one
-// known_hosts has for it: another host, or one whose key was changed.
-type HostKeyChangedError struct {
-	Host        string
-	Fingerprint string // the key offered
-}
-
-func (e *HostKeyChangedError) Error() string {
-	return fmt.Sprintf("git: %s offered the key %s, not the one known_hosts has for it", e.Host, e.Fingerprint)
-}
-
-// Endpoint is where a remote URL points.
-type Endpoint struct {
-	Scheme string // https, http or ssh
-	Host   string // the host name, without a port
-}
 
 // ParseRemoteURL checks raw is a Remote's URL, and says where it points. A
 // URL with a password in it, or any user for http(s), is refused: the
@@ -186,10 +119,10 @@ func connect(rem Remote, maxRead int64) (*connection, error) {
 	refuse := client.WithTransport("file", refused{})
 	switch end.Scheme {
 	case "https", "http":
-		var basic *httpBasic
+		var basic *api.BasicAuth
 		switch a := rem.Auth.(type) {
 		case nil:
-		case httpBasic:
+		case api.BasicAuth:
 			if end.Scheme == "http" {
 				return nil, fmt.Errorf("%w: credentials are not sent over plain http", ErrRemoteURL)
 			}
@@ -213,10 +146,10 @@ func connect(rem Remote, maxRead int64) (*connection, error) {
 		c.done = tr.CloseIdleConnections
 		c.opts = []client.Option{client.WithHTTPClient(hc), client.WithRedirectPolicy(client.FollowInitialRedirects), refuse}
 		if basic != nil {
-			c.opts = append(c.opts, client.WithHTTPAuth(&xhttp.BasicAuth{Username: basic.user, Password: basic.password}))
+			c.opts = append(c.opts, client.WithHTTPAuth(&xhttp.BasicAuth{Username: basic.User, Password: basic.Password}))
 		}
 	case "ssh":
-		key, ok := rem.Auth.(sshKey)
+		key, ok := rem.Auth.(api.KeyAuth)
 		if !ok {
 			return nil, fmt.Errorf("%w: ssh needs an ssh key", ErrRemoteURL)
 		}
@@ -267,17 +200,17 @@ func tlsConfig(bundle []byte) (*tls.Config, error) {
 // sshConfig is the ssh client's configuration for req, as key says. A host
 // key refused is an UnknownHostError or a HostKeyChangedError, which the
 // transport passes on wrapped.
-func sshConfig(key sshKey, req *transport.Request) (*gossh.ClientConfig, error) {
+func sshConfig(key api.KeyAuth, req *transport.Request) (*gossh.ClientConfig, error) {
 	hostPort := req.URL.Host
 	if req.URL.Port() == "" {
 		hostPort = net.JoinHostPort(req.URL.Hostname(), "22")
 	}
 	check := func(string, net.Addr, gossh.PublicKey) error { return &knownhostsUnknown{} }
 	var algos []string
-	if _, err := os.Stat(key.knownHosts); err == nil {
-		db, err := knownhosts.NewDB(key.knownHosts)
+	if _, err := os.Stat(key.KnownHosts); err == nil {
+		db, err := knownhosts.NewDB(key.KnownHosts)
 		if err != nil {
-			return nil, fmt.Errorf("git: %s: %w", key.knownHosts, err)
+			return nil, fmt.Errorf("git: %s: %w", key.KnownHosts, err)
 		}
 		check, algos = db.HostKeyCallback(), db.HostKeyAlgorithms(hostPort)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -294,7 +227,7 @@ func sshConfig(key sshKey, req *transport.Request) (*gossh.ClientConfig, error) 
 	}
 	return &gossh.ClientConfig{
 		User:              user,
-		Auth:              []gossh.AuthMethod{gossh.PublicKeys(key.signer)},
+		Auth:              []gossh.AuthMethod{gossh.PublicKeys(key.Signer)},
 		HostKeyAlgorithms: algos,
 		Timeout:           dialTimeout,
 		HostKeyCallback: func(host string, remote net.Addr, k gossh.PublicKey) error {

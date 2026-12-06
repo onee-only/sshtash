@@ -12,7 +12,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/plugin/api"
 )
 
@@ -49,10 +48,16 @@ type Theme struct {
 }
 
 // Hint is a key and what it does, for the key hints at the bottom.
-type Hint = keyhint.Binding
+type Hint struct {
+	Key  string
+	Desc string
+	// Drop orders which hints are left out of a line too narrow for them
+	// all: larger values go first, and 0 is never left out.
+	Drop int
+}
 
-// Bind is a Hint.
-func Bind(key, desc string) Hint { return keyhint.Bind(key, desc) }
+// Bind is a Hint of key to desc, never left out.
+func Bind(key, desc string) Hint { return Hint{Key: key, Desc: desc} }
 
 // Tab is a tab of a repository's screen, after its own (README, Code,
 // History), before Manage. It is a value: each call returns the tab as it

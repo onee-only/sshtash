@@ -477,7 +477,7 @@ func digits(s string) error {
 // offered is the credentials the URL's host may be given, "" (none) first.
 func (f *form) offered() []string {
 	creds := []string{""}
-	if end, err := api.ParseRemoteURL(strings.TrimSpace(f.url.Value())); err == nil {
+	if end, err := f.t.m.host.ParseRemoteURL(strings.TrimSpace(f.url.Value())); err == nil {
 		creds = append(creds, f.t.m.conf.offered(end.Host)...)
 	}
 	return creds
@@ -489,7 +489,7 @@ func (f *form) problem() string {
 	if raw == "" {
 		return "A URL: https://host/path, ssh://user@host/path or user@host:path."
 	}
-	end, err := api.ParseRemoteURL(raw)
+	end, err := f.t.m.host.ParseRemoteURL(raw)
 	if err != nil {
 		return strings.TrimPrefix(err.Error(), "git: ")
 	}

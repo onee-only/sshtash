@@ -26,6 +26,7 @@ import (
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/tasks"
+	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // ErrStorageLeft is returned, wrapped, by Delete when the repository left
@@ -76,21 +77,14 @@ func (m *Manager) Close(ctx context.Context) error {
 	}
 }
 
-// Changes is what of a repository changed.
-type Changes uint8
+// Changes is what of a repository changed: the API's.
+type Changes = api.Changes
 
 const (
-	// ChangedRefs: its branches or tags, as a push or a fetch changes them.
-	ChangedRefs Changes = 1 << iota
-	// ChangedCatalog: what the catalog has of it: it was made, renamed,
-	// described, made private or public, or deleted.
-	ChangedCatalog
-	// ChangedAny: either, as may be: what changed while no one was told.
-	ChangedAny = ChangedRefs | ChangedCatalog
+	ChangedRefs    = api.ChangedRefs
+	ChangedCatalog = api.ChangedCatalog
+	ChangedAny     = api.ChangedAny
 )
-
-// Has reports whether c has any of what.
-func (c Changes) Has(what Changes) bool { return c&what != 0 }
 
 // New returns a Manager over the catalog repos, storing repositories in the
 // pool's filesystem: the one the catalog's paths are opened in.

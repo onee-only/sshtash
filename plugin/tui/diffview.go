@@ -15,30 +15,41 @@ import (
 )
 
 // ChangeStatus is what a diff did to a file.
-type ChangeStatus = git.ChangeStatus
+type ChangeStatus int
 
 // The statuses of a DiffFile.
 const (
-	ChangeModified = git.ChangeModified
-	ChangeAdded    = git.ChangeAdded
-	ChangeDeleted  = git.ChangeDeleted
-	ChangeRenamed  = git.ChangeRenamed
+	ChangeModified ChangeStatus = iota
+	ChangeAdded
+	ChangeDeleted
+	ChangeRenamed // possibly with its content changed too
 )
 
-// DiffHunk is a hunk of a DiffFile's diff, DiffLine a line of it, and
-// DiffOp what that line does.
-type (
-	DiffHunk = git.Hunk
-	DiffLine = git.DiffLine
-	DiffOp   = git.DiffOp
-)
+// DiffOp is what a DiffLine does.
+type DiffOp int
 
 // The ops of a DiffLine.
 const (
-	DiffContext = git.DiffContext
-	DiffAdd     = git.DiffAdd
-	DiffDelete  = git.DiffDelete
+	DiffContext DiffOp = iota // unchanged
+	DiffAdd
+	DiffDelete
 )
+
+// DiffLine is a line of a DiffHunk, without its line ending.
+type DiffLine struct {
+	Op   DiffOp
+	Text string
+}
+
+// DiffHunk is a hunk of a DiffFile's diff: a run of changed lines with
+// unchanged lines around them. OldStart and NewStart are the 0-based lines
+// it starts at in the file before and after, and OldCount and NewCount how
+// many of their lines it spans.
+type DiffHunk struct {
+	OldStart, OldCount int
+	NewStart, NewCount int
+	Lines              []DiffLine
+}
 
 // DiffFile is a file a DiffView shows the diff of, which need be no
 // repository's: its content before and after, which is diffed, or else
@@ -52,8 +63,7 @@ type DiffFile struct {
 	// an added file, nor New for a deleted one. Neither is read if the
 	// file has Hunks, or is Binary.
 	Old, New []byte
-	// Hunks are its diff as it is, shown as they are: their starts are
-	// 0-based, as git.Hunk's.
+	// Hunks are its diff as it is, shown as they are.
 	Hunks []DiffHunk
 	// Binary is a binary file's diff, which is not shown.
 	Binary bool
@@ -116,7 +126,14 @@ func (v DiffView) View() string {
 }
 
 // Hints are the view's key hints.
-func (v DiffView) Hints() []Hint { return v.m.Hints() }
+func (v DiffView) Hints() []Hint {
+	bs := v.m.Hints()
+	hints := make([]Hint, len(bs))
+	for i, b := range bs {
+		hints[i] = Hint(b)
+	}
+	return hints
+}
 
 // DiffCount is how many lines the diff of old to new adds and deletes, as
 // a DiffView counts them; 0 and 0 for binary content, or over size bytes
@@ -132,7 +149,7 @@ type fixedFiles []DiffFile
 func (f fixedFiles) Compare(context.Context, string, string, bool) (git.Comparison, error) {
 	cmp := git.Comparison{Head: "fixed", Changes: make([]git.Change, len(f))}
 	for i, file := range f {
-		c := git.Change{Status: file.Status, FromKind: git.EntryFile, ToKind: git.EntryFile}
+		c := git.Change{Status: gitStatus[file.Status], FromKind: git.EntryFile, ToKind: git.EntryFile}
 		id := strconv.Itoa(i)
 		switch file.Status {
 		case ChangeAdded:
@@ -185,21 +202,35 @@ func (f fixedFiles) index(hash string) int {
 	return i
 }
 
+// gitStatus and gitOp are git's of the statuses and the ops.
+var (
+	gitStatus = map[ChangeStatus]git.ChangeStatus{
+		ChangeModified: git.ChangeModified,
+		ChangeAdded:    git.ChangeAdded,
+		ChangeDeleted:  git.ChangeDeleted,
+		ChangeRenamed:  git.ChangeRenamed,
+	}
+	gitOp = map[DiffOp]git.DiffOp{DiffContext: git.DiffContext, DiffAdd: git.DiffAdd, DiffDelete: git.DiffDelete}
+)
+
 // hunksDiff is the diff of a file that is its hunks.
 func hunksDiff(f DiffFile) git.FileDiff {
 	if f.Binary {
 		return git.FileDiff{Binary: true}
 	}
-	d := git.FileDiff{Hunks: f.Hunks}
-	for _, h := range f.Hunks {
-		for _, l := range h.Lines {
+	d := git.FileDiff{Hunks: make([]git.Hunk, len(f.Hunks))}
+	for i, h := range f.Hunks {
+		lines := make([]git.DiffLine, len(h.Lines))
+		for j, l := range h.Lines {
+			lines[j] = git.DiffLine{Op: gitOp[l.Op], Text: l.Text}
 			switch l.Op {
-			case git.DiffAdd:
+			case DiffAdd:
 				d.Added++
-			case git.DiffDelete:
+			case DiffDelete:
 				d.Deleted++
 			}
 		}
+		d.Hunks[i] = git.Hunk{OldStart: h.OldStart, OldCount: h.OldCount, NewStart: h.NewStart, NewCount: h.NewCount, Lines: lines}
 	}
 	return d
 }
