@@ -4,13 +4,16 @@
 package daemon
 
 import (
+	"bytes"
 	"net"
 	"slices"
 	"strings"
 	"testing"
 
 	"blitiri.com.ar/go/spf"
+	"github.com/emersion/go-msgauth/dkim"
 
+	"github.com/onee-only/sshtash/plugin/mail/internal/api"
 	"github.com/onee-only/sshtash/plugin/mail/internal/message"
 )
 
@@ -29,6 +32,7 @@ func TestAligned(t *testing.T) {
 		{"example.org", "notexample.org", false},
 		{"", "example.org", false},
 		{"example.org", "", false},
+		{"", "", false},
 	} {
 		if got := aligned(c.d, c.from); got != c.want {
 			t.Errorf("aligned(%q, %q) = %v, want %v", c.d, c.from, got, c.want)
@@ -42,7 +46,8 @@ func TestAligned(t *testing.T) {
 func TestCheck(t *testing.T) {
 	f := newFixture(t, nil)
 	res := dns{txt: map[string][]string{
-		"elsewhere.example": {"v=spf1 ip4:192.0.2.1 -all"},
+		"elsewhere.example":    {"v=spf1 ip4:192.0.2.1 -all"},
+		"mx.elsewhere.example": {"v=spf1 ip4:192.0.2.1 -all"},
 	}}
 	for k, v := range f.d.resolver.(dns).txt {
 		res.txt[k] = v
@@ -50,6 +55,12 @@ func TestCheck(t *testing.T) {
 	signed := f.mail("Alice <alice@example.org>", "Hello", "Message-ID: <a@example.org>\n", "Hi.\n")
 	unsigned := f.mail("Eve <eve@elsewhere.example>", "Hello", "Message-ID: <e@elsewhere.example>\n", "Hi.\n")
 	inside := net.ParseIP("192.0.2.1")
+	// Eve's message, signed by example.org: a signature, but not of hers.
+	var vouched bytes.Buffer
+	if err := dkim.Sign(&vouched, bytes.NewReader(unsigned), &dkim.SignOptions{Domain: "example.org", Selector: "s", Signer: f.key}); err != nil {
+		t.Fatal(err)
+	}
+	adminUnsigned := []byte("From: Admin <admin@example.org>\r\nSubject: Hello\r\n\r\nHi.\r\n")
 	for _, c := range []struct {
 		name     string
 		raw      []byte
@@ -67,15 +78,18 @@ func TestCheck(t *testing.T) {
 		{name: "a Subject over the signed one", raw: append([]byte("Subject: Something else\r\n"), signed...), repeated: []string{"Subject"}},
 		{name: "a References over the signed one", raw: append([]byte("References: <x@y>\r\nIn-Reply-To: <x@y>\r\nIn-Reply-To: <z@y>\r\n"), signed...), repeated: []string{"In-Reply-To"}},
 		{name: "unsigned", raw: unsigned},
+		{name: "signed by another domain", raw: vouched.Bytes()},
+		{name: "SPF of its HELO, no MAIL FROM", raw: unsigned, ip: inside, verified: true, spf: spf.Pass},
+		{name: "SPF of another's HELO, no MAIL FROM", raw: adminUnsigned, ip: inside, spf: spf.Pass},
 		{name: "SPF of its domain", raw: unsigned, ip: inside, mailFrom: "bounce@elsewhere.example", verified: true, spf: spf.Pass},
 		{name: "SPF of its domain, a field repeated", raw: append([]byte("Date: Tue, 3 Nov 2026 10:00:00 +0000\r\n"), unsigned...), ip: inside, mailFrom: "bounce@elsewhere.example", repeated: []string{"Date"}, spf: spf.Pass},
 		{name: "SPF from elsewhere", raw: unsigned, ip: net.ParseIP("198.51.100.7"), mailFrom: "bounce@elsewhere.example", spf: spf.Fail},
-		{name: "SPF of another domain", raw: []byte("From: Admin <admin@example.org>\r\nSubject: Hello\r\n\r\nHi.\r\n"), ip: inside, mailFrom: "bounce@elsewhere.example", spf: spf.Pass},
+		{name: "SPF of another domain", raw: adminUnsigned, ip: inside, mailFrom: "bounce@elsewhere.example", spf: spf.Pass},
 		{name: "its key not looked up", raw: signed, temp: "s._domainkey.example.org", isTemp: true},
 		{name: "its key not looked up, SPF of its domain", raw: unsigned, ip: inside, mailFrom: "bounce@elsewhere.example", verified: true, spf: spf.Pass, temp: "s._domainkey.example.org"},
 		{name: "its SPF not looked up", raw: unsigned, ip: inside, mailFrom: "bounce@elsewhere.example", spf: spf.TempError, temp: "elsewhere.example", isTemp: true},
 		{name: "another's SPF not looked up", raw: signed, ip: inside, mailFrom: "bounce@elsewhere.example", verified: true, spf: spf.TempError, temp: "elsewhere.example"},
-		{name: "another's SPF not looked up, unsigned", raw: []byte("From: Admin <admin@example.org>\r\nSubject: Hello\r\n\r\nHi.\r\n"), ip: inside, mailFrom: "bounce@elsewhere.example", spf: spf.TempError, temp: "elsewhere.example"},
+		{name: "another's SPF not looked up, unsigned", raw: adminUnsigned, ip: inside, mailFrom: "bounce@elsewhere.example", spf: spf.TempError, temp: "elsewhere.example"},
 	} {
 		raw := c.raw
 		m, err := message.Parse(raw)
@@ -87,6 +101,9 @@ func TestCheck(t *testing.T) {
 		if a.Verified != c.verified || !slices.Equal(a.Repeated, c.repeated) || a.SPF != c.spf || a.Temp != c.isTemp {
 			t.Errorf("%s: %+v, want verified %v, repeated %v, SPF %q, temp %v", c.name, a, c.verified, c.repeated, c.spf, c.isTemp)
 		}
+		if c.name == "signed by another domain" && !slices.Equal(a.DKIM, []string{"example.org"}) {
+			t.Errorf("%s: the signature was not found: %+v", c.name, a)
+		}
 		if len(c.repeated) > 0 && !strings.Contains(a.results("forge.example"), "dmarc=fail") {
 			t.Errorf("%s: the results do not say why: %s", c.name, a.results("forge.example"))
 		}
@@ -94,7 +111,8 @@ func TestCheck(t *testing.T) {
 }
 
 // TestForgedAdmin checks a message the admin signed, a field of its
-// header put again over it, is not the admin's: nor verified.
+// header put again over it, is not the admin's: nor verified, nor taken
+// by a repository that takes nothing but the admin's.
 func TestForgedAdmin(t *testing.T) {
 	f := newFixture(t, nil)
 	signed := f.mail("Admin <admin@example.org>", "Fine", "Message-ID: <ad@example.org>\n", "Fine by me.\n")
@@ -105,6 +123,15 @@ func TestForgedAdmin(t *testing.T) {
 	}
 	if m := th.Messages[0]; m.Verified || m.Admin {
 		t.Errorf("filed verified %v, the admin's %v", m.Verified, m.Admin)
+	}
+
+	f.accepts("id-proj", api.AcceptsNone)
+	again := f.mail("Admin <admin@example.org>", "Again", "Message-ID: <ad2@example.org>\n", "Fine by me.\n")
+	if se := f.refused(append([]byte("Subject: [PATCH] Merge this too\r\n"), again...), "proj@forge.example"); se == nil || se.Code/100 != 5 {
+		t.Errorf("taken by a repository that takes nothing: %v", se)
+	}
+	if se := f.refused(again, "proj@forge.example"); se != nil {
+		t.Errorf("the admin's own refused: %v", se)
 	}
 }
 
