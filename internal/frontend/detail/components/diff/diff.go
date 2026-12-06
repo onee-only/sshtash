@@ -35,8 +35,8 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/pane"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
-	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/plugin/tui/cursor"
 	"github.com/onee-only/sshtash/plugin/tui/job"
 )
 
@@ -239,7 +239,7 @@ func (m Model) SetSize(width, height int) Model {
 	m.width, m.height = max(width, 1), max(height, 1)
 	m.layout(false)
 	if m.listed && !m.open {
-		m.scroll = widget.Follow(m.scroll, m.cursor, m.cursor, len(m.changes), m.height)
+		m.scroll = cursor.Follow(m.scroll, m.cursor, m.cursor, len(m.changes), m.height)
 	}
 	return m
 }
@@ -265,7 +265,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		m, cmd := m.key(msg)
 		if m.listed && !m.open {
-			m.scroll = widget.Follow(m.scroll, m.cursor, m.cursor, len(m.changes), m.height)
+			m.scroll = cursor.Follow(m.scroll, m.cursor, m.cursor, len(m.changes), m.height)
 		}
 		return m, cmd
 	}
@@ -278,7 +278,7 @@ func (m Model) applyList(msg listedMsg) (Model, tea.Cmd) {
 	m.listed, m.cmp, m.changes, m.err = true, msg.cmp, msg.cmp.Changes, msg.err
 	m.files = make([]result, len(m.changes))
 	m.cursor = max(min(m.cursor, len(m.changes)-1), 0)
-	m.scroll = widget.Follow(m.scroll, m.cursor, m.cursor, len(m.changes), m.height)
+	m.scroll = cursor.Follow(m.scroll, m.cursor, m.cursor, len(m.changes), m.height)
 	if m.focus == "" {
 		return m, nil
 	}
@@ -396,7 +396,7 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	if !m.listed || len(m.changes) == 0 {
 		return m, nil
 	}
-	if c, ok := widget.Move(msg.String(), m.cursor, len(m.changes), m.height); ok {
+	if c, ok := cursor.Move(msg.String(), m.cursor, len(m.changes), m.height); ok {
 		m.cursor = c
 		return m, nil
 	}

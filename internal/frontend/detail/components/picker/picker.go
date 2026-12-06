@@ -20,6 +20,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/plugin/tui/cursor"
 	"github.com/onee-only/sshtash/plugin/tui/job"
 )
 
@@ -147,17 +148,12 @@ func (m Model) Selected() (git.Ref, bool) {
 	return m.refs[m.cursor], true
 }
 
-// SetHeight sets the lines the picker may take.
-func (m Model) SetHeight(h int) Model {
-	m.height = h
+// SetSize sets the columns and the lines the picker may take: a ref's name
+// too long for the columns is cut, so the commit box beside the list stays
+// on screen (0 columns: none is).
+func (m Model) SetSize(w, h int) Model {
+	m.width, m.height = max(w, 0), h
 	return m.follow()
-}
-
-// SetWidth sets how many columns the picker may take: a ref's name too long
-// for them is cut, so the commit box beside the list stays on screen.
-func (m Model) SetWidth(w int) Model {
-	m.width = max(w, 0)
-	return m
 }
 
 // Update handles keys and pastes while the picker is open, and the replies
@@ -197,10 +193,6 @@ func (m Model) listKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "q", "b":
 		return m.Close(), nil
-	case "up", "k":
-		m.cursor = max(m.cursor-1, 0)
-	case "down", "j":
-		m.cursor = max(min(m.cursor+1, len(m.refs)-1), 0)
 	case ":":
 		m.typing, m.hashErr = true, nil
 		m.input.SetValue("")
@@ -210,6 +202,8 @@ func (m Model) listKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return m.pick(ref)
 		}
 		return m.Close(), nil
+	default:
+		m.cursor, _ = cursor.Move(msg.String(), m.cursor, len(m.refs), m.listHeight())
 	}
 	return m.follow(), nil
 }
@@ -255,8 +249,8 @@ func (m Model) stopTyping() Model {
 
 // follow scrolls the list as little as needed to show the cursor.
 func (m Model) follow() Model {
-	rows, cursor := m.rows()
-	m.scroll = widget.Follow(m.scroll, cursor, cursor, len(rows), m.listHeight())
+	rows, row := m.rows()
+	m.scroll = cursor.Follow(m.scroll, row, row, len(rows), m.listHeight())
 	return m
 }
 

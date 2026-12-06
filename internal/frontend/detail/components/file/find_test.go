@@ -38,7 +38,7 @@ func where(h host) string {
 // one apart from the rest, and n/N move the current match around.
 func TestFindPaintsMatches(t *testing.T) {
 	h := open(t, git_util.FileKinds, "src/main.go")
-	if h = drive.Press(h, ":", "m", "a", "i", "n"); !h.m.Finding() || strings.Contains(raw(h), styles.FindHit.Render("main")) {
+	if h = drive.Press(h, ":", "m", "a", "i", "n"); !h.m.Typing() || strings.Contains(raw(h), styles.FindHit.Render("main")) {
 		t.Fatalf("matches painted before enter:\n%q", raw(h))
 	}
 	if b := bar(h); !strings.Contains(b, " find  main") {
@@ -50,7 +50,7 @@ func TestFindPaintsMatches(t *testing.T) {
 
 	h = drive.Press(h, "enter")
 	current, other := styles.FindCurrent.Render("main"), styles.FindHit.Render("main")
-	if h.m.Finding() || !strings.Contains(raw(h), current) || !strings.Contains(raw(h), other) {
+	if h.m.Typing() || !strings.Contains(raw(h), current) || !strings.Contains(raw(h), other) {
 		t.Errorf("view lacks the painted matches:\n%q", raw(h))
 	}
 	if b := bar(h); !strings.HasSuffix(b, ` find  "main": 1/2`) {
@@ -103,7 +103,7 @@ func TestFindEsc(t *testing.T) {
 	if h = drive.Press(h, ":", "x"); !strings.Contains(bar(h), "find  mainx") {
 		t.Errorf("path line %q, want the input seeded with the query", bar(h))
 	}
-	if h = drive.Press(h, "esc"); where(h) != "1/2" || h.m.Finding() {
+	if h = drive.Press(h, "esc"); where(h) != "1/2" || h.m.Typing() {
 		t.Fatalf("esc while typing: %q; want the previous find kept", bar(h))
 	}
 	if h = drive.Press(h, "esc"); where(h) != "" || strings.Contains(raw(h), styles.FindHit.Render("main")) || h.last() != nil {
@@ -148,8 +148,8 @@ func TestFindMarkdownSource(t *testing.T) {
 // TestFindNotText checks : on a file that is not text only explains.
 func TestFindNotText(t *testing.T) {
 	h := drive.Press(open(t, git_util.FileKinds, "image.bin"), ":")
-	if h.m.Finding() || h.notice != "Nothing to find in a binary file." || !strings.HasSuffix(bar(h), "  Nothing to find in a binary file.") {
-		t.Errorf("finding %v, path line %q; want a note", h.m.Finding(), bar(h))
+	if h.m.Typing() || h.notice != "Nothing to find in a binary file." || !strings.HasSuffix(bar(h), "  Nothing to find in a binary file.") {
+		t.Errorf("finding %v, path line %q; want a note", h.m.Typing(), bar(h))
 	}
 }
 

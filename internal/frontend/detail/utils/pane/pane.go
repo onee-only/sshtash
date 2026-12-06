@@ -132,6 +132,21 @@ func SetLines(vp *viewport.Model, lines []string, wrap bool) Rows {
 // reporting whether key was one of them.
 func ScrollKey(vp *viewport.Model, key string) bool {
 	switch key {
+	case "left", "h":
+		vp.ScrollLeft(HorizontalStep)
+	case "right", "l":
+		vp.ScrollRight(HorizontalStep)
+	default:
+		return ScrollVertical(vp, key)
+	}
+	return true
+}
+
+// ScrollVertical scrolls vp up and down alone, for the keys ScrollKey does,
+// reporting whether key was one of them: for what is wrapped to the
+// screen, which there is no scrolling sideways in.
+func ScrollVertical(vp *viewport.Model, key string) bool {
+	switch key {
 	case "up", "k":
 		vp.ScrollUp(1)
 	case "down", "j":
@@ -148,10 +163,6 @@ func ScrollKey(vp *viewport.Model, key string) bool {
 		vp.GotoTop()
 	case "G", "end":
 		vp.GotoBottom()
-	case "left", "h":
-		vp.ScrollLeft(HorizontalStep)
-	case "right", "l":
-		vp.ScrollRight(HorizontalStep)
 	default:
 		return false
 	}

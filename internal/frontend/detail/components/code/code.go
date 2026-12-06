@@ -28,6 +28,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/plugin/tui/cursor"
 	"github.com/onee-only/sshtash/plugin/tui/job"
 )
 
@@ -268,10 +269,6 @@ func (m Model) press(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m, nil
 	}
 	switch msg.String() {
-	case "up", "k":
-		m.cursor = max(m.cursor-1, 0)
-	case "down", "j":
-		m.cursor = max(min(m.cursor+1, len(m.entries)-1), 0)
 	case "enter", "space", "right", "l":
 		e, ok := m.Selected()
 		switch {
@@ -297,6 +294,8 @@ func (m Model) press(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			cmd := m.load()
 			return m, cmd
 		}
+	default:
+		m.cursor, _ = cursor.Move(msg.String(), m.cursor, len(m.entries), m.listHeight())
 	}
 	m.follow()
 	return m, nil
@@ -305,7 +304,7 @@ func (m Model) press(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 // follow scrolls the list as little as it takes to keep the cursor in view.
 func (m *Model) follow() {
 	if m.shown() && m.err == nil && len(m.entries) > 0 {
-		m.scroll = widget.Follow(m.scroll, m.cursor, m.cursor, len(m.entries), m.listHeight())
+		m.scroll = cursor.Follow(m.scroll, m.cursor, m.cursor, len(m.entries), m.listHeight())
 	}
 }
 

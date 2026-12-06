@@ -139,7 +139,7 @@ func TestSettingRefused(t *testing.T) {
 func TestScrolls(t *testing.T) {
 	a, b := &stored{value: "none"}, &stored{value: "none"}
 	h := withSettings(t, a.setting("First"), b.setting("Second"))
-	h.m = h.m.SetHeight(10)
+	h.m = h.m.SetSize(100, 10)
 	if v := view(h); !strings.HasPrefix(v, "Repository") || len(strings.Split(v, "\n")) != 10 || !strings.Contains(hints(h), "↑/↓ scroll") {
 		t.Fatalf("10 lines high, hints %q:\n%s", hints(h), v)
 	}

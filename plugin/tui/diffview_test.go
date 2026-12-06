@@ -33,17 +33,17 @@ func TestDiffView(t *testing.T) {
 		}
 	}
 	v = drive.Press(v, "b")
-	if !v.Open() || !strings.Contains(ansi.Strip(v.View()), "#3 v2 on main") {
+	if !v.IsOpen() || !strings.Contains(ansi.Strip(v.View()), "#3 v2 on main") {
 		t.Error("b compared it with something else")
 	}
 	v = drive.Press(v, "enter")
 	if out := ansi.Strip(v.View()); !strings.Contains(out, "-two") || !strings.Contains(out, "+TWO") {
 		t.Errorf("a.txt:\n%s", out)
 	}
-	if v = drive.Press(v, "esc"); !v.Open() {
+	if v = drive.Press(v, "esc"); !v.IsOpen() {
 		t.Fatal("esc from a file closed the view")
 	}
-	if v = drive.Press(v, "esc"); v.Open() {
+	if v = drive.Press(v, "esc"); v.IsOpen() {
 		t.Error("esc from the list did not close it")
 	}
 	if a, d := tui.DiffCount([]byte("a\nb\n"), []byte("a\nc\nd\n"), 0); a != 2 || d != 1 {

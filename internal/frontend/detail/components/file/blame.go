@@ -16,6 +16,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/plugin/tui/cursor"
 	"github.com/onee-only/sshtash/plugin/tui/job"
 )
 
@@ -113,7 +114,7 @@ func (m *Model) toggleBlame() tea.Cmd {
 // blameKey handles the keys that act on the blame cursor; ok is false for
 // the others.
 func (m Model) blameKey(msg tea.KeyPressMsg) (_ Model, _ tea.Cmd, ok bool) {
-	if line, ok := widget.Move(msg.String(), m.line, len(m.lines), m.vp.Height()); ok {
+	if line, ok := cursor.Move(msg.String(), m.line, len(m.lines), m.vp.Height()); ok {
 		m.moveCursor(line)
 		return m, nil, true
 	}
@@ -157,7 +158,7 @@ func (m *Model) revealCursor() {
 		start = starts[l]
 		end = start + m.rows.Height(l) - 1
 	}
-	vp.SetYOffset(widget.Follow(vp.YOffset(), start, end, total, vp.Height()))
+	vp.SetYOffset(cursor.Follow(vp.YOffset(), start, end, total, vp.Height()))
 }
 
 // topLine is the line at the top of the view.

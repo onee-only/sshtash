@@ -19,6 +19,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
+	"github.com/onee-only/sshtash/plugin/tui/cursor"
 )
 
 // BackMsg is emitted when the user leaves the list (esc or q).
@@ -106,7 +107,7 @@ func (m Model) listKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case "right":
 		key = "pgdown"
 	}
-	if c, ok := widget.Move(key, m.cursor, len(m.notices), m.bodyHeight()); ok {
+	if c, ok := cursor.Move(key, m.cursor, len(m.notices), m.bodyHeight()); ok {
 		m.cursor = c
 		m.offset = m.follow()
 		return m, nil
@@ -128,27 +129,20 @@ func (m Model) noticeKey(msg tea.KeyPressMsg) Model {
 	switch msg.String() {
 	case "esc", "q":
 		m.open, m.text = false, nil
-	case "up", "k":
-		m.scroll--
-	case "down", "j":
-		m.scroll++
-	case "pgup", "left":
-		m.scroll -= m.bodyHeight()
-	case "pgdown", "right", "space":
-		m.scroll += m.bodyHeight()
-	case "home", "g":
-		m.scroll = 0
-	case "end", "G":
-		m.scroll = len(m.text)
+	default:
+		key := map[string]string{"left": "pgup", "right": "pgdown", "space": "pgdown"}[msg.String()]
+		if key == "" {
+			key = msg.String()
+		}
+		m.scroll, _ = cursor.Scroll(key, m.scroll, len(m.text), m.bodyHeight())
 	}
-	m.scroll = m.clampScroll(m.scroll)
 	return m
 }
 
 // follow is the list's offset, moved as little as may be to show the
 // cursor.
 func (m Model) follow() int {
-	return widget.Follow(m.offset, m.cursor, m.cursor, len(m.notices), m.bodyHeight())
+	return cursor.Follow(m.offset, m.cursor, m.cursor, len(m.notices), m.bodyHeight())
 }
 
 func (m Model) clampScroll(s int) int {

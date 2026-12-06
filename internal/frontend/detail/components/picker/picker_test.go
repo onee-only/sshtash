@@ -51,7 +51,7 @@ func open(t *testing.T, seed string, l *lookups) picker.Model {
 	if l == nil {
 		l = &lookups{}
 	}
-	m := picker.New(t.Context(), picker.Styles{}).SetHeight(20)
+	m := picker.New(t.Context(), picker.Styles{}).SetSize(0, 20)
 	return m.Open(picker.Options{
 		Branches: []git.Ref{branch("main"), branch("dev")},
 		Tags:     []git.Ref{tag("v1"), tag("main")},
@@ -123,7 +123,7 @@ func TestCloseWithoutPicking(t *testing.T) {
 }
 
 func TestNotes(t *testing.T) {
-	base := picker.New(t.Context(), picker.Styles{}).SetHeight(20)
+	base := picker.New(t.Context(), picker.Styles{}).SetSize(0, 20)
 	bad := errors.New("disk on fire")
 	for _, tc := range []struct {
 		name string
@@ -149,7 +149,7 @@ func TestNotes(t *testing.T) {
 // TestRefsArrive checks refs listed while the picker is open replace the
 // loading note, the cursor on the seed.
 func TestRefsArrive(t *testing.T) {
-	m := picker.New(t.Context(), picker.Styles{}).SetHeight(20).Open(picker.Options{Seed: "refs/heads/dev"})
+	m := picker.New(t.Context(), picker.Styles{}).SetSize(0, 20).Open(picker.Options{Seed: "refs/heads/dev"})
 	m = m.SetRefs([]git.Ref{branch("main"), branch("dev")}, nil, true, nil)
 	if r, _ := m.Selected(); r.Name != "dev" || strings.Contains(view(m), "loading") {
 		t.Errorf("after the refs arrived: cursor on %q:\n%s", r.Name, view(m))
@@ -164,7 +164,7 @@ func TestScrollFollowsCursor(t *testing.T) {
 		tags = append(tags, tag(fmt.Sprintf("v%02d", i)))
 	}
 	for _, title := range []string{"", "Compare abc against"} {
-		m := picker.New(t.Context(), picker.Styles{}).SetHeight(12).Open(picker.Options{Tags: tags, Loaded: true, Title: title})
+		m := picker.New(t.Context(), picker.Styles{}).SetSize(0, 12).Open(picker.Options{Tags: tags, Loaded: true, Title: title})
 		walk := func(key string) {
 			for range len(tags) {
 				m = drive.Press(m, key)
@@ -239,7 +239,7 @@ func TestHashErrors(t *testing.T) {
 		errors.New("bad sec"): "lookup failed: bad sec",
 	} {
 		resolve := func(context.Context, string) (*git.Commit, error) { return nil, err }
-		m := picker.New(t.Context(), picker.Styles{}).SetHeight(20).Open(picker.Options{Loaded: true, Resolve: resolve})
+		m := picker.New(t.Context(), picker.Styles{}).SetSize(0, 20).Open(picker.Options{Loaded: true, Resolve: resolve})
 		if v := view(drive.Press(m, ":", "a", "enter")); !strings.Contains(v, want) {
 			t.Errorf("%v: view lacks %q:\n%s", err, want, v)
 		}
@@ -277,11 +277,11 @@ func TestStaleLookupDropped(t *testing.T) {
 func TestOtherPickersReplies(t *testing.T) {
 	theirs := func(context.Context, string) (*git.Commit, error) { return &git.Commit{Hash: "aaaa"}, nil }
 	mine := func(context.Context, string) (*git.Commit, error) { return &git.Commit{Hash: "bbbb"}, nil }
-	a := picker.New(t.Context(), picker.Styles{}).SetHeight(20).Open(picker.Options{Loaded: true, Resolve: theirs})
+	a := picker.New(t.Context(), picker.Styles{}).SetSize(0, 20).Open(picker.Options{Loaded: true, Resolve: theirs})
 	a = drive.Press(a, ":")
 	a, _ = a.Update(drive.Key("a"))
 	_, late := a.Update(drive.Key("enter"))
-	b := picker.New(t.Context(), picker.Styles{}).SetHeight(20).Open(picker.Options{Loaded: true, Resolve: mine})
+	b := picker.New(t.Context(), picker.Styles{}).SetSize(0, 20).Open(picker.Options{Loaded: true, Resolve: mine})
 	b = drive.Press(b, ":")
 	b, _ = b.Update(drive.Key("b"))
 	b, own := b.Update(drive.Key("enter"))
@@ -300,7 +300,7 @@ func TestLookupInContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	l := &lookups{commits: map[string]string{"a": "abc"}}
-	m := picker.New(ctx, picker.Styles{}).SetHeight(20).Open(picker.Options{Loaded: true, Resolve: l.resolve})
+	m := picker.New(ctx, picker.Styles{}).SetSize(0, 20).Open(picker.Options{Loaded: true, Resolve: l.resolve})
 	if v := view(drive.Press(m, ":", "a", "enter")); !strings.Contains(v, "lookup failed: context canceled") {
 		t.Errorf("a lookup in a cancelled context:\n%s", v)
 	}
@@ -328,7 +328,7 @@ func TestHints(t *testing.T) {
 // the commit box stays beside the list, on screen.
 func TestFitsLongNames(t *testing.T) {
 	long := branch("feature/" + strings.Repeat("very-long-name-", 20))
-	m := picker.New(t.Context(), picker.Styles{}).SetHeight(20).SetWidth(100).
+	m := picker.New(t.Context(), picker.Styles{}).SetSize(100, 20).
 		Open(picker.Options{Loaded: true, Branches: []git.Ref{long, branch("main")}})
 	for _, typing := range []bool{false, true} {
 		if typing {
@@ -354,7 +354,7 @@ func TestFailedNoteFits(t *testing.T) {
 		many = append(many, branch(fmt.Sprint("b", i)))
 	}
 	boxed := picker.Styles{Box: lipgloss.NewStyle().Border(lipgloss.RoundedBorder())}
-	m := picker.New(t.Context(), boxed).SetHeight(10).
+	m := picker.New(t.Context(), boxed).SetSize(0, 10).
 		Open(picker.Options{Loaded: true, Branches: many, Err: errors.New("tags: disk")})
 	v := view(m)
 	if lines := strings.Split(v, "\n"); len(lines) > 10 || !strings.Contains(v, "some refs failed to load") {

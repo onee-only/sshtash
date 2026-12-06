@@ -37,6 +37,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/find"
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/markdown"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/pane"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/frontend/utils/highlight"
@@ -103,13 +104,11 @@ type Styles struct {
 	FindQuery   lipgloss.Style // the query on the path line
 }
 
-// key identifies a piece of content made in the background: what it is
-// made from (the content's key), at which width and for which background.
-// The zero key is nothing.
+// key identifies the content's highlight: what it is made from (the
+// content's key), and for which background. The zero key is nothing.
 type key struct {
-	id    string
-	width int
-	dark  bool
+	id   string
+	dark bool
 }
 
 // Model is the file view. Its zero value is not usable; build it with New. It
@@ -165,11 +164,9 @@ type Model struct {
 	painting key
 	blameJob job.Job
 	blaming  string
-	// The Markdown render in flight, and its job: not the content's, so
-	// that dropping the content (Unload) does not forget it. It cannot be
-	// stopped, and the next is not started until it is done.
-	mdDoing key
-	mdJob   job.Job
+	// The Markdown renders: not the content's, so that dropping the
+	// content (Unload) does not forget the one in flight.
+	renders markdown.Renders
 }
 
 // content is a file as loaded at one revision, with what is made from it in
@@ -185,10 +182,10 @@ type content struct {
 	target string       // the symlink's target, or the submodule's commit
 	lexer  chroma.Lexer // the text's language; nil when it is not highlighted
 
-	colored []string // lines painted for color; nil while plain
-	color   key      // what colored was painted for (also set when painting failed)
-	md      string   // the rendered Markdown, for mdKey
-	mdKey   key      // what md was rendered at
+	colored []string     // lines painted for color; nil while plain
+	color   key          // what colored was painted for (also set when painting failed)
+	md      string       // the rendered Markdown, for mdKey
+	mdKey   markdown.Key // what md was rendered at
 
 	hunks    []git.BlameHunk // the blame, once blamed
 	blamed   bool            // the blame has arrived (hunks or blameErr)
@@ -217,12 +214,6 @@ type (
 		key   key
 		lines []string
 		err   error
-	}
-	renderedMsg struct {
-		job uint64
-		key key
-		out string
-		err error
 	}
 	blamedMsg struct {
 		job   uint64
@@ -378,8 +369,8 @@ func (m Model) IsOpen() bool { return m.path != "" }
 // Path is the file shown, "" for none.
 func (m Model) Path() string { return m.path }
 
-// Finding reports whether a query is being typed: every key is the input's.
-func (m Model) Finding() bool { return m.finding }
+// Typing reports whether a query is being typed: every key is the input's.
+func (m Model) Typing() bool { return m.finding }
 
 // loaded reports whether the content is loaded for the revision.
 func (m Model) loaded() bool {
@@ -401,12 +392,10 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, nil
 		}
 		m.applyPaint(msg)
-	case renderedMsg:
-		if !m.mdJob.Is(msg.job) {
+	case markdown.RenderedMsg:
+		if !m.renders.Done(msg) {
 			return m, nil // another view's
 		}
-		m.mdDoing = key{}
-		m.mdJob.Stop()
 		m.applyRender(msg)
 	case blamedMsg:
 		if !m.blameJob.Is(msg.job) {

@@ -32,7 +32,7 @@ type SettingMaker func(ctx context.Context, repo metadata.Repo) []tui.Setting
 // makes them, on the Manage tab: if it is offered (WithEditor, first).
 func (m Model) WithSettings(settings SettingMaker) Model {
 	if m.manage.Available() {
-		m.manage = m.manage.WithSettings(settings(m.ctx, m.repo)).SetHeight(max(m.contentH, 1))
+		m.manage = m.manage.WithSettings(settings(m.ctx, m.repo)).SetSize(m.maxWidth(), max(m.contentH, 1))
 	}
 	return m
 }

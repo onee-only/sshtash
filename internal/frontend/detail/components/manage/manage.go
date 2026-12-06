@@ -23,9 +23,9 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/components/repoform"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
-	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
+	"github.com/onee-only/sshtash/plugin/tui/cursor"
 )
 
 // Editor changes and deletes repositories; *repos.Manager is one. Its
@@ -120,7 +120,7 @@ func New(ctx context.Context, st Styles, editor Editor, repo metadata.Repo) Mode
 		form:    repoform.New(st.Form, "save"),
 		confirm: in,
 		width:   1,
-		height:  1 << 20, // all, until SetHeight
+		height:  1 << 20, // all, until SetSize
 	}
 }
 
@@ -132,18 +132,12 @@ func (m Model) Available() bool { return m.editor != nil }
 // choices or the confirmation are.
 func (m Model) Typing() bool { return m.mode != viewing }
 
-// SetWidth sets how many columns the tab may take.
-func (m Model) SetWidth(width int) Model {
-	m.width = max(width, 1)
+// SetSize sets how many columns and lines the tab may take: it scrolls to
+// show the rest.
+func (m Model) SetSize(width, height int) Model {
+	m.width, m.height = max(width, 1), max(height, 1)
 	m.form = m.form.SetWidth(m.width)
 	m.confirm.SetWidth(max(min(m.width, metadata.MaxNameLength), 1))
-	return m.follow()
-}
-
-// SetHeight sets how many lines the tab may take: it scrolls to show the
-// rest.
-func (m Model) SetHeight(height int) Model {
-	m.height = max(height, 1)
 	return m.follow()
 }
 
@@ -230,14 +224,8 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	switch msg.String() {
 	case "s":
 		return m.choose(), nil
-	case "up", "k":
-		m.offset = max(m.offset-1, 0)
-	case "down", "j":
-		m.offset++
-	case "pgup":
-		m.offset = max(m.offset-m.height, 0)
-	case "pgdown":
-		m.offset += m.height
+	case "up", "k", "down", "j", "pgup", "pgdown", "ctrl+u", "ctrl+d", "g", "home", "G", "end":
+		m.offset, _ = cursor.Scroll(msg.String(), m.offset, m.lines, m.height)
 	case "e", "enter":
 		var cmd tea.Cmd
 		m.form, cmd = m.form.Fill(m.repo.Name, m.repo.Description, m.repo.Private).Focus()
@@ -321,7 +309,7 @@ func (m Model) follow() Model {
 	m.lines = len(lines)
 	m.offset = m.scrolled(len(lines))
 	if m.mode != viewing {
-		m.offset = widget.Follow(m.offset, start, end, len(lines), m.height)
+		m.offset = cursor.Follow(m.offset, start, end, len(lines), m.height)
 	}
 	return m
 }

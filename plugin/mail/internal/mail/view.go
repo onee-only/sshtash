@@ -12,6 +12,7 @@ import (
 
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
 	"github.com/onee-only/sshtash/plugin/text"
+	"github.com/onee-only/sshtash/plugin/tui/cursor"
 )
 
 // view draws the tab: the list, or the thread open.
@@ -123,9 +124,7 @@ func (t *tab) keepInView() {
 		}
 		return
 	}
-	room, n := t.listRoom(), len(t.items)
-	t.scroll = min(max(t.scroll, t.cursor-room+1), t.cursor)
-	t.scroll = max(min(t.scroll, n-room), 0)
+	t.scroll = cursor.Follow(t.scroll, t.cursor, t.cursor, len(t.items), t.listRoom())
 }
 
 // row is a thread, listed.

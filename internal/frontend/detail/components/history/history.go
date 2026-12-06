@@ -27,6 +27,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
 	"github.com/onee-only/sshtash/internal/git"
+	"github.com/onee-only/sshtash/plugin/tui/cursor"
 	"github.com/onee-only/sshtash/plugin/tui/job"
 )
 
@@ -266,10 +267,6 @@ func (m Model) press(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			c := m.commits[m.cursor].Hash
 			return m, func() tea.Msg { return OpenMsg{Commit: c} }
 		}
-	case "up", "k":
-		m.cursor = max(m.cursor-1, 0)
-	case "down", "j":
-		m.cursor = max(min(m.cursor+1, len(m.commits)-1), 0)
 	case "right", "l":
 		if m.hasNext {
 			cmd := m.loadPage(m.page + 1)
@@ -280,6 +277,8 @@ func (m Model) press(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			cmd := m.loadPage(m.page - 1)
 			return m, cmd
 		}
+	default:
+		m.cursor, _ = cursor.Move(msg.String(), m.cursor, len(m.commits), m.listHeight())
 	}
 	m.follow()
 	return m, nil
@@ -293,7 +292,7 @@ func (m *Model) follow() {
 		return
 	}
 	n := len(m.activeBody())
-	m.scroll = widget.Follow(m.scroll, m.cursor, m.cursor+n, len(m.commits)+n, m.listHeight())
+	m.scroll = cursor.Follow(m.scroll, m.cursor, m.cursor+n, len(m.commits)+n, m.listHeight())
 }
 
 // View renders the tab, exactly as tall as the height set: the list,

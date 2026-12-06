@@ -250,7 +250,7 @@ func (m Model) hints() []keyhint.Binding {
 		return m.picker.Hints()
 	case m.git == nil:
 		return []keyhint.Binding{keyhint.Bind("esc/q", "back")}
-	case m.file.Finding():
+	case m.file.Typing():
 		return m.file.Hints()
 	case m.diff.IsOpen():
 		return m.diff.Hints()

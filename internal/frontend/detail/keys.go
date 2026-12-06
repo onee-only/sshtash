@@ -18,7 +18,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.picker, cmd = m.picker.Update(msg)
 		return m, cmd
 	}
-	if m.file.Finding() {
+	if m.file.Typing() {
 		return m.updateFile(msg)
 	}
 	if m.onManage() && m.manage.Typing() {
@@ -143,7 +143,7 @@ func (m Model) paste(msg tea.PasteMsg) (Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.picker, cmd = m.picker.Update(msg)
 		return m, cmd
-	case m.file.Finding():
+	case m.file.Typing():
 		return m.updateFile(msg)
 	case m.onManage() && m.manage.Typing():
 		return m.updateManage(msg)

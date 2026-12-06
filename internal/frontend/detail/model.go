@@ -178,7 +178,7 @@ func New(ctx context.Context, repo metadata.Repo, open Opener, remoteAddr string
 // WithEditor offers the Manage tab, saving and deleting through editor; a
 // nil editor leaves it out.
 func (m Model) WithEditor(editor manage.Editor) Model {
-	m.manage = manage.New(m.ctx, m.styles.manage, editor, m.repo).SetWidth(m.maxWidth()).SetHeight(max(m.contentH, 1))
+	m.manage = manage.New(m.ctx, m.styles.manage, editor, m.repo).SetSize(m.maxWidth(), max(m.contentH, 1))
 	return m
 }
 
@@ -520,12 +520,12 @@ func (m *Model) layout() {
 	m.diff = m.diff.SetSize(m.maxWidth(), m.contentH)
 	m.history = m.history.SetSize(m.maxWidth(), m.contentH)
 	m.code = m.code.SetSize(m.maxWidth(), m.contentH)
-	m.manage = m.manage.SetWidth(m.maxWidth()).SetHeight(m.contentH)
+	m.manage = m.manage.SetSize(m.maxWidth(), m.contentH)
 	if len(m.plugins) > 0 {
 		m.plugins = append(m.plugins[:0:0], m.plugins...) // as updatePlugin
 		for i := range m.plugins {
 			m.plugins[i].tab = m.plugins[i].tab.SetSize(m.maxWidth(), m.contentH)
 		}
 	}
-	m.picker = m.picker.SetHeight(m.contentH).SetWidth(m.width)
+	m.picker = m.picker.SetSize(m.width, m.contentH)
 }

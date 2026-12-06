@@ -75,7 +75,7 @@ func (f DiffFile) sent() bool { return f.Hunks != nil || f.Binary }
 // DiffView is the screen's diff, for a tab to show in itself: a list of
 // files, and one file's diff at a time, as a commit's are shown. It is a
 // value, as a Tab is. esc and q step back within it, from a file to the
-// list and from the list out: then it is no longer Open, and the tab shows
+// list and from the list out: then it is no longer open, and the tab shows
 // what it did before (a tab with a DiffView open is Nested, see Nester).
 type DiffView struct {
 	m             diff.Model
@@ -94,8 +94,8 @@ func NewDiffView(ctx context.Context, th Theme, title string, files []DiffFile) 
 	return DiffView{m: m}, cmd
 }
 
-// Open reports whether the view is open: not stepped out of.
-func (v DiffView) Open() bool { return v.m.IsOpen() }
+// IsOpen reports whether the view is open: not stepped out of.
+func (v DiffView) IsOpen() bool { return v.m.IsOpen() }
 
 // SetSize sets the size the view is drawn at, its bar included.
 func (v DiffView) SetSize(width, height int) DiffView {

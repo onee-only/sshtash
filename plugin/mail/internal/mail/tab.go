@@ -20,6 +20,7 @@ import (
 	"github.com/onee-only/sshtash/plugin/remote"
 	"github.com/onee-only/sshtash/plugin/text"
 	"github.com/onee-only/sshtash/plugin/tui"
+	"github.com/onee-only/sshtash/plugin/tui/cursor"
 	tuijob "github.com/onee-only/sshtash/plugin/tui/job"
 )
 
@@ -398,20 +399,7 @@ func (t *tab) read(before, limit int) tea.Cmd {
 func (t *tab) listKey(msg tea.KeyPressMsg) tea.Cmd {
 	t.note = ""
 	items := t.items
-	page := max(t.height-3, 1)
 	switch msg.String() {
-	case "up", "k":
-		t.cursor = max(t.cursor-1, 0)
-	case "down", "j":
-		t.cursor = min(t.cursor+1, max(len(items)-1, 0))
-	case "pgup":
-		t.cursor = max(t.cursor-page, 0)
-	case "pgdown":
-		t.cursor = min(t.cursor+page, max(len(items)-1, 0))
-	case "g", "home":
-		t.cursor = 0
-	case "G", "end":
-		t.cursor = max(len(items)-1, 0)
 	case "o":
 		t.filter = (t.filter + 1) % 3
 		return t.reload()
@@ -427,6 +415,8 @@ func (t *tab) listKey(msg tea.KeyPressMsg) tea.Cmd {
 			t.open = &thread{num: items[t.cursor].Num, series: map[int]*series{}}
 			return t.loadThread(true)
 		}
+	default:
+		t.cursor, _ = cursor.Move(msg.String(), t.cursor, len(items), t.listRoom())
 	}
 	return t.readMore()
 }
@@ -626,7 +616,7 @@ func (t *tab) threadKey(msg tea.KeyPressMsg) tea.Cmd {
 	key := msg.String()
 	if o.diff != nil {
 		d, cmd := o.diff.Update(msg)
-		if !d.Open() {
+		if !d.IsOpen() {
 			o.diff = nil
 			return nil
 		}
@@ -642,24 +632,16 @@ func (t *tab) threadKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	t.note = ""
-	page := max(t.height-2, 1)
 	switch key {
 	case "esc", "q":
 		t.open.load.Stop()
 		t.open = nil
 		return t.load()
-	case "up", "k":
-		o.scroll = max(o.scroll-1, 0)
-	case "down", "j":
-		o.scroll++
-	case "pgup":
-		o.scroll = max(o.scroll-page, 0)
-	case "pgdown", "space":
-		o.scroll += page
-	case "g", "home":
-		o.scroll = 0
-	case "G", "end":
-		o.scroll = 1 << 30
+	case "up", "k", "down", "j", "pgup", "pgdown", "space", "ctrl+u", "ctrl+d", "g", "home", "G", "end":
+		if key == "space" {
+			key = "pgdown"
+		}
+		o.scroll, _ = cursor.Scroll(key, o.scroll, len(t.threadLines()), t.threadRoom())
 	case "r":
 		return t.loadThread(false)
 	case "m":

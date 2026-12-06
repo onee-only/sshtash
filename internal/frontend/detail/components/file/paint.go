@@ -20,15 +20,8 @@ import (
 // needs.
 func (m Model) Work() (Model, tea.Cmd) {
 	var cmds []tea.Cmd
-	// One render at a time, as the README's (see readme.Model.Work).
-	if want := m.renderWant(); want != (key{}) && want != m.mdKey && m.mdDoing == (key{}) {
-		m.mdDoing, m.mdJob = want, job.New()
-		raw, id := m.raw, m.mdJob.ID()
-		cmds = append(cmds, func() tea.Msg {
-			out, err := markdown.Render(raw, want.width, want.dark)
-			return renderedMsg{job: id, key: want, out: out, err: err}
-		})
-	}
+	// One render at a time (see markdown.Renders).
+	cmds = append(cmds, m.renders.Start(m.renderWant(), m.mdKey, m.raw))
 	switch want := m.paintWant(); {
 	case want == m.color || want == (key{}):
 		m.stopPaint()
@@ -86,22 +79,22 @@ func (m *Model) applyPaint(msg paintedMsg) {
 
 // renderWant is what the file's rendered Markdown should be, or the zero key
 // when it is not shown rendered.
-func (m Model) renderWant() key {
+func (m Model) renderWant() markdown.Key {
 	if !m.loaded() || !m.rendered || !m.markdown() {
-		return key{}
+		return markdown.Key{}
 	}
-	return key{id: m.key, width: markdown.Width(m.width), dark: m.dark}
+	return markdown.Key{ID: m.key, Width: markdown.Width(m.width), Dark: m.dark}
 }
 
 // applyRender shows the rendered Markdown, if it is for the file as shown
 // now.
-func (m *Model) applyRender(msg renderedMsg) {
-	if msg.key != m.renderWant() {
+func (m *Model) applyRender(msg markdown.RenderedMsg) {
+	if msg.Key != m.renderWant() {
 		return
 	}
-	m.md, m.mdKey = msg.out, msg.key
-	if msg.err != nil {
-		m.md = m.styles.Note.Render("Failed to render Markdown:\n" + msg.err.Error())
+	m.md, m.mdKey = msg.Out, msg.Key
+	if msg.Err != nil {
+		m.md = m.styles.Note.Render("Failed to render Markdown:\n" + msg.Err.Error())
 	}
 	m.layout(true)
 }

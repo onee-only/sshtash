@@ -66,7 +66,7 @@ func (h host) Update(msg tea.Msg) (host, tea.Cmd) {
 var repo = metadata.Repo{Name: "team-project", Path: "id.git", Description: "A project."}
 
 func newHost(t *testing.T, e manage.Editor) host {
-	return host{m: manage.New(t.Context(), manage.Styles{}, e, repo).SetWidth(100)}
+	return host{m: manage.New(t.Context(), manage.Styles{}, e, repo).SetSize(100, 1<<20)}
 }
 
 func typeText(h host, s string) host {

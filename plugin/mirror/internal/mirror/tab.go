@@ -18,6 +18,7 @@ import (
 	"github.com/onee-only/sshtash/plugin/api"
 	"github.com/onee-only/sshtash/plugin/text"
 	"github.com/onee-only/sshtash/plugin/tui"
+	"github.com/onee-only/sshtash/plugin/tui/cursor"
 	tuijob "github.com/onee-only/sshtash/plugin/tui/job"
 )
 
@@ -159,10 +160,6 @@ func (t *tab) listKey(msg tea.KeyPressMsg) tea.Cmd {
 	t.note = ""
 	j, _, cred, st, ok := t.selected()
 	switch key {
-	case "up", "k":
-		t.cursor = max(t.cursor-1, 0)
-	case "down", "j":
-		t.cursor = min(t.cursor+1, len(t.ms.Pushes))
 	case "a":
 		return t.open(false)
 	case "m":
@@ -196,6 +193,9 @@ func (t *tab) listKey(msg tea.KeyPressMsg) tea.Cmd {
 			t.note = "Copied the public key of " + cred + "."
 			return tea.SetClipboard(line)
 		}
+	default:
+		// The pull's row, then the pushes'.
+		t.cursor, _ = cursor.Move(key, t.cursor, len(t.ms.Pushes)+1, t.height-2)
 	}
 	return nil
 }

@@ -219,8 +219,8 @@ func TestBlameShowsMarkdownSource(t *testing.T) {
 		t.Fatalf("want the source with blame:\n%s", view(h))
 	}
 	for _, k := range []string{"r", ":"} {
-		if h = drive.Press(h, k); !strings.Contains(view(h), "*emphasis*") || h.m.Finding() || h.notice != "Turn blame off (a) first." {
-			t.Errorf("%s with blame on: finding %v, notice %q; want a note only", k, h.m.Finding(), h.notice)
+		if h = drive.Press(h, k); !strings.Contains(view(h), "*emphasis*") || h.m.Typing() || h.notice != "Turn blame off (a) first." {
+			t.Errorf("%s with blame on: finding %v, notice %q; want a note only", k, h.m.Typing(), h.notice)
 		}
 	}
 	if hasHint(h, "r", "render") || hasHint(h, "r", "source") {

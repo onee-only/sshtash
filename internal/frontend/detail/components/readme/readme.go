@@ -27,6 +27,7 @@ import (
 
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/browse"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/markdown"
+	"github.com/onee-only/sshtash/internal/frontend/detail/utils/pane"
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/plugin/tui/job"
@@ -40,28 +41,12 @@ type Styles struct {
 	Note lipgloss.Style // notes in place of the README
 }
 
-// key identifies a rendering: the revision, at which width and for which
-// background. The zero key is nothing.
-type key struct {
-	rev   string
-	width int
-	dark  bool
-}
-
 // loadedMsg is a README as read.
 type loadedMsg struct {
 	job    uint64
 	rev    string
 	readme browse.Readme
 	err    error
-}
-
-// renderedMsg is a README as rendered.
-type renderedMsg struct {
-	job uint64
-	key key
-	out string
-	err error
 }
 
 // Model is the README tab. Its zero value is not usable; build it with New.
@@ -84,9 +69,8 @@ type Model struct {
 	// them), and the rendering in flight.
 	vp      viewport.Model
 	lines   []string
-	shown   key
-	doing   key
-	doingAt job.Job // its job
+	shown   markdown.Key
+	renders markdown.Renders
 }
 
 // New builds the tab, whose loads run in ctx.
@@ -157,100 +141,67 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			rev := m.rev
 			return m, func() tea.Msg { return AbsentMsg{Rev: rev} }
 		}
-	case renderedMsg:
-		if !m.doingAt.Is(msg.job) {
+	case markdown.RenderedMsg:
+		if !m.renders.Done(msg) {
 			return m, nil // another tab's
 		}
-		m.doing = key{}
-		m.doingAt.Stop()
 		m.apply(msg)
 	case tea.KeyPressMsg:
-		m.scroll(msg.String())
+		// Wrapped to the screen, the rendering has no scrolling sideways.
+		// Other keys are not the tab's: the viewport's own (d for half a
+		// page, h and l) would shadow the screen's.
+		pane.ScrollVertical(&m.vp, msg.String())
 	}
 	return m, nil
-}
-
-// scroll scrolls for key, as the file and diff views do; the rendering is
-// wrapped to the screen, so there is no scrolling sideways. Other keys are
-// not the tab's: the viewport's own (d for half a page, h and l) would
-// shadow the screen's.
-func (m *Model) scroll(key string) {
-	vp := &m.vp
-	switch key {
-	case "up", "k":
-		vp.ScrollUp(1)
-	case "down", "j":
-		vp.ScrollDown(1)
-	case "pgup":
-		vp.PageUp()
-	case "pgdown":
-		vp.PageDown()
-	case "ctrl+u":
-		vp.HalfPageUp()
-	case "ctrl+d":
-		vp.HalfPageDown()
-	case "g", "home":
-		vp.GotoTop()
-	case "G", "end":
-		vp.GotoBottom()
-	}
 }
 
 // Work starts the rendering the tab is missing, if any, unless one is
 // under way.
 func (m Model) Work() (Model, tea.Cmd) {
-	want := m.want()
 	// One at a time: a resize asks for a render at every width it passes
 	// through, and a render cannot be stopped. Once the one in flight is
 	// done, the width wanted then is rendered.
-	if want == (key{}) || want == m.shown || m.doing != (key{}) {
-		return m, nil
-	}
-	m.doing, m.doingAt = want, job.New()
-	raw, id := m.readme.Raw, m.doingAt.ID()
-	return m, func() tea.Msg {
-		out, err := markdown.Render(raw, want.width, want.dark)
-		return renderedMsg{job: id, key: want, out: out, err: err}
-	}
+	cmd := m.renders.Start(m.want(), m.shown, m.readme.Raw)
+	return m, cmd
 }
 
 // want is what the tab should show rendered, or the zero key when there is
 // nothing to render (no README, not read yet, or failed to read).
-func (m Model) want() key {
+func (m Model) want() markdown.Key {
 	if m.rev == "" || m.loaded != m.rev || m.readme.Name == "" || m.err != nil {
-		return key{}
+		return markdown.Key{}
 	}
-	return key{rev: m.rev, width: markdown.Width(m.width), dark: m.dark}
+	return markdown.Key{ID: m.rev, Width: markdown.Width(m.width), Dark: m.dark}
 }
 
 // apply shows a rendering, if it is the one wanted now. A new README starts
 // at the top; the same one re-wrapped (a resize, a theme change) keeps the
 // reader's place, proportionally.
-func (m *Model) apply(msg renderedMsg) {
-	if msg.key != m.want() {
+func (m *Model) apply(msg markdown.RenderedMsg) {
+	if msg.Key != m.want() {
 		return
 	}
 	frac := 0.0
 	if total := m.vp.TotalLineCount(); total > 0 {
 		frac = float64(m.vp.YOffset()) / float64(total)
 	}
-	out := msg.out
+	out := msg.Out
 	switch {
-	case errors.Is(msg.err, markdown.ErrTooLarge):
+	case errors.Is(msg.Err, markdown.ErrTooLarge):
 		// Shown as the text it is.
-		out = m.styles.Note.Render(m.readme.Name+" is "+msg.err.Error()+"; shown as text.") + "\n\n" +
+		out = m.styles.Note.Render(m.readme.Name+" is "+msg.Err.Error()+"; shown as text.") + "\n\n" +
 			strings.Join(text.Lines(m.readme.Raw), "\n")
-	case msg.err != nil:
-		out = m.styles.Note.Render("Failed to render Markdown:\n" + msg.err.Error())
+	case msg.Err != nil:
+		out = m.styles.Note.Render("Failed to render Markdown:\n" + msg.Err.Error())
 	}
 	m.lines = strings.Split(out, "\n")
 	m.vp.SetContentLines(m.lines)
-	if m.shown.rev == msg.key.rev {
+	if m.shown.ID == msg.Key.ID {
 		m.vp.SetYOffset(int(frac * float64(m.vp.TotalLineCount())))
 	} else {
 		m.vp.GotoTop()
 	}
-	m.shown = msg.key
+	m.shown = msg.Key
 }
 
 // View renders the tab, exactly as tall as the height set. The rendering is
@@ -275,7 +226,7 @@ func (m Model) note() (string, bool) {
 		return "Failed to load README:\n" + m.err.Error(), true
 	case m.readme.Name == "":
 		return "This revision has no README.", true
-	case m.shown.rev != m.rev:
+	case m.shown.ID != m.rev:
 		return "Rendering…", true
 	}
 	return "", false
