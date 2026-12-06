@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"charm.land/ssh"
@@ -58,60 +59,71 @@ type nopCloser struct{ io.Writer }
 func (nopCloser) Close() error { return nil }
 
 // TestGitWatch checks a command that goes the timeout without data is
-// ended, told why, and one with data meanwhile is not.
+// ended, told why, and one with data meanwhile is not; on synctest's clock.
 func TestGitWatch(t *testing.T) {
 	const timeout = 50 * time.Millisecond
-	waitEnded := func(t *testing.T, s *fakeSession) string {
+	ended := func(t *testing.T, s *fakeSession) string {
 		t.Helper()
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			if said, status, closed := s.state(); closed {
-				if status != 1 {
-					t.Errorf("exit status %d, want 1", status)
-				}
-				return said
-			}
-			time.Sleep(5 * time.Millisecond)
+		said, status, closed := s.state()
+		if !closed {
+			t.Fatal("not ended")
 		}
-		t.Fatal("not ended")
-		return ""
+		if status != 1 {
+			t.Errorf("exit status %d, want 1", status)
+		}
+		return said
 	}
 
 	t.Run("waiting", func(t *testing.T) {
-		s := &fakeSession{}
-		w := watchGit(s, timeout)
-		defer w.done()
-		if said := waitEnded(t, s); !strings.Contains(said, "the server is busy") {
-			t.Errorf("said %q", said)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			s := &fakeSession{}
+			w := watchGit(s, timeout)
+			defer w.done()
+			time.Sleep(timeout - time.Millisecond)
+			if _, _, closed := s.state(); closed {
+				t.Fatal("ended before the timeout")
+			}
+			time.Sleep(2 * time.Millisecond)
+			if said := ended(t, s); !strings.Contains(said, "the server is busy") {
+				t.Errorf("said %q", said)
+			}
+		})
 	})
 
 	t.Run("stalled", func(t *testing.T) {
-		s := &fakeSession{}
-		w := watchGit(s, timeout)
-		defer w.done()
-		_, _ = w.out(nopCloser{io.Discard}).Write([]byte("refs"))
-		if said := waitEnded(t, s); !strings.Contains(said, "closed after 50ms without data") {
-			t.Errorf("said %q", said)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			s := &fakeSession{}
+			w := watchGit(s, timeout)
+			defer w.done()
+			_, _ = w.out(nopCloser{io.Discard}).Write([]byte("refs"))
+			time.Sleep(timeout + time.Millisecond)
+			if said := ended(t, s); !strings.Contains(said, "closed after 50ms without data") {
+				t.Errorf("said %q", said)
+			}
+		})
 	})
 
 	t.Run("busy", func(t *testing.T) {
-		s := &fakeSession{}
-		w := watchGit(s, timeout)
-		in := w.in(strings.NewReader(strings.Repeat("x", 100)))
-		out := w.out(nopCloser{io.Discard})
-		buf := make([]byte, 1)
-		for range 8 { // 160ms, data every 20
-			time.Sleep(timeout * 2 / 5)
-			_, _ = in.Read(buf)
-			_, _ = out.Write(buf)
-		}
-		w.done()
-		time.Sleep(2 * timeout)
-		if said, _, closed := s.state(); closed || said != "" {
-			t.Errorf("ended with data coming, or after done: %q, %v", said, closed)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			s := &fakeSession{}
+			w := watchGit(s, timeout)
+			in := w.in(strings.NewReader(strings.Repeat("x", 100)))
+			out := w.out(nopCloser{io.Discard})
+			buf := make([]byte, 1)
+			for i := range 8 { // 160ms, data every 20
+				time.Sleep(timeout * 2 / 5)
+				if i%2 == 0 {
+					_, _ = in.Read(buf)
+				} else {
+					_, _ = out.Write(buf)
+				}
+			}
+			w.done()
+			time.Sleep(2 * timeout)
+			if said, _, closed := s.state(); closed || said != "" {
+				t.Errorf("ended with data coming, or after done: %q, %v", said, closed)
+			}
+		})
 	})
 
 	if w := watchGit(&fakeSession{}, 0); w != nil {
@@ -136,11 +148,7 @@ func TestGitIdle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stdin.Close()
-	began := time.Now()
 	err = sess.Run("git-upload-pack /tagged.git")
-	if took := time.Since(began); took > 3*time.Second {
-		t.Errorf("ended after %v", took)
-	}
 	if err == nil || !strings.Contains(errOut.String(), "sshtash: closed after 300ms without data") {
 		t.Errorf("Run = %v, stderr %q", err, errOut.String())
 	}

@@ -513,10 +513,16 @@ func TestTabWakes(t *testing.T) {
 	select {
 	case msg := <-woke:
 		t.Fatalf("woken before any mail: %#v", msg)
-	case <-time.After(50 * time.Millisecond):
+	default:
 	}
-	s.mail(t, patchMail)
-	s.wait(t, func() bool { return s.h.Labels("proj", api.Viewer{})[0].Tag == "1 patch" }, "the patch was counted")
+	// The plugin says its labels changed once it has told the patches'
+	// tabs: by then, this one would have been woken as well.
+	if !s.h.Relabeled(func() { s.mail(t, patchMail) }) {
+		t.Fatal("the patch was not told of")
+	}
+	if tag := s.h.Labels("proj", api.Viewer{})[0].Tag; tag != "1 patch" {
+		t.Fatalf("the patch was not counted: %q", tag)
+	}
 	select {
 	case msg := <-woke:
 		t.Fatalf("woken by a patch: %#v", msg)

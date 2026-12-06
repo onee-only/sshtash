@@ -10,6 +10,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-git/go-billy/v6/memfs"
@@ -78,7 +79,11 @@ func TestPoolKeepsRecent(t *testing.T) {
 		rel  string
 		kept bool
 	}{{"0", true}, {"2", true}, {"1", false}} {
-		if r, _ := p.Open(c.rel); (r == first[c.rel]) != c.kept {
+		r, err := p.Open(c.rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (r == first[c.rel]) != c.kept {
 			t.Errorf("%s kept: %v, want %v", c.rel, !c.kept, c.kept)
 		}
 	}
@@ -96,40 +101,43 @@ func TestPoolKeepsRecent(t *testing.T) {
 // TestPoolLock checks changes to one repository wait for each other, not
 // for another's, and that waiting gives up with its context.
 func TestPoolLock(t *testing.T) {
-	p := NewPool(memfs.New(), 0)
-	unlock, err := p.Lock(t.Context(), "a.git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := p.Lock(t.Context(), "b.git")
-	if err != nil {
-		t.Fatalf("b.git waited for a.git: %v", err)
-	}
-	other()
-
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := p.Lock(ctx, "/a.git"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Lock while locked = %v, want it to wait until ctx is done", err)
-	}
-
-	got := make(chan error, 1)
-	go func() {
-		again, err := p.Lock(t.Context(), "a.git")
-		if err == nil {
-			again()
+	synctest.Test(t, func(t *testing.T) {
+		p := NewPool(memfs.New(), 0)
+		unlock, err := p.Lock(t.Context(), "a.git")
+		if err != nil {
+			t.Fatal(err)
 		}
-		got <- err
-	}()
-	select {
-	case err := <-got:
-		t.Fatalf("Lock did not wait: %v", err)
-	case <-time.After(20 * time.Millisecond):
-	}
-	unlock()
-	if err := <-got; err != nil {
-		t.Errorf("Lock once unlocked = %v", err)
-	}
+		other, err := p.Lock(t.Context(), "b.git")
+		if err != nil {
+			t.Fatalf("b.git waited for a.git: %v", err)
+		}
+		other()
+
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		if _, err := p.Lock(ctx, "/a.git"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Lock while locked = %v, want it to wait until ctx is done", err)
+		}
+
+		got := make(chan error, 1)
+		go func() {
+			again, err := p.Lock(t.Context(), "a.git")
+			if err == nil {
+				again()
+			}
+			got <- err
+		}()
+		synctest.Wait()
+		select {
+		case err := <-got:
+			t.Fatalf("Lock did not wait: %v", err)
+		default:
+		}
+		unlock()
+		if err := <-got; err != nil {
+			t.Errorf("Lock once unlocked = %v", err)
+		}
+	})
 }
 
 // TestPoolSeesPushes checks what is received through a pooled handle is
@@ -152,7 +160,10 @@ func TestPoolSeesPushes(t *testing.T) {
 	src, b := build(t, git_util.Tagged)
 	pushAll(t, src, dst)
 
-	again, _ := p.Open("dst.git")
+	again, err := p.Open("dst.git")
+	if err != nil {
+		t.Fatal(err)
+	}
 	head := b.Head().String()
 	if c, err := again.Commit(t.Context(), head); err != nil || c.Hash != head {
 		t.Errorf("Commit(%s) = %+v, %v", head, c, err)
@@ -179,10 +190,12 @@ func pushInto(t *testing.T, src *Repository, dst storage.Storer) {
 		t.Fatal(err)
 	}
 	var hashes []plumbing.Hash
-	_ = objects.ForEach(func(o plumbing.EncodedObject) error {
+	if err := objects.ForEach(func(o plumbing.EncodedObject) error {
 		hashes = append(hashes, o.Hash())
 		return nil
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	w, err := dst.(storer.PackfileWriter).PackfileWriter()
 	if err != nil {
 		t.Fatal(err)
@@ -197,12 +210,14 @@ func pushInto(t *testing.T, src *Repository, dst storage.Storer) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = refs.ForEach(func(r *plumbing.Reference) error {
+	if err := refs.ForEach(func(r *plumbing.Reference) error {
 		if r.Name() != plumbing.HEAD {
 			return dst.SetReference(r)
 		}
 		return nil
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestPushLeavesReadsAlone checks a push starting to write its pack does
@@ -253,7 +268,9 @@ func TestPushLeavesReadsAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = w.Close()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	rest, err := io.ReadAll(reader)
 	if err != nil {
@@ -333,7 +350,11 @@ func TestPoolLetGoSeesPushes(t *testing.T) {
 
 	// Forgotten, the repository at the path is another's.
 	p.Forget("dst.git")
-	if again, _ := p.Open("dst.git"); again.storage.mu == r.storage.mu {
+	again, err := p.Open("dst.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.storage.mu == r.storage.mu {
 		t.Error("a handle opened once forgotten shares the lock of those before")
 	}
 }

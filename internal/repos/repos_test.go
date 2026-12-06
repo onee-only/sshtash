@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-git/go-billy/v6"
@@ -415,27 +416,36 @@ func TestWrite(t *testing.T) {
 	if err := m.Write(ctx, repo, func(*git.Repository) (bool, error) { return false, nil }); err != nil || len(told) != 0 {
 		t.Errorf("an unchanging write: %v, told %v", err, told)
 	}
-	before, _ := svc.Get(ctx, "one")
-	if err := m.Write(ctx, repo, func(*git.Repository) (bool, error) { return true, errors.New("half") }); err == nil || len(told) != 1 {
+	before, err := svc.Get(ctx, "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Write(ctx, repo, func(*git.Repository) (bool, error) { return true, errors.New("half") }); err == nil || len(told) != 1 || len(whats) != 1 {
 		t.Errorf("a half write: %v, told %v", err, told)
 	} else if whats[0] != repos.ChangedRefs {
 		t.Errorf("a write told as %v, not its refs'", whats[0])
 	}
-	if after, _ := svc.Get(ctx, "one"); !after.LastUpdate.After(before.LastUpdate) {
-		t.Errorf("LastUpdate %v, was %v", after.LastUpdate, before.LastUpdate)
+	if after, err := svc.Get(ctx, "one"); err != nil || !after.LastUpdate.After(before.LastUpdate) {
+		t.Errorf("LastUpdate %v, %v; was %v", after.LastUpdate, err, before.LastUpdate)
 	}
 	if _, err := m.Update(ctx, "one", repos.Change{Name: "two"}); err != nil {
 		t.Fatal(err)
 	}
 	// Renamed before, and as it is written: written, and found to be
 	// touched by its new name.
-	before, _ = svc.Get(ctx, "two")
+	before, err = svc.Get(ctx, "two")
+	if err != nil {
+		t.Fatal(err)
+	}
 	err = m.Write(ctx, repo, func(*git.Repository) (bool, error) {
 		_, err := m.Update(ctx, "two", repos.Change{Name: "three"})
 		return true, err
 	})
-	if after, _ := svc.Get(ctx, "three"); err != nil || !after.LastUpdate.After(before.LastUpdate) {
-		t.Errorf("a renamed repository: %v, LastUpdate %v, was %v", err, after.LastUpdate, before.LastUpdate)
+	if err != nil {
+		t.Errorf("a renamed repository: %v", err)
+	}
+	if after, err := svc.Get(ctx, "three"); err != nil || !after.LastUpdate.After(before.LastUpdate) {
+		t.Errorf("a renamed repository: LastUpdate %v, %v; was %v", after.LastUpdate, err, before.LastUpdate)
 	}
 	if err := m.Delete(ctx, "three"); err != nil {
 		t.Fatal(err)
@@ -564,43 +574,46 @@ func TestDeleteRenamedAsDeleted(t *testing.T) {
 // TestClose checks Close waits for the changes being made, of the Manager
 // and its copies, and has none start after.
 func TestClose(t *testing.T) {
-	m, _, _ := setup(t)
-	repo, err := m.Create(t.Context(), repos.Change{Name: "proj"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	told := m.WithChanged(func(string, repos.Changes) {})
-	writing, release := make(chan struct{}), make(chan struct{})
-	wrote := make(chan error, 1)
-	go func() {
-		wrote <- told.Write(t.Context(), repo, func(*git.Repository) (bool, error) {
-			close(writing)
-			<-release
-			return false, nil
-		})
-	}()
-	<-writing
-	closed := make(chan error, 1)
-	go func() { closed <- m.Close(t.Context()) }()
-	select {
-	case err := <-closed:
-		t.Fatalf("closed with a change being made: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
-	if _, err := told.Create(t.Context(), repos.Change{Name: "late"}); !errors.Is(err, repos.ErrClosed) {
-		t.Errorf("a change after Close: %v", err)
-	}
-	close(release)
-	if err := <-wrote; err != nil {
-		t.Fatal(err)
-	}
-	if err := <-closed; err != nil {
-		t.Errorf("Close: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		m, _, _ := setup(t)
+		repo, err := m.Create(t.Context(), repos.Change{Name: "proj"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		told := m.WithChanged(func(string, repos.Changes) {})
+		writing, release := make(chan struct{}), make(chan struct{})
+		wrote := make(chan error, 1)
+		go func() {
+			wrote <- told.Write(t.Context(), repo, func(*git.Repository) (bool, error) {
+				close(writing)
+				<-release
+				return false, nil
+			})
+		}()
+		<-writing
+		closed := make(chan error, 1)
+		go func() { closed <- m.Close(t.Context()) }()
+		synctest.Wait()
+		select {
+		case err := <-closed:
+			t.Fatalf("closed with a change being made: %v", err)
+		default:
+		}
+		if _, err := told.Create(t.Context(), repos.Change{Name: "late"}); !errors.Is(err, repos.ErrClosed) {
+			t.Errorf("a change after Close: %v", err)
+		}
+		close(release)
+		if err := <-wrote; err != nil {
+			t.Fatal(err)
+		}
+		if err := <-closed; err != nil {
+			t.Errorf("Close: %v", err)
+		}
 
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := (*repos.Manager)(nil).Close(ctx); err != nil {
-		t.Errorf("a nil Manager: %v", err)
-	}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := (*repos.Manager)(nil).Close(ctx); err != nil {
+			t.Errorf("a nil Manager: %v", err)
+		}
+	})
 }

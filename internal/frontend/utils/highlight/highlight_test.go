@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/alecthomas/chroma/v2"
 	chromastyles "github.com/alecthomas/chroma/v2/styles"
@@ -247,20 +247,33 @@ func TestHighlightTooLarge(t *testing.T) {
 			t.Errorf("%s: %v, want ErrTooLarge", name, err)
 		}
 	}
+	// What lexers take long over is stopped between its tokens: there are
+	// many, each of a line at most.
 	under := int(MaxBytes())/MaxLineBytes - 1
 	for path, line := range map[string]string{
 		"s.sql": strings.Repeat("--", MaxLineBytes/2),
 		"z.md":  strings.Repeat("*", MaxLineBytes),
 		"w.py":  `"""` + strings.Repeat(`x"`, MaxLineBytes/2-2),
 	} {
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		start := time.Now()
-		_, err := Highlight(ctx, Detect(path, ""), slices.Repeat([]string{line}, under), true)
-		cancel()
-		if d := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || d > time.Second {
-			t.Errorf("%s: %v after %v, want it stopped soon after 100ms", path, err, d)
+		ctx := &countdown{Context: context.Background()}
+		ctx.left.Store(int64(under / 2))
+		if _, err := Highlight(ctx, Detect(path, ""), slices.Repeat([]string{line}, under), true); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: %v, want it stopped as its context was, %d tokens in", path, err, under/2)
 		}
 	}
+}
+
+// countdown is a context cancelled once asked its Err left times.
+type countdown struct {
+	context.Context
+	left atomic.Int64
+}
+
+func (c *countdown) Err() error {
+	if c.left.Add(-1) < 0 {
+		return context.Canceled
+	}
+	return nil
 }
 
 // TestPaletteMatchesGlamour guards the copied palette against drift: a few

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -17,6 +16,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/detail/utils/text"
 	"github.com/onee-only/sshtash/internal/frontend/utils/highlight"
 	"github.com/onee-only/sshtash/internal/frontend/utils/palette"
+	"github.com/onee-only/sshtash/tests/utils/scaling"
 )
 
 func TestHits(t *testing.T) {
@@ -49,14 +49,12 @@ func TestHits(t *testing.T) {
 
 // TestHitsLongLine checks matches on a long line that is not ASCII are
 // measured as the line from its start would be, and without measuring it
-// again for each: a megabyte line of them is searched at once.
+// again for each: the time grows with the line, not its square.
 func TestHitsLongLine(t *testing.T) {
-	line := "é한" + strings.Repeat(strings.Repeat("a", 97)+"x", 10000)
-	start := time.Now()
+	long := func(n int) string { return "é한" + strings.Repeat(strings.Repeat("a", 97)+"x", n) }
+	scaling.Linear(t, 200, func(n int) { Hits([]string{long(n)}, "x") })
+	line := long(10000)
 	hits, _ := Hits([]string{line}, "x")
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("took %v", d)
-	}
 	if len(hits) != 10000 {
 		t.Fatalf("%d hits", len(hits))
 	}

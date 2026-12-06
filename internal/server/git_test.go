@@ -415,10 +415,11 @@ func TestGitPushWaits(t *testing.T) {
 		}
 		done <- out
 	}()
+	p.waitHeld(t, repo.Path, 2)
 	select {
 	case out := <-done:
 		t.Fatalf("the push did not wait: %q", out)
-	case <-time.After(500 * time.Millisecond):
+	default:
 	}
 	// Fetching goes on meanwhile.
 	p.other.mustGit(t, "", "ls-remote", p.other.url("proj"))
@@ -498,10 +499,11 @@ func TestGitPushAndDelete(t *testing.T) {
 	unlock := p.hold(t, repo.Path)
 	deleted := make(chan error, 1)
 	go func() { deleted <- p.manage.Delete(t.Context(), "proj") }()
+	p.waitHeld(t, repo.Path, 2)
 	select {
 	case err := <-deleted:
 		t.Fatalf("deleted during a push: %v", err)
-	case <-time.After(200 * time.Millisecond):
+	default:
 	}
 	unlock()
 	if err := <-deleted; err != nil {

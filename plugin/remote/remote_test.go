@@ -92,9 +92,11 @@ func TestUnavailable(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(strings.Repeat("x", 100))
 	})
 	c = dial(t, daemon(t, mux), remote.WithTimeout(50*time.Millisecond), remote.WithMaxResponse(50))
-	start := time.Now()
-	if err := c.JSON(t.Context(), http.MethodGet, "/slow", nil, nil); err == nil || time.Since(start) > 2*time.Second {
-		t.Errorf("slow: %v after %v", err, time.Since(start))
+	// Given up by the Client's timeout, not the caller's.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	if err := c.JSON(ctx, http.MethodGet, "/slow", nil, nil); err == nil || ctx.Err() != nil {
+		t.Errorf("slow: %v, the caller's context %v", err, ctx.Err())
 	}
 	var s string
 	if err := c.JSON(t.Context(), http.MethodGet, "/big", nil, &s); !errors.Is(err, remote.ErrTooLarge) {
@@ -131,11 +133,19 @@ func TestCopy(t *testing.T) {
 // where it left, waiting for those not published yet.
 func TestFollow(t *testing.T) {
 	feed := remote.NewFeed()
-	mux := http.NewServeMux()
-	mux.Handle("/events", feed.Handler())
-	c := dial(t, daemon(t, mux))
 	first, _ := feed.Publish("one")
-	_, _ = feed.Publish("two")
+	second, _ := feed.Publish("two")
+	// asked is closed as the follower asks for what is after "two": what
+	// it then waits for.
+	asked := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.Handle("/events", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("after") == second {
+			close(asked)
+		}
+		feed.Handler().ServeHTTP(w, r)
+	}))
+	c := dial(t, daemon(t, mux))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -154,7 +164,11 @@ func TestFollow(t *testing.T) {
 			return e.Cursor, nil
 		})
 	}()
-	time.Sleep(100 * time.Millisecond) // the follower waits for "three"
+	select {
+	case <-asked:
+	case err := <-done:
+		t.Fatalf("Follow ended before asking for more: %v", err)
+	}
 	_, _ = feed.Publish("three")
 	if err := <-done; err != nil {
 		t.Fatal(err)

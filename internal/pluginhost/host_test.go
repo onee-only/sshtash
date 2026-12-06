@@ -4,6 +4,7 @@
 package pluginhost_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,9 +15,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/log/v2"
 	"github.com/go-git/go-billy/v6/osfs"
 
 	"github.com/onee-only/sshtash/internal/git"
@@ -239,23 +242,54 @@ func TestStopTimesOut(t *testing.T) {
 		})
 		return plugin.Hooks{}, nil
 	}}
-	h := start(t, w, map[string]any{"a": map[string]any{}}, manifest("a", p))
+	var logged lockedBuffer
+	opts := w.options(map[string]any{"a": map[string]any{}})
+	opts.Logger = log.New(&logged)
+	h, err := pluginhost.New([]plugin.Manifest{manifest("a", p)}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	if err := h.Stop(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Stop = %v", err)
 	}
+	// Go refuses a task as it is called, saying so.
 	ran := make(chan struct{}, 1)
 	host.Go("late", func(context.Context) error { ran <- struct{}{}; return nil })
-	select {
-	case <-ran:
-		t.Error("a task started once stopped ran")
-	case <-time.After(20 * time.Millisecond):
+	if !strings.Contains(logged.String(), "Plugin task not run") {
+		t.Errorf("a task started once stopped was not refused; logged:\n%s", logged.String())
 	}
 	close(release)
 	if err := <-stored; err != nil {
 		t.Errorf("the stuck task, let go, could not write to its store: %v", err)
 	}
+	select {
+	case <-ran:
+		t.Error("a task started once stopped ran")
+	default:
+	}
+}
+
+// lockedBuffer is a bytes.Buffer written to from any goroutine.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 // TestChanged checks a plugin is told of every repository as it starts,
@@ -410,6 +444,14 @@ func TestHost(t *testing.T) {
 	}
 	if _, err := host.Open(ctx, "../outside"); !errors.Is(err, api.ErrNotFound) {
 		t.Errorf("Open outside the catalog = %v", err)
+	}
+	// What the catalog has not, a plugin neither pushes nor fetches.
+	nowhere := api.Remote{URL: "https://127.0.0.1:1/x.git"}
+	if _, err := host.Push(ctx, "nope.git", nowhere, api.SyncOptions{}); !errors.Is(err, api.ErrNotFound) {
+		t.Errorf("Push of a repository not in the catalog = %v", err)
+	}
+	if _, err := host.Fetch(ctx, "nope.git", nowhere, api.SyncOptions{}); !errors.Is(err, api.ErrNotFound) {
+		t.Errorf("Fetch into a repository not in the catalog = %v", err)
 	}
 	if host.Dir() != filepath.Join(w.data, "plugins", "a") {
 		t.Errorf("Dir = %s", host.Dir())
@@ -678,31 +720,34 @@ func TestRelabeled(t *testing.T) {
 	p := &fake{start: func(_ context.Context, h api.Host) (plugin.Hooks, error) { host = h; return plugin.Hooks{}, nil }}
 	h := start(t, w, map[string]any{"a": map[string]any{}}, manifest("a", p))
 
-	cmd := h.Relabeled(t.Context(), "relabel")
-	replied := func(cmd tea.Cmd, d time.Duration) (tea.Msg, bool) {
-		out := make(chan tea.Msg, 1)
-		go func() { out <- cmd() }()
-		select {
-		case msg := <-out:
-			return msg, true
-		case <-time.After(d):
-			return nil, false
+	synctest.Test(t, func(t *testing.T) {
+		replied := func(cmd tea.Cmd) (tea.Msg, bool) {
+			out := make(chan tea.Msg, 1)
+			go func() { out <- cmd() }()
+			synctest.Wait()
+			select {
+			case msg := <-out:
+				return msg, true
+			default:
+				return nil, false
+			}
 		}
-	}
-	if _, ok := replied(cmd, 20*time.Millisecond); ok {
-		t.Fatal("replied before Relabel")
-	}
-	host.Relabel()
-	if msg, ok := replied(cmd, time.Second); !ok || msg != "relabel" {
-		t.Errorf("after Relabel: %v %v", msg, ok)
-	}
+		cmd := h.Relabeled(t.Context(), "relabel")
+		if _, ok := replied(cmd); ok {
+			t.Fatal("replied before Relabel")
+		}
+		host.Relabel()
+		if msg, ok := replied(cmd); !ok || msg != "relabel" {
+			t.Errorf("after Relabel: %v %v", msg, ok)
+		}
 
-	ctx, cancel := context.WithCancel(t.Context())
-	cmd = h.Relabeled(ctx, "relabel")
-	cancel()
-	if msg, ok := replied(cmd, time.Second); !ok || msg != nil {
-		t.Errorf("after its context: %v %v", msg, ok)
-	}
+		ctx, cancel := context.WithCancel(t.Context())
+		cmd = h.Relabeled(ctx, "relabel")
+		cancel()
+		if msg, ok := replied(cmd); !ok || msg != nil {
+			t.Errorf("after its context: %v %v", msg, ok)
+		}
+	})
 }
 
 // panicky is a tab that panics: in Update on "u", in View once "v" was

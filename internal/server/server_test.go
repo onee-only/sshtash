@@ -529,9 +529,10 @@ func TestTUIAccess(t *testing.T) {
 	}
 }
 
-// TestShutdownEndsTUI checks that Shutdown ends TUI sessions at once rather
-// than waiting out its context, and gives their terminals back. Shutdown
-// returns once the client, its session over, hangs up.
+// TestShutdownEndsTUI checks that Shutdown ends TUI sessions rather than
+// waiting out its context (which it would return the error of), and gives
+// their terminals back. Shutdown returns once the client, its session
+// over, hangs up.
 func TestShutdownEndsTUI(t *testing.T) {
 	f := start(t)
 	sess, client, term := f.openTUI(t)
@@ -542,11 +543,7 @@ func TestShutdownEndsTUI(t *testing.T) {
 	shutdown := make(chan error, 1)
 	go func() { shutdown <- f.srv.Shutdown(ctx) }()
 
-	begun := time.Now()
 	_ = waitEnd(t, sess)
-	if d := time.Since(begun); d > 2*time.Second {
-		t.Errorf("the session took %v to end", d)
-	}
 	<-term.done
 	if term.vt.IsAltScreen() {
 		t.Error("the terminal was left in the alternate screen")

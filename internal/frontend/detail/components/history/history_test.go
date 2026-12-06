@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -25,6 +24,7 @@ import (
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
+	"github.com/onee-only/sshtash/tests/utils/scaling"
 )
 
 // styles tell the page indicator's arrows apart; the rest are plain.
@@ -243,21 +243,26 @@ func lineWith(h host, s string) string {
 	return ""
 }
 
-// TestLongBody checks a commit with a body of a megabyte is browsed at once,
-// its body cut and said to be.
+// TestLongBody checks a commit with a body of a megabyte is browsed in
+// time growing with it no faster than it, its body cut and said to be.
 func TestLongBody(t *testing.T) {
-	body := strings.Repeat("a long paragraph of the message, wrapped at the width. ", (1<<20)/56)
-	h, _ := show(t, func(fs billy.Filesystem, rel string) *git_util.Builder {
-		return git_util.NewBareRepo(fs, rel).Write("a", "1").Commit("first").Write("a", "2").Commit("long\n\n" + body)
-	}, 0)
-	start := time.Now()
-	for range 10 {
-		h = drive.Press(h, "j", "k")
-		_ = view(h)
+	const reps = (1 << 20) / 56
+	hosts := map[int]host{}
+	for _, n := range []int{reps / 8, reps} {
+		body := strings.Repeat("a long paragraph of the message, wrapped at the width. ", n)
+		hosts[n], _ = show(t, func(fs billy.Filesystem, rel string) *git_util.Builder {
+			return git_util.NewBareRepo(fs, rel).Write("a", "1").Commit("first").Write("a", "2").Commit("long\n\n" + body)
+		}, 0)
 	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("browsing took %v", d)
+	browse := func(h host) host {
+		for range 10 {
+			h = drive.Press(h, "j", "k")
+			_ = view(h)
+		}
+		return h
 	}
+	scaling.Linear(t, reps/8, func(n int) { browse(hosts[n]) })
+	h := browse(hosts[reps])
 	if v := view(h); !strings.Contains(v, "a long paragraph") {
 		t.Errorf("the body is not shown:\n%s", v)
 	}

@@ -25,6 +25,7 @@ import (
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
+	"github.com/onee-only/sshtash/tests/utils/scaling"
 )
 
 // styles tell the find's matches apart; the rest are plain.
@@ -293,19 +294,25 @@ func TestScrolls(t *testing.T) {
 }
 
 // TestWrapsLongLineAtOnce checks a line of near a megabyte, minified code,
-// wraps and is drawn at once, and scrolled through wrapped.
+// wraps and is drawn in time growing with it, not its square, and is
+// scrolled through wrapped.
 func TestWrapsLongLineAtOnce(t *testing.T) {
-	long := strings.Repeat("function(a,b){return a+b};é", (900<<10)/28)
-	h := openText(t, "start\n"+long+"\nend\n")
-	start := time.Now()
-	h = drive.Press(h, "w")
-	for range 5 {
-		h = drive.Press(h, "j")
-		_ = view(h)
+	const reps = (900 << 10) / 28
+	text := func(n int) string { return "start\n" + strings.Repeat("function(a,b){return a+b};é", n) + "\nend\n" }
+	browse := func(h host) host {
+		h = drive.Press(h, "w")
+		for range 5 {
+			h = drive.Press(h, "j")
+			_ = view(h)
+		}
+		return h
 	}
-	if d := time.Since(start); d > 3*time.Second {
-		t.Errorf("wrapping and drawing took %v", d)
+	hosts := map[int]host{}
+	for _, n := range []int{reps / 8, reps} {
+		hosts[n] = openText(t, text(n))
 	}
+	scaling.Linear(t, reps/8, func(n int) { browse(hosts[n]) })
+	h := browse(hosts[reps])
 	if v := view(h); !strings.Contains(v, "function(a,b)") || strings.Contains(v, "1 │ start") {
 		t.Errorf("not scrolled through the wrapped line:\n%s", v)
 	}
@@ -774,18 +781,29 @@ func TestBarHeight(t *testing.T) {
 	r, commits := repo(t, git_util.FileKinds)
 	h := newHost(t, r)
 	h.m = h.m.Open("crlf.txt")
-	check := func(state string, h host) {
+	// The path line and the rule, whatever the path line holds.
+	check := func(state string, h host, has string) {
 		t.Helper()
+		if got := h.m.BarHeight(); got != 2 {
+			t.Errorf("%s: BarHeight = %d, want 2", state, got)
+		}
 		for _, notice := range []string{"", "a note"} {
-			if got, want := h.m.BarHeight(), strings.Count(h.m.Bar(notice), "\n")+1; got != want {
-				t.Errorf("%s, notice %q: BarHeight = %d, Bar has %d lines", state, notice, got, want)
+			bar := h.m.Bar(notice)
+			if got := strings.Count(bar, "\n") + 1; got != 2 {
+				t.Errorf("%s, notice %q: Bar has %d lines, want 2:\n%s", state, notice, got, ansi.Strip(bar))
+			}
+			if line := ansi.Strip(bar); !strings.Contains(line, has) || !strings.Contains(line, notice) {
+				t.Errorf("%s, notice %q: Bar has no %q:\n%s", state, notice, has, line)
 			}
 		}
 	}
-	check("loading", h)
+	check("loading", h, "/crlf.txt")
 	h = h.load(commits[0].Hash)
-	check("loaded", h)
-	check("finding", drive.Press(h, ":", "s", "enter"))
-	h.m = h.m.SetSize(5, 30)
-	check("narrow", h)
+	check("loaded", h, "/crlf.txt")
+	typing := drive.Press(h, ":", "s")
+	check("typing a find", typing, "find")
+	found := drive.Press(typing, "enter")
+	check("finding", found, `"s": 1/2`)
+	found.m = found.m.SetSize(5, 30)
+	check("narrow", found, `"s": 1/2`)
 }
