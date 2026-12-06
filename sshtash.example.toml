@@ -2,7 +2,7 @@
 # (or SSHTASH_CONFIG=sshtash.toml). Every key is optional but [storage]
 # data, which is needed here or by --data; the values below are the
 # defaults. Flags given on the command line override the file.
-# Relative paths are relative to this file's directory.
+# Relative paths are relative to where sshtash runs.
 
 # Where the source of the sshtash you run is, shown on its first screen.
 # If you changed it, this is where your changes are: the AGPL asks it of
@@ -99,10 +99,9 @@ render_size = "256KiB"
 rename_limit = 1000
 
 # Plugins. A plugin is in the binary if it was built with it (make build
-# PLUGINS="<name> ..." or PLUGINS=all; "sshtash plugins" lists them), and
+# PLUGINS="<name> ..." or PLUGINS=all; "go version -m" shows the tags), and
 # runs if it has a table here, empty or not: its keys are its own. A table
-# for a plugin not built in is an error. Relative paths in a plugin's table
-# are relative to this file's directory too.
+# for a plugin not built in is an error.
 # [plugins.<name>]
 
 # The mirror plugin (PLUGINS=mirror): a repository may be a mirror of a

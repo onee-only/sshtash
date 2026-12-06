@@ -297,9 +297,6 @@ func (f *form) enter() tea.Cmd {
 		t.m.syncNow(job{id: t.repo.Path, push: p.ID})
 	}
 	t.form, t.note = nil, "Saved."
-	if !t.m.syncing {
-		t.note = "Saved: it syncs once sshtash serves."
-	}
 	if err != nil {
 		t.note = "Could not save it: " + err.Error()
 	}

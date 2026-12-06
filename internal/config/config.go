@@ -37,17 +37,17 @@
 //
 // Every key is optional: one left out, or set empty, takes its default
 // (Default). A key the file has that sshtash does not know is an error, so a
-// misspelt one is not silently ignored. Relative paths in the file are
-// relative to the file's directory, not to wherever sshtash was started.
+// misspelt one is not silently ignored. Paths are taken as written:
+// relative, they are relative to wherever sshtash was started.
 //
 // The package knows nothing of flags: the commands read a Config, then set
 // over it the flags given on the command line, and Validate the result.
 package config
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"net/url"
@@ -80,8 +80,6 @@ type Config struct {
 	// Plugins is each plugin's table, [plugins.<name>], as read: a plugin
 	// decodes its own (see internal/pluginhost), and is enabled by having
 	// one.
-	// Relative paths in them are relative to the file, as the others are:
-	// the plugins' are resolved as they are decoded.
 	Plugins map[string]any `toml:"plugins"`
 }
 
@@ -181,9 +179,18 @@ func (l Limits) Limits() limits.Limits {
 
 // Policy is the access policy a reads.
 func (a Access) Policy() (*access.Policy, error) {
+	p, err := a.policy()
+	if err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	return p, nil
+}
+
+// policy is Policy, its error unprefixed.
+func (a Access) policy() (*access.Policy, error) {
 	p, err := access.New(a.AdminKeys, a.AdminAddrs)
 	if err != nil {
-		return nil, fmt.Errorf("config: access.%w", err)
+		return nil, fmt.Errorf("access.%w", err)
 	}
 	return p, nil
 }
@@ -225,55 +232,64 @@ func Default() Config {
 	}
 }
 
-// Load reads the configuration file at path over Default, and validates it.
-// A file that is missing, is not TOML, has keys sshtash does not know or
-// values of the wrong kind is an error saying where.
-func Load(path string) (Config, error) {
-	raw, err := os.ReadFile(path)
+// Parse reads a configuration from r over Default, and validates it. What
+// is not TOML, has keys sshtash does not know or values of the wrong kind
+// is an error saying where.
+func Parse(r io.Reader) (Config, error) {
+	c, err := parse(r)
 	if err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
-	}
-	// Over the defaults: what the file leaves out keeps its default, and
-	// what it sets to zero, a limit, is zero.
-	c := Default()
-	dec := toml.NewDecoder(bytes.NewReader(raw)).DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil {
-		return Config{}, decodeError(path, err)
-	}
-
-	// The file's paths are relative to it. (No default is a path.)
-	dir := filepath.Dir(path)
-	c.Server.HostKey = under(dir, c.Server.HostKey)
-	c.Storage.Data = under(dir, c.Storage.Data)
-	c = c.withDefaults()
-
-	if err := c.Validate(); err != nil {
-		return Config{}, fmt.Errorf("%s: %w", path, err)
 	}
 	return c, nil
 }
 
-// decodeError is err, from decoding the file at path, said with where in
-// the file it is.
-func decodeError(path string, err error) error {
+// parse is Parse, its errors unprefixed.
+func parse(r io.Reader) (Config, error) {
+	// Over the defaults: what the file leaves out keeps its default, and
+	// what it sets to zero, a limit, is zero.
+	c := Default()
+	dec := toml.NewDecoder(r).DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return Config{}, decodeError(err)
+	}
+
+	c = c.withDefaults()
+
+	if err := c.validate(); err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}
+
+// Load reads the configuration file at path, as Parse does. A missing file
+// is an error, as are those Parse finds, each saying the file.
+func Load(path string) (Config, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("config: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+
+	c, err := parse(f)
+	if err != nil {
+		return Config{}, fmt.Errorf("config: parsing %s: %w", path, err)
+	}
+	return c, nil
+}
+
+// decodeError is err, from decoding a configuration, said with where in it
+// it is.
+func decodeError(err error) error {
 	var strict *toml.StrictMissingError
 	if errors.As(err, &strict) {
-		return fmt.Errorf("config: %s: unknown keys:\n%s", path, strict.String())
+		return fmt.Errorf("unknown keys:\n%s", strict.String())
 	}
 	var de *toml.DecodeError
 	if errors.As(err, &de) {
 		row, col := de.Position()
-		return fmt.Errorf("config: %s:%d:%d: %s\n%s", path, row, col, de.Error(), de.String())
+		return fmt.Errorf("cannot decode config: %d:%d: %s\n%s", row, col, de.Error(), de.String())
 	}
-	return fmt.Errorf("config: %s: %w", path, err)
-}
-
-// under is p relative to dir, if it is relative and set.
-func under(dir, p string) string {
-	if p == "" || filepath.IsAbs(p) {
-		return p
-	}
-	return filepath.Join(dir, p)
+	return err
 }
 
 // withDefaults is c with what is left unset taken from Default.
@@ -305,27 +321,35 @@ func (c Config) withDefaults() Config {
 
 // Validate reports whether c can be run with.
 func (c Config) Validate() error {
+	if err := c.validate(); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	return nil
+}
+
+// validate is Validate, its errors unprefixed.
+func (c Config) validate() error {
 	s := c.Server
 	switch {
 	case s.Port < 1 || s.Port > 65535:
-		return fmt.Errorf("config: server.port %d is not a port (1–65535)", s.Port)
+		return fmt.Errorf("server.port %d is not a port (1–65535)", s.Port)
 	case s.ShutdownTimeout <= 0:
-		return fmt.Errorf("config: server.shutdown_timeout %v is not positive", time.Duration(s.ShutdownTimeout))
+		return fmt.Errorf("server.shutdown_timeout %v is not positive", time.Duration(s.ShutdownTimeout))
 	case s.HandshakeTimeout <= 0:
-		return fmt.Errorf("config: server.handshake_timeout %v is not positive", time.Duration(s.HandshakeTimeout))
+		return fmt.Errorf("server.handshake_timeout %v is not positive", time.Duration(s.HandshakeTimeout))
 	case s.MaxConnections < 0:
-		return fmt.Errorf("config: server.max_connections %d is negative", s.MaxConnections)
+		return fmt.Errorf("server.max_connections %d is negative", s.MaxConnections)
 	case s.MaxConnectionsPerIP < 0:
-		return fmt.Errorf("config: server.max_connections_per_ip %d is negative", s.MaxConnectionsPerIP)
+		return fmt.Errorf("server.max_connections_per_ip %d is negative", s.MaxConnectionsPerIP)
 	case s.MaxConnections > 0 && s.MaxConnectionsPerIP > s.MaxConnections:
-		return fmt.Errorf("config: server.max_connections_per_ip %d is over server.max_connections %d",
+		return fmt.Errorf("server.max_connections_per_ip %d is over server.max_connections %d",
 			s.MaxConnectionsPerIP, s.MaxConnections)
 	case s.MaxSessionsPerConnection < 0:
-		return fmt.Errorf("config: server.max_sessions_per_connection %d is negative", s.MaxSessionsPerConnection)
+		return fmt.Errorf("server.max_sessions_per_connection %d is negative", s.MaxSessionsPerConnection)
 	case s.IdleTimeout <= 0:
-		return fmt.Errorf("config: server.idle_timeout %v is not positive", time.Duration(s.IdleTimeout))
+		return fmt.Errorf("server.idle_timeout %v is not positive", time.Duration(s.IdleTimeout))
 	case s.GitIdleTimeout <= 0:
-		return fmt.Errorf("config: server.git_idle_timeout %v is not positive", time.Duration(s.GitIdleTimeout))
+		return fmt.Errorf("server.git_idle_timeout %v is not positive", time.Duration(s.GitIdleTimeout))
 	}
 	for name, n := range map[string]int64{
 		"work": int64(c.Limits.Work), "fetches": int64(c.Limits.Fetches), "pushes": int64(c.Limits.Pushes),
@@ -333,22 +357,22 @@ func (c Config) Validate() error {
 		"render_size": int64(c.Limits.RenderSize), "rename_limit": int64(c.Limits.RenameLimit),
 	} {
 		if n < 1 {
-			return fmt.Errorf("config: limits.%s %d is under 1", name, n)
+			return fmt.Errorf("limits.%s %d is under 1", name, n)
 		}
 	}
 	if u, err := url.Parse(c.SourceURL); err != nil || u.Scheme == "" || u.Host == "" {
-		return fmt.Errorf("config: source_url %q is not a URL", c.SourceURL)
+		return fmt.Errorf("source_url %q is not a URL", c.SourceURL)
 	}
-	if _, err := c.Access.Policy(); err != nil {
+	if _, err := c.Access.policy(); err != nil {
 		return err
 	}
 	if s.PublicAddr != "" {
 		host, port, err := net.SplitHostPort(s.PublicAddr)
 		if err != nil {
-			return fmt.Errorf("config: server.public_addr %q is not host:port: %w", s.PublicAddr, err)
+			return fmt.Errorf("server.public_addr %q is not host:port: %w", s.PublicAddr, err)
 		}
 		if n, err := strconv.Atoi(port); host == "" || err != nil || n < 1 || n > 65535 {
-			return fmt.Errorf("config: server.public_addr %q is not host:port", s.PublicAddr)
+			return fmt.Errorf("server.public_addr %q is not host:port", s.PublicAddr)
 		}
 	}
 	return nil

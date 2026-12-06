@@ -1,16 +1,17 @@
 # Development configuration for `make local` and `make serve`. Whoever
 # connects from loopback is the admin, so you can push and see private
 # repositories without setting up a key. The host key and the data are kept
-# under .temp/ at the repository's root (paths here are relative to this
-# file), which starts empty. Do NOT serve this: behind a proxy on this
-# machine, every client would come from loopback and be the admin. For a
-# real server, start from sshtash.example.toml.
+# under .temp/ at the repository's root, which starts empty: the paths here
+# are relative to where sshtash runs, and make runs it at the root. Do NOT
+# serve this: behind a proxy on this machine, every client would come from
+# loopback and be the admin. For a real server, start from
+# sshtash.example.toml.
 
 [server]
-host_key = "../.temp/.ssh/id_ed25519"
+host_key = ".temp/.ssh/id_ed25519"
 
 [storage]
-data = "../.temp/data"
+data = ".temp/data"
 
 [access]
 admin_addrs = ["127.0.0.1", "::1"]

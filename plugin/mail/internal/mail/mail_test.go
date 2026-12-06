@@ -45,7 +45,7 @@ func serve(t *testing.T) *served {
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	conf := filepath.Join(dir, "mail.toml")
 	body := `socket = "unix://` + filepath.Join(dir, "d.sock") + `"
-data = "data"
+data = "` + filepath.Join(dir, "data") + `"
 domain = "forge.example"
 admins = ["admin@example.org"]
 [smtp]

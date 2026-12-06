@@ -67,7 +67,6 @@ type Harness struct {
 	fs   billy.Filesystem
 	root string // fs's directory
 	host *pluginhost.Host
-	mode api.Mode
 }
 
 // New is an empty catalog, its database and repositories in a directory of
@@ -111,10 +110,6 @@ func (h *Harness) AddRepo(name string, build Fixture) api.Repo {
 	return repo
 }
 
-// SetMode has the plugin run as sshtash does in mode, api.Serve unless
-// said; it is set before Start.
-func (h *Harness) SetMode(mode api.Mode) { h.mode = mode }
-
 // RemoveRepo takes the repository named name out of the catalog, as
 // deleting it does, and tells the plugin.
 func (h *Harness) RemoveRepo(name string) {
@@ -144,7 +139,7 @@ func (h *Harness) Start(m plugin.Manifest, table map[string]any) api.Host {
 	inner := m.New
 	m.New = func() plugin.Plugin { return &spy{Plugin: inner(), host: &given} }
 	host, err := pluginhost.New([]plugin.Manifest{m}, pluginhost.Options{
-		Mode: h.mode, Tables: map[string]any{m.Name: table}, Repos: h.svc, Pool: h.pool, Data: h.data,
+		Tables: map[string]any{m.Name: table}, Repos: h.svc, Pool: h.pool, Data: h.data,
 	})
 	if err != nil {
 		h.t.Fatal(err)

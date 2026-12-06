@@ -40,11 +40,8 @@ type Mirror struct {
 	host  api.Host
 	store store
 	queue *queue
-	// syncing is whether mirrors are synced here: when serving.
-	syncing bool
-
-	now  func() time.Time
-	tick time.Duration // how often what is due is looked for
+	now   func() time.Time
+	tick  time.Duration // how often what is due is looked for
 
 	known sync.Mutex // known_hosts, as it is added to
 }
@@ -59,24 +56,19 @@ func (m *Mirror) Config() any { return &m.conf }
 func (m *Mirror) Start(_ context.Context, h api.Host) (plugin.Hooks, error) {
 	m.host, m.store, m.queue = h, newStore(h.KV(), h.Relabel), newQueue()
 	if m.conf.KnownHosts == "" {
-		m.conf.KnownHosts = api.Path(filepath.Join(h.Dir(), "known_hosts"))
+		m.conf.KnownHosts = filepath.Join(h.Dir(), "known_hosts")
 	}
 	for _, name := range m.conf.names() {
 		if key := m.conf.Credentials[name].SSHKey; key != "" {
-			if err := ensureKey(string(key)); err != nil {
+			if err := ensureKey(key); err != nil {
 				return plugin.Hooks{}, fmt.Errorf("credentials.%s: %w", name, err)
 			}
 		}
 	}
-	// Mirrors sync while serving: the local TUI, which ends with its
-	// session, sets them only.
-	m.syncing = h.Mode() == api.Serve
-	if m.syncing {
-		for range m.conf.Workers {
-			h.Go("sync", m.work)
-		}
-		h.Go("schedule", m.schedule)
+	for range m.conf.Workers {
+		h.Go("sync", m.work)
 	}
+	h.Go("schedule", m.schedule)
 	return plugin.Hooks{Changed: m.changed, PreReceive: m.preReceive, Tabs: m.tabs, Labels: m.labels}, nil
 }
 
@@ -107,7 +99,7 @@ func (m *Mirror) publicKey(name string) (string, error) {
 	if !ok || c.SSHKey == "" {
 		return "", fmt.Errorf("%s is no ssh key", name)
 	}
-	raw, err := os.ReadFile(string(c.SSHKey))
+	raw, err := os.ReadFile(c.SSHKey)
 	if err != nil {
 		return "", err
 	}
@@ -130,7 +122,7 @@ func (m *Mirror) changed(ctx context.Context, id api.RepoID, what api.Changes) {
 			return
 		}
 	}
-	if !m.syncing || !what.Has(api.ChangedRefs) {
+	if !what.Has(api.ChangedRefs) {
 		return
 	}
 	ms, err := m.store.mirrors(id)
@@ -260,12 +252,9 @@ func (m *Mirror) work(ctx context.Context) error {
 	}
 }
 
-// syncNow has the mirror j synced at once, if mirrors sync here.
-func (m *Mirror) syncNow(j job) bool {
-	if m.syncing {
-		m.queue.add(j)
-	}
-	return m.syncing
+// syncNow has the mirror j synced at once.
+func (m *Mirror) syncNow(j job) {
+	m.queue.add(j)
 }
 
 // sync syncs the mirror j, and records how it went.
@@ -390,7 +379,7 @@ func (m *Mirror) remote(url, cred string) (api.Remote, error) {
 	}
 	rem := api.Remote{URL: url}
 	for _, f := range m.conf.CAFiles {
-		raw, err := os.ReadFile(string(f))
+		raw, err := os.ReadFile(f)
 		if err != nil {
 			return api.Remote{}, fmt.Errorf("ca_files: %w", err)
 		}
@@ -409,17 +398,17 @@ func (m *Mirror) remote(url, cred string) (api.Remote, error) {
 	case !slices.Contains(c.Hosts, end.Host):
 		return api.Remote{}, fmt.Errorf("the credential %s is not offered to %s", cred, end.Host)
 	case c.PasswordFile != "":
-		raw, err := os.ReadFile(string(c.PasswordFile))
+		raw, err := os.ReadFile(c.PasswordFile)
 		if err != nil {
 			return api.Remote{}, fmt.Errorf("credentials.%s: %w", cred, err)
 		}
 		rem.Auth = api.HTTPBasic(c.Username, strings.TrimRight(string(raw), "\r\n"))
 	default:
-		raw, err := os.ReadFile(string(c.SSHKey))
+		raw, err := os.ReadFile(c.SSHKey)
 		if err != nil {
 			return api.Remote{}, fmt.Errorf("credentials.%s: %w", cred, err)
 		}
-		if rem.Auth, err = api.SSHKey(raw, string(m.conf.KnownHosts)); err != nil {
+		if rem.Auth, err = api.SSHKey(raw, m.conf.KnownHosts); err != nil {
 			return api.Remote{}, fmt.Errorf("credentials.%s: %w", cred, err)
 		}
 	}
@@ -443,7 +432,7 @@ func (m *Mirror) trust(id api.RepoID, host, fingerprint string) error {
 		return fmt.Errorf("%s offers another key than the one shown, %s: look at it again", host, pending[i].Fingerprint)
 	}
 	m.known.Lock()
-	err = appendLine(string(m.conf.KnownHosts), pending[i].Line)
+	err = appendLine(m.conf.KnownHosts, pending[i].Line)
 	m.known.Unlock()
 	if err != nil {
 		return err

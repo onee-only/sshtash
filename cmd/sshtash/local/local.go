@@ -13,16 +13,11 @@ import (
 	"charm.land/log/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/onee-only/sshtash/cmd/sshtash/conf"
-	"github.com/onee-only/sshtash/cmd/sshtash/storage"
+	"github.com/onee-only/sshtash/cmd/sshtash/utils/app"
+	"github.com/onee-only/sshtash/cmd/sshtash/utils/load"
 	"github.com/onee-only/sshtash/internal/frontend"
 	"github.com/onee-only/sshtash/internal/frontend/detail"
-	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/internal/limits"
 	"github.com/onee-only/sshtash/internal/metadata"
-	"github.com/onee-only/sshtash/internal/pluginhost"
-	"github.com/onee-only/sshtash/plugin"
-	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // closeTimeout is how long, as the TUI ends, the changes it was making
@@ -31,60 +26,46 @@ const closeTimeout = 30 * time.Second
 
 // NewCmd returns the "local" subcommand.
 func NewCmd() *cobra.Command {
-	var data string
 	cmd := &cobra.Command{
 		Use:   "local",
 		Short: "Run the application in the local terminal",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// The catalog and the repositories, on disk under the data
-			// directory. The same filesystem the catalog points into is
-			// what the detail screen opens repositories from.
-			cfg, err := conf.Load(cmd)
+			// The TUI has the terminal: logs would draw over it.
+			l := load.New(cmd, log.New(io.Discard))
+			cfg, err := l.Config()
 			if err != nil {
 				return err
 			}
-			if cmd.Flags().Changed("data") {
-				cfg.Storage.Data = data
-			}
-			// Before any of the work they bound is done.
-			limits.Set(cfg.Limits.Limits())
-			st, err := storage.Open(cfg.Storage.Data)
+			st, err := l.Storage(cfg)
 			if err != nil {
 				return err
 			}
-			defer func() { _ = st.Close() }()
-			fs, svc := st.FS, metadata.NewService(st.Store)
-
-			pool := git.NewPool(fs, 0)
-			open := func(repo metadata.Repo) (detail.Git, error) {
-				return pool.Open(repo.Path)
-			}
-
-			plugins, err := pluginhost.New(plugin.Registered(), pluginhost.Options{
-				Mode: api.Local, Tables: cfg.Plugins, ConfigDir: conf.Dir(cmd),
-				Repos: svc, Pool: pool, Data: cfg.Storage.Data,
-				// The TUI has the terminal: the plugins' logs would draw
-				// over it.
-				Logger: log.New(io.Discard),
-			})
+			a, err := app.New(cfg, st, l.Logger())
 			if err != nil {
-				return err
-			}
-			if err := plugins.Start(cmd.Context()); err != nil {
 				return err
 			}
 			defer func() { //nolint:contextcheck // stopping, whatever ended the command
 				stopping, cancel := context.WithTimeout(context.Background(), closeTimeout)
 				defer cancel()
-				_ = plugins.Stop(stopping)
+				if err := a.Stop(stopping); err != nil {
+					log.Warn("Plugins still running after the timeout were left")
+				}
 			}()
+			if err := a.Start(cmd.Context()); err != nil {
+				return err
+			}
 
+			plugins := a.Plugins
 			m := frontend.New(frontend.Options{
 				Context: cmd.Context(),
 				Source:  cfg.SourceURL,
-				Repos:   svc,
-				Open:    open,
+				Repos:   a.Repos,
+				// The detail screen opens repositories from the
+				// filesystem the catalog points into.
+				Open: func(repo metadata.Repo) (detail.Git, error) {
+					return a.Pool.Open(repo.Path)
+				},
 				// Whoever runs sshtash locally has its data: they are the
 				// admin.
 				Private:   true,
@@ -108,6 +89,6 @@ func NewCmd() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&data, "data", "", storage.FlagUsage)
+	load.Data(cmd)
 	return cmd
 }

@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-// Package storage opens what the subcommands serve: the catalog and the
-// filesystem its repositories are stored in, on disk under a data
-// directory.
-package storage
+package load
 
 import (
 	"errors"
@@ -33,9 +30,6 @@ func (s Storage) Close() error {
 	return s.close()
 }
 
-// FlagUsage describes the --data flag.
-const FlagUsage = "directory to keep the catalog (sshtash.db) and the repositories (repos/) in, created if missing"
-
 // ErrNoData is Open given no data directory.
 var ErrNoData = errors.New("storage: no data directory: set [storage] data in the configuration file, or --data")
 
@@ -55,5 +49,9 @@ func Open(data string) (Storage, error) {
 		return Storage{}, err
 	}
 	// Bound to root: no path in the catalog reaches outside it.
-	return Storage{FS: osfs.New(root, osfs.WithBoundOS()), Store: store, close: store.Close}, nil
+	return Storage{
+		FS:    osfs.New(root, osfs.WithBoundOS()),
+		Store: store,
+		close: store.Close,
+	}, nil
 }

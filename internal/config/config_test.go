@@ -26,8 +26,8 @@ func write(t *testing.T, body string) string {
 	return path
 }
 
-// TestLoad checks every key is read, and relative paths are taken from the
-// file's directory.
+// TestLoad checks every key is read, and the host key and the data
+// directory are taken as written, not from the file's directory.
 func TestLoad(t *testing.T) {
 	key := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 	path := write(t, `
@@ -66,13 +66,12 @@ rename_limit = 50
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	dir := filepath.Dir(path)
 	want := config.Config{
 		SourceURL: "https://git.example.com/sshtash",
 		Server: config.Server{
 			Host:                     "0.0.0.0",
 			Port:                     2222,
-			HostKey:                  filepath.Join(dir, "keys/host"),
+			HostKey:                  "keys/host",
 			PublicAddr:               "git.example.com:22",
 			ShutdownTimeout:          config.Duration(90 * time.Second),
 			HandshakeTimeout:         config.Duration(5 * time.Second),
@@ -82,7 +81,7 @@ rename_limit = 50
 			IdleTimeout:              config.Duration(time.Hour),
 			GitIdleTimeout:           config.Duration(2 * time.Minute),
 		},
-		Storage: config.Storage{Data: filepath.Join(dir, "data")},
+		Storage: config.Storage{Data: "data"},
 		Access: config.Access{
 			AdminKeys:  []string{key + " laptop"},
 			AdminAddrs: []string{"127.0.0.1", "192.168.0.0/24"},
@@ -140,7 +139,7 @@ func TestLoadRefuses(t *testing.T) {
 	for _, c := range []struct{ body, says string }{
 		{"[server]\nprot = 22\n", "prot"},
 		{"[sever]\nport = 22\n", "sever"},
-		{"[server]\nport = \"22\"\n", "sshtash.toml:2"},
+		{"[server]\nport = \"22\"\n", "sshtash.toml: cannot decode config: 2:"},
 		{"[server]\nport = 70000\n", "server.port 70000"},
 		{"[server]\nport = -1\n", "server.port -1"},
 		{"[server]\nshutdown_timeout = \"soon\"\n", "soon"},
@@ -156,7 +155,7 @@ func TestLoadRefuses(t *testing.T) {
 		{"[server]\npublic_addr = \"example.com:ssh\"\n", "public_addr"},
 		{"[access]\nadmin_keys = [\"ssh-rsa nope\"]\n", "access.admin_keys[0]"},
 		{"[access]\nadmin_addrs = [\"10.0.0.1\", \"example.com\"]\n", "access.admin_addrs[1]"},
-		{"[access]\nadmin_addrs = \"10.0.0.1\"\n", "sshtash.toml:2"},
+		{"[access]\nadmin_addrs = \"10.0.0.1\"\n", "sshtash.toml: cannot decode config: 2:"},
 		{"source_url = \"github.com/x\"\n", "source_url"},
 		{"source_url = \"https://\"\n", "source_url"},
 		{"[limits]\nwork = 0\n", "limits.work 0"},
@@ -167,7 +166,7 @@ func TestLoadRefuses(t *testing.T) {
 		{"[limits]\nrender_size = \"lots\"\n", "lots"},
 		{"[limits]\nrename_limit = 0\n", "limits.rename_limit 0"},
 		{"[limits]\nfiles = 1\n", "files"},
-		{"not toml", "sshtash.toml:1"},
+		{"not toml", "sshtash.toml: cannot decode config: 1:"},
 	} {
 		_, err := config.Load(write(t, c.body))
 		if err == nil || !strings.Contains(err.Error(), c.says) {
@@ -176,6 +175,30 @@ func TestLoadRefuses(t *testing.T) {
 	}
 	if _, err := config.Load(filepath.Join(t.TempDir(), "missing.toml")); err == nil {
 		t.Error("a missing file loaded")
+	}
+}
+
+// TestParse checks a configuration is read from a reader as from a file,
+// and its errors say where without a file.
+func TestParse(t *testing.T) {
+	c, err := config.Parse(strings.NewReader("[server]\nhost_key = \"keys/host\"\n[storage]\ndata = \"data\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Server.HostKey != "keys/host" || c.Storage.Data != "data" {
+		t.Errorf("paths not as written: %+v", c)
+	}
+	if c, err := config.Parse(strings.NewReader("")); err != nil || !reflect.DeepEqual(c, config.Default()) {
+		t.Errorf("empty = %+v, %v, want the defaults", c, err)
+	}
+	for _, refused := range []struct{ body, says string }{
+		{"not toml", "config: cannot decode config: 1:"},
+		{"[server]\nprot = 1\n", "config: unknown keys"},
+		{"[limits]\nwork = 0\n", "limits.work 0"},
+	} {
+		if _, err := config.Parse(strings.NewReader(refused.body)); err == nil || !strings.HasPrefix(err.Error(), "config: ") || !strings.Contains(err.Error(), refused.says) {
+			t.Errorf("Parse(%q) err = %v, want one saying %q", refused.body, err, refused.says)
+		}
 	}
 }
 
@@ -257,14 +280,15 @@ func TestExample(t *testing.T) {
 }
 
 // TestDev checks the development file loads, keeping the host key and the
-// data under .temp at the repository's root.
+// data under .temp, at the repository's root when run from there.
 func TestDev(t *testing.T) {
 	root := filepath.Join("..", "..")
 	c, err := config.Load(filepath.Join(root, "tests", "sshtash.dev.toml"))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	temp := filepath.Join(root, ".temp")
+	// As written, for make, which runs at the repository's root.
+	temp := ".temp"
 	if want := filepath.Join(temp, ".ssh", "id_ed25519"); c.HostKeyPath() != want {
 		t.Errorf("HostKeyPath = %s, want %s", c.HostKeyPath(), want)
 	}

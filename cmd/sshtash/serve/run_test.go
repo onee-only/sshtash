@@ -25,7 +25,7 @@ import (
 	"github.com/go-git/go-billy/v6/util"
 	gossh "golang.org/x/crypto/ssh"
 
-	"github.com/onee-only/sshtash/cmd/sshtash/storage"
+	"github.com/onee-only/sshtash/cmd/sshtash/utils/load"
 	"github.com/onee-only/sshtash/internal/config"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/limits"
@@ -165,7 +165,7 @@ func TestRun(t *testing.T) {
 	defer limits.Set(limits.Get())
 
 	data := t.TempDir()
-	st, err := storage.Open(data)
+	st, err := load.Open(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,10 +190,13 @@ func TestRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if st, err = load.Open(data); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	ran := make(chan error, 1)
-	go func() { ran <- run(ctx, cfg, "") }()
+	go func() { ran <- run(ctx, cfg, st, nil) }()
 	addr := cfg.Server.Addr()
 	for {
 		conn, err := net.Dial("tcp", addr)
@@ -278,7 +281,11 @@ func TestRunAddrTaken(t *testing.T) {
 	cfg := config.Default()
 	cfg.Storage.Data = t.TempDir()
 	cfg.Server.Host, cfg.Server.Port = "127.0.0.1", l.Addr().(*net.TCPAddr).Port
-	if err := run(t.Context(), cfg, ""); err == nil || !strings.Contains(err.Error(), "address already in use") {
+	st, err := load.Open(cfg.Storage.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context(), cfg, st, nil); err == nil || !strings.Contains(err.Error(), "address already in use") {
 		t.Errorf("run = %v, want the address in use", err)
 	}
 }

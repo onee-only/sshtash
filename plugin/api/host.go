@@ -16,8 +16,6 @@ import (
 
 // Host is sshtash, to a plugin: one for each plugin, given it at Start.
 type Host interface {
-	// Mode is how sshtash runs.
-	Mode() Mode
 	// Repos is the catalog of repositories, to read.
 	Repos() Repos
 	// Open opens the repository id, to read: the handle every session
@@ -116,24 +114,6 @@ type Bucket interface {
 	// Bucket is the bucket within named name, made if there is none and
 	// this is Update; in View, a missing one is an empty bucket.
 	Bucket(name []byte) (Bucket, error)
-}
-
-// Mode is how sshtash runs.
-type Mode int
-
-const (
-	// Serve is "sshtash serve": the SSH server.
-	Serve Mode = iota
-	// Local is "sshtash local": the TUI in the local terminal. Nothing is
-	// pushed.
-	Local
-)
-
-func (m Mode) String() string {
-	if m == Local {
-		return "local"
-	}
-	return "serve"
 }
 
 // Viewer is who is looking at a screen.

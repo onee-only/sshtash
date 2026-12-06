@@ -634,7 +634,7 @@ func (d *Daemon) smarthost(ctx context.Context, from, to string, raw []byte) err
 		return err
 	}
 	if s.Username != "" {
-		pw, err := os.ReadFile(string(s.PasswordFile))
+		pw, err := os.ReadFile(s.PasswordFile)
 		if err != nil {
 			return err
 		}

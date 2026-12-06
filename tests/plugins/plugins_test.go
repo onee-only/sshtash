@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-package main
+package plugins_test
 
 import (
 	"bufio"
@@ -18,17 +18,24 @@ import (
 	"testing"
 
 	"github.com/onee-only/sshtash/plugin"
+	// Every plugin, as cmd/sshtash/plugins.go imports them: one missing
+	// here is not registered, which TestPluginsImported says.
+	_ "github.com/onee-only/sshtash/plugin/mail"
+	_ "github.com/onee-only/sshtash/plugin/mirror"
 )
 
 const pluginPrefix = "github.com/onee-only/sshtash/plugin/"
 
+// root is the repository's root.
+var root = filepath.Join("..", "..")
+
 // TestPluginsImported checks the plugins are wired as package plugin says:
-// every plugin/<name> with a register.go is imported in plugins.go, its
-// register.go is built with plugin_<name> or plugin_all alone, and the
-// plugins registered are those the build's tags ask for, under their
-// directories' names.
+// every plugin/<name> with a register.go is imported in
+// cmd/sshtash/plugins.go, its register.go is built with plugin_<name> or
+// plugin_all alone, and the plugins registered are those the build's tags
+// ask for, under their directories' names.
 func TestPluginsImported(t *testing.T) {
-	imported, err := importedPlugins("plugins.go")
+	imported, err := importedPlugins(filepath.Join(root, "cmd", "sshtash", "plugins.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +43,7 @@ func TestPluginsImported(t *testing.T) {
 	for _, m := range plugin.Registered() {
 		registered = append(registered, m.Name)
 	}
-	for _, err := range checkPlugins(filepath.Join("..", "..", "plugin"), imported, registered, buildTags(t)) {
+	for _, err := range checkPlugins(filepath.Join(root, "plugin"), imported, registered, buildTags(t)) {
 		t.Error(err)
 	}
 }

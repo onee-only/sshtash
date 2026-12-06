@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-package storage_test
+package load_test
 
 import (
 	"errors"
@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/onee-only/sshtash/cmd/sshtash/storage"
+	"github.com/onee-only/sshtash/cmd/sshtash/utils/load"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/metadata"
 	"github.com/onee-only/sshtash/internal/repos"
@@ -19,7 +19,7 @@ import (
 // after reopening it: in the catalog, and stored under repos/.
 func TestOnDisk(t *testing.T) {
 	data := filepath.Join(t.TempDir(), "data") // not there yet
-	st, err := storage.Open(data)
+	st, err := load.Open(data)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -34,7 +34,7 @@ func TestOnDisk(t *testing.T) {
 		t.Errorf("not stored under repos/: %v", err)
 	}
 
-	st, err = storage.Open(data)
+	st, err = load.Open(data)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
@@ -52,12 +52,12 @@ func TestOnDisk(t *testing.T) {
 // rather than waited for.
 func TestLocked(t *testing.T) {
 	data := t.TempDir()
-	st, err := storage.Open(data)
+	st, err := load.Open(data)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	if again, err := storage.Open(data); err == nil {
+	if again, err := load.Open(data); err == nil {
 		_ = again.Close()
 		t.Error("opened a data directory already open")
 	}
@@ -66,7 +66,7 @@ func TestLocked(t *testing.T) {
 // TestNoData checks no data directory is refused: nothing is served from
 // anywhere else.
 func TestNoData(t *testing.T) {
-	if st, err := storage.Open(""); !errors.Is(err, storage.ErrNoData) {
+	if st, err := load.Open(""); !errors.Is(err, load.ErrNoData) {
 		_ = st.Close()
 		t.Errorf("Open(\"\") = %v, want ErrNoData", err)
 	}

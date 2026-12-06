@@ -37,14 +37,9 @@ import (
 
 // Options is what a Host runs the plugins with.
 type Options struct {
-	// Mode is how sshtash runs.
-	Mode api.Mode
 	// Tables is the plugins' configuration tables, as read (config.Config's
 	// Plugins). A plugin runs if it has one.
 	Tables map[string]any
-	// ConfigDir is the directory the configuration file is in, which paths
-	// in the tables are relative to; "" for none.
-	ConfigDir string
 
 	// Repos is the catalog, and Pool the repositories' handles.
 	Repos *metadata.Service
@@ -113,7 +108,7 @@ func New(built []plugin.Manifest, opts Options) (*Host, error) {
 			continue
 		}
 		p := m.New()
-		if err := decode(m.Name, table, p.Config(), opts.ConfigDir); err != nil {
+		if err := decode(m.Name, table, p.Config()); err != nil {
 			return nil, err
 		}
 		h.enabled = append(h.enabled, &running{
@@ -156,7 +151,7 @@ func (h *Host) Start(ctx context.Context) error {
 			cancel()
 			return fmt.Errorf("plugin %s: %w", p.name, err)
 		}
-		p.log.Info("Plugin started", "mode", h.opts.Mode)
+		p.log.Info("Plugin started")
 	}
 	h.reconcile()
 	return nil
@@ -446,7 +441,6 @@ func (p *running) running() int {
 
 var _ api.Host = (*running)(nil)
 
-func (p *running) Mode() api.Mode      { return p.host.opts.Mode }
 func (p *running) Repos() api.Repos    { return catalog{p.host.opts.Repos} }
 func (p *running) KV() api.KV          { return kv{db: p.db, name: []byte(p.name)} }
 func (p *running) Dir() string         { return p.dir }

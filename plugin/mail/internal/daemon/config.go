@@ -10,7 +10,6 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -38,7 +37,7 @@ type Config struct {
 	// asked who they are.
 	Socket string `toml:"socket"`
 	// Data is where the mail is kept: every message, as it came.
-	Data pluginapi.Path `toml:"data"`
+	Data string `toml:"data"`
 	// Domain is the domain repositories are mailed at: <repo>@<domain>.
 	Domain string `toml:"domain"`
 	// Admins are the admin's addresses: a message from one, verified, is
@@ -88,8 +87,8 @@ type SMTP struct {
 	// "unix:///path" is a socket.
 	LMTP string `toml:"lmtp"`
 	// TLSCert and TLSKey, PEM files, offer STARTTLS over SMTP.
-	TLSCert pluginapi.Path `toml:"tls_cert"`
-	TLSKey  pluginapi.Path `toml:"tls_key"`
+	TLSCert string `toml:"tls_cert"`
+	TLSKey  string `toml:"tls_key"`
 	// MaxConnections is how many connections one address may have at once
 	// (one IPv6 /64, which one host may have all of), and MaxTotal how
 	// many all of them may.
@@ -106,17 +105,17 @@ type Send struct {
 	Addr string `toml:"addr"`
 	// TLS is "starttls" (port 587, the default), "tls" (465), or "none",
 	// for a server on this host alone.
-	TLS          string         `toml:"tls"`
-	Username     string         `toml:"username"`
-	PasswordFile pluginapi.Path `toml:"password_file"`
+	TLS          string `toml:"tls"`
+	Username     string `toml:"username"`
+	PasswordFile string `toml:"password_file"`
 	// DKIM, if set, signs what is sent: for a server that does not.
 	DKIM *DKIM `toml:"dkim"`
 }
 
 // DKIM is a key to sign with, published at <selector>._domainkey.<domain>.
 type DKIM struct {
-	Selector string         `toml:"selector"`
-	KeyFile  pluginapi.Path `toml:"key_file"` // PEM, PKCS#8 (ed25519 or RSA) or PKCS#1
+	Selector string `toml:"selector"`
+	KeyFile  string `toml:"key_file"` // PEM, PKCS#8 (ed25519 or RSA) or PKCS#1
 }
 
 // Notify is someone told of what comes in: by mail, every message; by a
@@ -146,8 +145,8 @@ func defaults() Config {
 	}
 }
 
-// Load reads the configuration file at path. Relative paths in it are of
-// its directory.
+// Load reads the configuration file at path. Relative paths in it are
+// relative to where sshtash-mail runs.
 func Load(path string) (*Config, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -163,29 +162,10 @@ func Load(path string) (*Config, error) {
 		}
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	c.resolve(filepath.Dir(path))
 	if err := c.Validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return &c, nil
-}
-
-// resolve makes the paths relative to dir absolute.
-func (c *Config) resolve(dir string) {
-	abs := func(p *pluginapi.Path) {
-		if *p != "" && !filepath.IsAbs(string(*p)) {
-			*p = pluginapi.Path(filepath.Join(dir, string(*p)))
-		}
-	}
-	abs(&c.Data)
-	abs(&c.SMTP.TLSCert)
-	abs(&c.SMTP.TLSKey)
-	if c.Send != nil {
-		abs(&c.Send.PasswordFile)
-		if c.Send.DKIM != nil {
-			abs(&c.Send.DKIM.KeyFile)
-		}
-	}
 }
 
 var events = []string{api.Opened, api.Commented, api.Revised}

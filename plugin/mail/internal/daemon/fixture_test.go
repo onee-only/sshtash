@@ -28,7 +28,6 @@ import (
 	"github.com/emersion/go-msgauth/dkim"
 	bolt "go.etcd.io/bbolt"
 
-	pluginapi "github.com/onee-only/sshtash/plugin/api"
 	"github.com/onee-only/sshtash/plugin/mail/internal/api"
 )
 
@@ -120,7 +119,7 @@ func newFixture(t *testing.T, edit func(*Config)) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	conf.Data = pluginapi.Path(dir)
+	conf.Data = dir
 	d, err := New(&conf, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)

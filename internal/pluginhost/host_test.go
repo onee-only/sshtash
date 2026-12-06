@@ -108,8 +108,8 @@ func settle(t *testing.T, h *pluginhost.Host) {
 
 type conf struct {
 	Name  string           `toml:"name"`
-	Key   api.Path         `toml:"key"`
-	Keys  []api.Path       `toml:"keys"`
+	Key   string           `toml:"key"`
+	Keys  []string         `toml:"keys"`
 	Count int              `toml:"count"`
 	By    map[string]keyed `toml:"by"`
 	Every api.Duration     `toml:"every"`
@@ -117,7 +117,7 @@ type conf struct {
 }
 
 type keyed struct {
-	File api.Path `toml:"file"`
+	File string `toml:"file"`
 }
 
 func (c *conf) Validate() error {
@@ -128,7 +128,7 @@ func (c *conf) Validate() error {
 }
 
 // TestConfig checks a plugin's table is decoded over its defaults, its paths
-// made relative to the file and the result validated; that a plugin without
+// as written, and the result validated; that a plugin without
 // a table is not run; and what is refused.
 func TestConfig(t *testing.T) {
 	w := newWorld(t)
@@ -138,16 +138,15 @@ func TestConfig(t *testing.T) {
 		"key": "k", "keys": []any{"/abs", "rel"}, "by": map[string]any{"x": map[string]any{"file": "f"}},
 		"every": "90s", "size": "2KiB",
 	}})
-	opts.ConfigDir = "/etc/sshtash"
 	h, err := pluginhost.New(built, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (conf{Name: "default", Key: "/etc/sshtash/k", Keys: []api.Path{"/abs", "/etc/sshtash/rel"}, Count: 1}); c.Name != want.Name ||
+	if want := (conf{Name: "default", Key: "k", Keys: []string{"/abs", "rel"}, Count: 1}); c.Name != want.Name ||
 		c.Key != want.Key || !slices.Equal(c.Keys, want.Keys) || c.Count != want.Count {
 		t.Errorf("decoded %+v, want %+v", *c, want)
 	}
-	if c.By["x"].File != "/etc/sshtash/f" || c.Every != api.Duration(90*time.Second) || c.Size != 2048 {
+	if c.By["x"].File != "f" || c.Every != api.Duration(90*time.Second) || c.Size != 2048 {
 		t.Errorf("decoded %+v", *c)
 	}
 	if got := h.Enabled(); !slices.Equal(got, []string{"one"}) {

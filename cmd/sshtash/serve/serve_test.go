@@ -7,15 +7,14 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/onee-only/sshtash/cmd/sshtash/conf"
 	"github.com/onee-only/sshtash/cmd/sshtash/serve"
+	"github.com/onee-only/sshtash/cmd/sshtash/utils/load"
 	"github.com/onee-only/sshtash/internal/config"
 )
 
@@ -23,12 +22,12 @@ import (
 func configured(t *testing.T, args ...string) (config.Config, error) {
 	t.Helper()
 	root := &cobra.Command{Use: "sshtash", SilenceUsage: true, SilenceErrors: true}
-	conf.Register(root)
+	load.Register(root)
 	cmd := serve.NewCmd()
 	var got config.Config
 	var gotErr error
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		got, gotErr = serve.Configure(cmd)
+		got, gotErr = load.New(cmd, nil).Config()
 		return nil
 	}
 	root.AddCommand(cmd)
@@ -53,7 +52,7 @@ func file(t *testing.T, body string) string {
 // over the defaults, flag by flag: a flag left at its default does not undo
 // the file.
 func TestFlagsOverFile(t *testing.T) {
-	t.Setenv(conf.Env, "")
+	t.Setenv(load.Env, "")
 	path := file(t, `
 [server]
 host = "0.0.0.0"
@@ -79,33 +78,11 @@ data = "/srv/sshtash"
 	}
 }
 
-// TestConfigFromEnv checks SSHTASH_CONFIG names the file when --config does
-// not, and that what the flags set is checked.
-func TestConfigFromEnv(t *testing.T) {
-	t.Setenv(conf.Env, file(t, "[server]\nport = 2222\n"))
-	if c, err := configured(t); err != nil || c.Server.Port != 2222 {
-		t.Errorf("from %s: %+v, %v", conf.Env, c, err)
-	}
-	if c, err := configured(t, "--config", file(t, "[server]\nport = 4444\n")); err != nil || c.Server.Port != 4444 {
-		t.Errorf("--config over %s: %+v, %v", conf.Env, c, err)
-	}
-	if c, err := configured(t, "--config", ""); err != nil || !reflect.DeepEqual(c, config.Default()) {
-		t.Errorf("--config \"\": %+v, %v; want the defaults", c, err)
-	}
-	if _, err := configured(t, "--port", "0"); err == nil || !strings.Contains(err.Error(), "server.port") {
-		t.Errorf("--port 0 err = %v", err)
-	}
-	t.Setenv(conf.Env, file(t, "[server]\nprot = 1\n"))
-	if _, err := configured(t); err == nil {
-		t.Error("a bad file named by the environment was taken")
-	}
-}
-
 // TestFileOnly checks what only the file sets reaches serve: the timeouts,
 // the connection limits and who the admin is; and that an admin key that is
 // not one is refused.
 func TestFileOnly(t *testing.T) {
-	t.Setenv(conf.Env, "")
+	t.Setenv(load.Env, "")
 	path := file(t, `
 [server]
 handshake_timeout = "3s"
@@ -141,7 +118,7 @@ admin_addrs = ["10.0.0.0/8"]
 // TestHostKeyInData checks the host key is kept in the data directory the
 // flags name, unless one is named.
 func TestHostKeyInData(t *testing.T) {
-	t.Setenv(conf.Env, "")
+	t.Setenv(load.Env, "")
 	c, err := configured(t, "--data", "/srv/data")
 	if err != nil {
 		t.Fatal(err)

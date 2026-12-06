@@ -61,8 +61,7 @@ type Plugin interface {
 	// its defaults, which the plugin's table is decoded over before Start.
 	// A key the struct does not have is an error, as in the rest of the
 	// configuration. If the struct has a Validate() error method, it is
-	// called once the table is decoded. A field of type api.Path is
-	// relative to the configuration file. Nil is a plugin without
+	// called once the table is decoded. Nil is a plugin without
 	// configuration: its table must be empty.
 	Config() any
 	// Start starts the plugin, with its configuration decoded, and returns

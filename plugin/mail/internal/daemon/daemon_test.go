@@ -508,7 +508,7 @@ func TestConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Domain != "forge.example" || string(c.Data) != filepath.Join(dir, "data") || !c.isAdmin("me@example.org") {
+	if c.Domain != "forge.example" || c.Data != "data" || !c.isAdmin("me@example.org") {
 		t.Errorf("%+v", c)
 	}
 	// What a file leaves out of [limits] keeps its default.

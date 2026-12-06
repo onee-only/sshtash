@@ -9,7 +9,7 @@
 #   go build -o bin/sshtash-mail ./plugin/mail/cmd/sshtash-mail
 #   bin/sshtash-mail --config sshtash-mail.toml
 #
-# Relative paths are relative to this file's directory.
+# Relative paths are relative to where sshtash-mail runs.
 
 # Where sshtash asks: the plugin's endpoint. The socket is made for this
 # daemon's user alone: run sshtash as the same user. http://127.0.0.1:port

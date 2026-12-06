@@ -160,9 +160,7 @@ func (t *tab) listKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "s":
 		if ok {
 			t.note = "Syncing…"
-			if !t.m.syncNow(j) {
-				t.note = "Mirrors sync while sshtash serves."
-			}
+			t.m.syncNow(j)
 		}
 	case "t":
 		if ok && st.Unknown != "" {

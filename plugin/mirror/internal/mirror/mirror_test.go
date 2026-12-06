@@ -288,7 +288,7 @@ func TestTrust(t *testing.T) {
 			t.Errorf("trusted the key %q, the host offering another", fp)
 		}
 	}
-	if raw, _ := os.ReadFile(string(m.conf.KnownHosts)); len(raw) != 0 {
+	if raw, _ := os.ReadFile(m.conf.KnownHosts); len(raw) != 0 {
 		t.Errorf("known_hosts %q, trusting none", raw)
 	}
 	if err := m.store.setPending(Pending{Host: "host.example", Fingerprint: "SHA256:x", Line: "host.example ssh-ed25519 AAAA"}); err != nil {
@@ -297,7 +297,7 @@ func TestTrust(t *testing.T) {
 	if err := m.trust(repo.Path, "host.example", "SHA256:x"); err != nil {
 		t.Fatal(err)
 	}
-	if raw, err := os.ReadFile(string(m.conf.KnownHosts)); err != nil || string(raw) != "host.example ssh-ed25519 AAAA\n" {
+	if raw, err := os.ReadFile(m.conf.KnownHosts); err != nil || string(raw) != "host.example ssh-ed25519 AAAA\n" {
 		t.Errorf("known_hosts %q, %v", raw, err)
 	}
 	if pending := require.Must(m.store.pending())(t); len(pending) != 0 {
@@ -319,12 +319,12 @@ func TestConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	for says, c := range map[string]Credential{
-		"hosts is empty":       {Username: "u", PasswordFile: api.Path(pw)},
+		"hosts is empty":       {Username: "u", PasswordFile: pw},
 		"either password_file": {Hosts: []string{"h"}},
 		"username is for":      {Hosts: []string{"h"}, Username: "u", SSHKey: "k"},
-		"needs a username":     {Hosts: []string{"h"}, PasswordFile: api.Path(pw)},
+		"needs a username":     {Hosts: []string{"h"}, PasswordFile: pw},
 		"not a host name":      {Hosts: []string{"h/x"}, SSHKey: "k"},
-		"read by others":       {Hosts: []string{"h"}, Username: "u", PasswordFile: api.Path(open)},
+		"read by others":       {Hosts: []string{"h"}, Username: "u", PasswordFile: open},
 	} {
 		conf := defaults()
 		conf.Credentials = map[string]Credential{"c": c}
@@ -348,7 +348,6 @@ func TestTabAddPush(t *testing.T) {
 	up := serve(t, git_util.Tagged, "u", "p")
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", plugin_util.Linear)
-	h.SetMode(api.Local) // the tab alone: nothing syncs
 	m, _ := started(t, h, pushTable(t, up))
 
 	tabs := h.Tabs("proj", api.Viewer{Admin: true})
@@ -397,7 +396,6 @@ func TestTabPullConfirm(t *testing.T) {
 	up := serve(t, git_util.Branched, "", "")
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", plugin_util.Linear)
-	h.SetMode(api.Local)
 	m, _ := started(t, h, map[string]any{"ca_files": []any{up.CA}})
 
 	if tabs := h.Tabs("proj", api.Viewer{}); len(tabs) != 0 {
@@ -454,7 +452,6 @@ func TestLabelsHideCredentialed(t *testing.T) {
 // selected, saying what is above and below.
 func TestTabScrolls(t *testing.T) {
 	h := plugin_util.New(t)
-	h.SetMode(api.Local)
 	repo := h.AddRepo("proj", nil)
 	m, _ := started(t, h, nil)
 	for i := range 10 {
@@ -518,7 +515,7 @@ func TestSSH(t *testing.T) {
 	}
 	rem := api.Remote{URL: "ssh://git@" + addr + gitserver.Path}
 	raw := require.Must(os.ReadFile(key))(t)
-	rem.Auth = require.Must(api.SSHKey(raw, string(m.conf.KnownHosts)))(t)
+	rem.Auth = require.Must(api.SSHKey(raw, m.conf.KnownHosts))(t)
 	listed, err := host.LsRemote(t.Context(), rem)
 	if err != nil {
 		t.Fatal(err)
@@ -542,7 +539,6 @@ func TestTabRefusesUnanswered(t *testing.T) {
 		up := serve(t, git_util.Branched, "", "")
 		h := plugin_util.New(t)
 		repo := h.AddRepo("proj", nil)
-		h.SetMode(api.Local)
 		m, _ := started(t, h, nil) // no ca_files: the remote is not trusted
 		tab := drive.Press(adminTab(t, h, "proj").SetSize(100, 30), key)
 		tab = drive.Send(tab, tea.PasteMsg{Content: up.URL})
@@ -564,7 +560,6 @@ func TestTabRefusesUnanswered(t *testing.T) {
 func TestTabPullTrustsHost(t *testing.T) {
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", nil)
-	h.SetMode(api.Local)
 	key := filepath.Join(t.TempDir(), "mirror")
 	m, _ := started(t, h, map[string]any{"credentials": map[string]any{
 		"deploy": map[string]any{"hosts": []any{"127.0.0.1"}, "ssh_key": key},
@@ -604,7 +599,6 @@ func TestTabPullInterval(t *testing.T) {
 	up := serve(t, git_util.Branched, "", "")
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", nil) // no refs: no name to confirm
-	h.SetMode(api.Local)
 	m, _ := started(t, h, map[string]any{"ca_files": []any{up.CA}})
 
 	tab := drive.Press(adminTab(t, h, "proj").SetSize(100, 30), "m")
@@ -636,7 +630,6 @@ func TestTabPullInterval(t *testing.T) {
 func TestTabWakes(t *testing.T) {
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", plugin_util.Linear)
-	h.SetMode(api.Local)
 	m, _ := started(t, h, map[string]any{})
 	tab := adminTab(t, h, "proj").SetSize(100, 30)
 	tab, wait := tab.Update(tab.Init()())
@@ -666,7 +659,6 @@ func TestTabWakes(t *testing.T) {
 func TestRemovePull(t *testing.T) {
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", plugin_util.Linear)
-	h.SetMode(api.Local)
 	m, _ := started(t, h, map[string]any{})
 
 	j := job{id: repo.Path}
@@ -711,7 +703,6 @@ func TestTabOnScreen(t *testing.T) {
 	up := serve(t, git_util.Tagged, "u", "p")
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", plugin_util.Linear)
-	h.SetMode(api.Local)
 	m, _ := started(t, h, pushTable(t, up))
 
 	l := h.Screen("proj", api.Viewer{Admin: true}, 100, 30)

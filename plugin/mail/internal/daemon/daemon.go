@@ -65,20 +65,20 @@ func New(conf *Config, log *slog.Logger) (*Daemon, error) {
 	}
 	d.send = d.smarthost
 	if s := conf.Send; s != nil && s.DKIM != nil {
-		signer, err := loadSigner(string(s.DKIM.KeyFile))
+		signer, err := loadSigner(s.DKIM.KeyFile)
 		if err != nil {
 			return nil, fmt.Errorf("send.dkim: %w", err)
 		}
 		d.signer = signer
 	}
 	if conf.SMTP.TLSCert != "" {
-		cert, err := tls.LoadX509KeyPair(string(conf.SMTP.TLSCert), string(conf.SMTP.TLSKey))
+		cert, err := tls.LoadX509KeyPair(conf.SMTP.TLSCert, conf.SMTP.TLSKey)
 		if err != nil {
 			return nil, fmt.Errorf("smtp: %w", err)
 		}
 		d.tlsConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 	}
-	st, err := openStore(string(conf.Data))
+	st, err := openStore(conf.Data)
 	if err != nil {
 		return nil, err
 	}

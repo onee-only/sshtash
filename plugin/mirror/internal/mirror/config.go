@@ -28,9 +28,9 @@ type Config struct {
 	MaxFetchSize api.Size `toml:"max_fetch_size"`
 	// KnownHosts is the ssh hosts trusted; "" for known_hosts in the
 	// plugin's directory.
-	KnownHosts api.Path `toml:"known_hosts"`
+	KnownHosts string `toml:"known_hosts"`
 	// CAFiles are PEM certificates trusted for https besides the system's.
-	CAFiles []api.Path `toml:"ca_files"`
+	CAFiles []string `toml:"ca_files"`
 	// Credentials are what mirrors prove themselves with, by name.
 	Credentials map[string]Credential `toml:"credentials"`
 }
@@ -40,9 +40,9 @@ type Config struct {
 type Credential struct {
 	Hosts        []string `toml:"hosts"`
 	Username     string   `toml:"username"`
-	PasswordFile api.Path `toml:"password_file"`
+	PasswordFile string   `toml:"password_file"`
 	// SSHKey is made if it is not there.
-	SSHKey api.Path `toml:"ssh_key"`
+	SSHKey string `toml:"ssh_key"`
 }
 
 // defaults is the configuration a table leaves as it is.
@@ -74,7 +74,7 @@ func (c *Config) Validate() error {
 		return errors.New("max_fetch_size is negative")
 	}
 	for _, f := range c.CAFiles {
-		if _, err := os.Stat(string(f)); err != nil {
+		if _, err := os.Stat(f); err != nil {
 			return fmt.Errorf("ca_files: %w", err)
 		}
 	}
@@ -105,7 +105,7 @@ func (c Credential) validate(name string) error {
 		}
 	}
 	if c.PasswordFile != "" {
-		if err := private(string(c.PasswordFile)); err != nil {
+		if err := private(c.PasswordFile); err != nil {
 			return fmt.Errorf("password_file: %w", err)
 		}
 	}

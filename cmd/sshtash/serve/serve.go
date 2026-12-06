@@ -16,16 +16,10 @@ import (
 	"charm.land/ssh"
 	"github.com/spf13/cobra"
 
-	"github.com/onee-only/sshtash/cmd/sshtash/conf"
-	"github.com/onee-only/sshtash/cmd/sshtash/storage"
+	"github.com/onee-only/sshtash/cmd/sshtash/utils/app"
+	"github.com/onee-only/sshtash/cmd/sshtash/utils/load"
 	"github.com/onee-only/sshtash/internal/config"
-	"github.com/onee-only/sshtash/internal/git"
-	"github.com/onee-only/sshtash/internal/limits"
-	"github.com/onee-only/sshtash/internal/metadata"
-	"github.com/onee-only/sshtash/internal/pluginhost"
 	"github.com/onee-only/sshtash/internal/server"
-	"github.com/onee-only/sshtash/plugin"
-	"github.com/onee-only/sshtash/plugin/api"
 )
 
 // NewCmd returns the "serve" subcommand.
@@ -34,80 +28,45 @@ func NewCmd() *cobra.Command {
 		Use:  "serve",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := Configure(cmd)
+			l := load.New(cmd, nil)
+			cfg, err := l.Config()
 			if err != nil {
 				return err
 			}
-			return run(cmd.Context(), cfg, conf.Dir(cmd))
+			st, err := l.Storage(cfg)
+			if err != nil {
+				return err
+			}
+			return run(cmd.Context(), cfg, st, l.Logger())
 		},
 	}
 
-	d := config.Default()
-	f := cmd.Flags()
-	f.String("host", d.Server.Host, "host to listen on")
-	f.Int("port", d.Server.Port, "port to listen on")
-	f.String("host-key", "", "path to the SSH host key, created if missing (default: host_ed25519 in the data directory)")
-	f.String("public-addr", "", "host:port clients reach the server at, for clone addresses (default: where it listens)")
-	f.String("data", "", storage.FlagUsage)
+	load.String(cmd, "host", "host to listen on", func(c *config.Config) *string { return &c.Server.Host })
+	load.Int(cmd, "port", "port to listen on", func(c *config.Config) *int { return &c.Server.Port })
+	load.String(cmd, "host-key", "path to the SSH host key, created if missing (default: host_ed25519 in the data directory)",
+		func(c *config.Config) *string { return &c.Server.HostKey })
+	load.String(cmd, "public-addr", "host:port clients reach the server at, for clone addresses (default: where it listens)",
+		func(c *config.Config) *string { return &c.Server.PublicAddr })
+	load.Data(cmd)
 	return cmd
 }
 
-// Configure is the configuration cmd, the "serve" subcommand, runs with:
-// its configuration file (see conf.Load) with the flags it was given set
-// over it, validated.
-func Configure(cmd *cobra.Command) (config.Config, error) {
-	cfg, err := conf.Load(cmd)
-	if err != nil {
-		return config.Config{}, err
-	}
-	f := cmd.Flags()
-	for name, to := range map[string]*string{
-		"host":        &cfg.Server.Host,
-		"host-key":    &cfg.Server.HostKey,
-		"public-addr": &cfg.Server.PublicAddr,
-		"data":        &cfg.Storage.Data,
-	} {
-		if f.Changed(name) {
-			*to, _ = f.GetString(name)
-		}
-	}
-	if f.Changed("port") {
-		cfg.Server.Port, _ = f.GetInt("port")
-	}
-	return cfg, cfg.Validate()
-}
-
-// run serves as cfg says, read from a file in dir ("" for none).
-func run(ctx context.Context, cfg config.Config, dir string) error {
-	// Before any of the work they bound is done.
-	limits.Set(cfg.Limits.Limits())
-
-	// The catalog and the repositories, on disk under the data directory.
-	// One metadata service is shared across all sessions.
-	st, err := storage.Open(cfg.Storage.Data) //nolint:contextcheck // one-time startup; no request context exists yet
+// run serves as cfg says, from st, the plugins logging through logger. It
+// closes st.
+func run(ctx context.Context, cfg config.Config, st load.Storage, logger *log.Logger) error {
+	// The catalog and the repositories, and the plugins on them, running
+	// until the server has stopped; they are told of what changes from
+	// then. One catalog and one handle to each repository are shared by
+	// every session.
+	a, err := app.New(cfg, st, logger)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = st.Close() }()
-	fs, svc := st.FS, metadata.NewService(st.Store)
-
-	// Repositories open from the same filesystem the catalog points into,
-	// one handle to each shared by every session.
-	pool := git.NewPool(fs, 0)
-
-	// The plugins built in, those configured running until the server has
-	// stopped; they are told of what changes from then.
-	plugins, err := pluginhost.New(plugin.Registered(), pluginhost.Options{
-		Mode: api.Serve, Tables: cfg.Plugins, ConfigDir: dir,
-		Repos: svc, Pool: pool, Data: cfg.Storage.Data,
-	})
-	if err != nil {
+	defer stop(a, time.Duration(cfg.Server.ShutdownTimeout)) //nolint:contextcheck // a fresh context, as for the server's shutdown
+	if err := a.Start(ctx); err != nil {
 		return err
 	}
-	if err := plugins.Start(ctx); err != nil {
-		return err
-	}
-	defer stopPlugins(plugins, time.Duration(cfg.Server.ShutdownTimeout)) //nolint:contextcheck // a fresh context, as for the server's shutdown
+	svc, pool, plugins := a.Repos, a.Pool, a.Plugins
 
 	manage := plugins.Manager()
 	if orphans, err := manage.Orphans(ctx); err != nil {
@@ -211,11 +170,11 @@ func run(ctx context.Context, cfg config.Config, dir string) error {
 	return nil
 }
 
-// stopPlugins stops the plugins, giving them timeout to.
-func stopPlugins(plugins *pluginhost.Host, timeout time.Duration) {
+// stop stops a, giving it timeout to.
+func stop(a *app.App, timeout time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	if err := plugins.Stop(ctx); err != nil {
+	if err := a.Stop(ctx); err != nil {
 		log.Warn("Plugins still running after the shutdown timeout were left")
 	}
 }

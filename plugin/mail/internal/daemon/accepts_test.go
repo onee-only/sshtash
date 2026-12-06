@@ -39,7 +39,7 @@ func (f *fixture) refused(raw []byte, to ...string) *smtp.SMTPError {
 // kept is how many messages the daemon has kept.
 func (f *fixture) kept() int {
 	n := 0
-	_ = filepath.WalkDir(filepath.Join(string(f.d.conf.Data), "raw"), func(_ string, e os.DirEntry, err error) error {
+	_ = filepath.WalkDir(filepath.Join(f.d.conf.Data, "raw"), func(_ string, e os.DirEntry, err error) error {
 		if err == nil && !e.IsDir() {
 			n++
 		}
