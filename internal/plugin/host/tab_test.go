@@ -137,16 +137,14 @@ func TestRelabeled(t *testing.T) {
 	})
 }
 
-// panicking is a tab that panics in View.
-type panicking struct{ ext.Tab }
+// titled is a tab with a title alone.
+type titled struct{ ext.Tab }
 
-func (panicking) Title() string { return "Panicking" }
-func (panicking) View() string  { panic("in View") }
+func (titled) Title() string { return "Titled" }
 
-// TestTabsGuarded checks the plugins' tabs are guarded (see ext.Guard),
-// what panics in them logged as the plugin's, and a plugin whose Tabs
-// panics left out.
-func TestTabsGuarded(t *testing.T) {
+// TestTabsPanic checks a plugin whose Tabs panics is left out, what
+// panicked logged as the plugin's.
+func TestTabsPanic(t *testing.T) {
 	w := newWorld(t)
 	var logged strings.Builder
 	tabs := func(panics bool) *fake {
@@ -155,7 +153,7 @@ func TestTabsGuarded(t *testing.T) {
 				if panics {
 					panic("in Tabs")
 				}
-				return []ext.Tab{panicking{}}
+				return []ext.Tab{titled{}}
 			}}, nil
 		}}
 	}
@@ -170,13 +168,10 @@ func TestTabsGuarded(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = h.Stop(context.Background()) })
 	got := h.Tabs(t.Context(), ext.TabContext{})
-	if len(got) != 1 || got[0].Title() != "Panicking" {
+	if len(got) != 1 || got[0].Title() != "Titled" {
 		t.Fatalf("tabs %v", got)
 	}
-	if v := got[0].View(); !strings.Contains(v, "failed") {
-		t.Errorf("a tab that panicked shows %q", v)
-	}
-	for _, want := range []string{"plugin=a", "tab View", "plugin=b", "Tabs"} {
+	for _, want := range []string{"plugin=b", "Tabs"} {
 		if !strings.Contains(logged.String(), want) {
 			t.Errorf("the log has no %q: %s", want, logged.String())
 		}

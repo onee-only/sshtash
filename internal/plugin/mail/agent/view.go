@@ -19,9 +19,6 @@ import (
 func (t *tab) view() string {
 	var lines []string
 	if o := t.open; o != nil {
-		if o.diff != nil {
-			return o.diff.View()
-		}
 		lines = t.threadLines()
 		room := t.threadRoom()
 		lines = lines[min(o.scroll, max(len(lines)-room, 0)):]
@@ -119,7 +116,7 @@ func (t *tab) threadRoom() int {
 // View, which sees a copy of the tab.
 func (t *tab) keepInView() {
 	if o := t.open; o != nil {
-		if o.diff == nil && o.scroll > 0 {
+		if o.scroll > 0 {
 			o.scroll = min(o.scroll, max(len(t.threadLines())-t.threadRoom(), 0))
 		}
 		return
@@ -234,7 +231,7 @@ func (t *tab) threadLayout() ([]string, []span) {
 // truncatedShown is the first message on screen cut short, "" for none.
 func (t *tab) truncatedShown() string {
 	o := t.open
-	if o == nil || o.t == nil || o.raw || o.diff != nil {
+	if o == nil || o.t == nil || o.raw {
 		return ""
 	}
 	lines, spans := t.threadLayout()

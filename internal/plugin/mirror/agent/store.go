@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/onee-only/sshtash/internal/frontend/utils/signal"
+	"github.com/onee-only/sshtash/internal/frontend/ext"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/storage/kv"
 	"github.com/onee-only/sshtash/internal/storage/metadata"
@@ -99,12 +99,12 @@ type store struct {
 	// changed tells the tabs the store changed, as it does; relabel the
 	// screens that the labels did (see Mirror.labels), as the pull
 	// mirrors do.
-	changed *signal.Signal
+	changed *ext.Signal
 	relabel func()
 }
 
 func newStore(kv kv.KV, relabel func()) store {
-	return store{kv: kv, changed: &signal.Signal{}, relabel: relabel}
+	return store{kv: kv, changed: &ext.Signal{}, relabel: relabel}
 }
 
 // updateLabels changes the store as update does, and tells the screens

@@ -249,6 +249,9 @@ func (m *Model) start() (context.Context, uint64) {
 // IsOpen reports whether a diff is shown.
 func (m Model) IsOpen() bool { return m.commit != "" }
 
+// Fixed reports whether the diff shown is OpenFixed's, of no commit.
+func (m Model) Fixed() bool { return m.IsOpen() && m.title != "" }
+
 // Commit is the commit whose diff is shown.
 func (m Model) Commit() string { return m.commit }
 

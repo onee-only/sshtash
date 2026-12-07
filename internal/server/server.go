@@ -172,7 +172,7 @@ func New(opts Options) (*Server, error) {
 				Manage:      opts.Manage,
 				Plugins:     opts.Plugins,
 			})),
-			tui.IdleNotice(opts.IdleTimeout),
+			tui.Notice(opts.IdleTimeout),
 			activeterm.Middleware(),
 			s.commands.Addresses(opts.CloneAddr),
 			s.commands.Git(),

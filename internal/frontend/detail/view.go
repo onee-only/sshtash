@@ -51,6 +51,10 @@ func (m Model) uninitializedView() string {
 	if !m.manage.Available() && len(m.plugins) == 0 {
 		return stack(header, "", text.Fit(note, h), "", hints)
 	}
+	if m.diff.IsOpen() { // a plugin tab's
+		h = max(h-m.diff.BarHeight()-1, 1)
+		return stack(header, "", m.diff.Bar(m.fileNotice), "", text.Fit(m.diff.View(), h), "", hints)
+	}
 	if i, ok := m.pluginShown(); ok {
 		note = m.plugins[i].tab.View()
 	} else if m.tab == tabManage {

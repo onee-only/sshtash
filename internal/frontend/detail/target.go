@@ -181,10 +181,10 @@ func (m *Model) gotoItem() tea.Cmd {
 			continue
 		}
 		t, cmd, ok := l.Goto(m.goal.item)
-		if !ok {
-			continue
-		}
 		m.plugins[i].tab = t
+		if !ok || cmd == nil {
+			continue // it has nothing to answer with
+		}
 		m.goal.asked = append(m.goal.asked, m.plugins[i].id)
 		cmds = append(cmds, wrapTab(m.plugins[i].id, cmd))
 	}
@@ -225,7 +225,7 @@ func (m Model) link(raw bool) address.Target {
 		Repo: m.repo.Name,
 		Raw:  raw,
 	}
-	if i, ok := m.pluginShown(); ok {
+	if i, ok := m.pluginLinked(); ok {
 		if l, ok := m.plugins[i].tab.(ext.Linker); ok {
 			if it := l.Link(); !it.IsZero() {
 				if !raw {

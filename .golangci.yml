@@ -49,7 +49,6 @@ linters:
             - github.com/onee-only/sshtash/internal/frontend/utils/keyhint
             - github.com/onee-only/sshtash/internal/frontend/utils/job
             - github.com/onee-only/sshtash/internal/frontend/utils/cursor
-            - github.com/onee-only/sshtash/internal/frontend/utils/signal
             - github.com/onee-only/sshtash/internal/frontend/utils/widget
             - github.com/onee-only/sshtash/internal/git
             - github.com/onee-only/sshtash/internal/storage

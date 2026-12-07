@@ -3,7 +3,7 @@
 
 // Package tui serves the sessions with a terminal: the TUI
 // (internal/frontend), each ended once it goes too long without a key
-// pressed.
+// pressed, or panics.
 package tui
 
 import (
@@ -116,6 +116,9 @@ func Handler(ctx context.Context, opts Options) bubbletea.Handler {
 			FileSize:   opts.FileSize,
 			RenderSize: opts.RenderSize,
 		})
+		failed := newFailure()
+		sess.Context().SetValue(failedKey{}, failed)
+		m = withRecover(sess.Context(), m, failed)
 		if opts.IdleTimeout > 0 {
 			idled := new(atomic.Bool)
 			sess.Context().SetValue(idledKey{}, idled)

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-// Package signal is a change views wait for, to read again what they show
-// (see Signal).
-package signal
+package ext
 
 import (
 	"context"

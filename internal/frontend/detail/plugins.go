@@ -110,10 +110,9 @@ var tabIDs atomic.Uint64
 // and v, after the screen's own.
 func (m Model) WithTabs(newTabs TabMaker, v access.Viewer) Model {
 	tabs := newTabs(m.ctx, ext.TabContext{
-		Repo:     m.repo,
-		Viewer:   v,
-		Theme:    m.theme(),
-		FileSize: m.limits.FileSize,
+		Repo:   m.repo,
+		Viewer: v,
+		Theme:  m.theme(),
 	})
 	m.plugins = m.plugins[:0:0]
 	for _, t := range tabs {
@@ -129,19 +128,15 @@ func (m Model) WithTabs(newTabs TabMaker, v access.Viewer) Model {
 func (m Model) theme() ext.Theme {
 	s := m.styles
 	return ext.Theme{
-		Dark:       m.dark,
-		Note:       s.dim,
-		Subject:    s.subject,
-		Hash:       s.hash,
-		Cursor:     s.cursor,
-		Rule:       s.tabRule,
-		Add:        s.diffAdd,
-		Delete:     s.diffDelete,
-		Path:       s.diff.Path,
-		File:       s.diff.File,
-		Renamed:    s.diff.Renamed,
-		Hunk:       s.diff.Hunk,
-		LineNumber: s.diff.LineNumber,
+		Dark:    m.dark,
+		Note:    s.dim,
+		Subject: s.subject,
+		Hash:    s.hash,
+		Cursor:  s.cursor,
+		Rule:    s.tabRule,
+		Add:     s.diffAdd,
+		Delete:  s.diffDelete,
+		Hunk:    s.diff.Hunk,
 	}
 }
 
@@ -153,6 +148,16 @@ func (m Model) pluginShown() (int, bool) {
 		return 0, false
 	}
 	return i, true
+}
+
+// pluginLinked is the index of the plugin tab a link is to: the one shown,
+// or the one under the diff it asked for (ext.DiffMsg).
+func (m Model) pluginLinked() (int, bool) {
+	i := int(m.tab - tabPlugin)
+	if m.tab >= tabPlugin && i < len(m.plugins) && m.diff.Fixed() && !m.file.IsOpen() && !m.picker.IsOpen() {
+		return i, true
+	}
+	return m.pluginShown()
 }
 
 // pluginNested is the index of the plugin tab shown, if it is a Nester
@@ -173,9 +178,6 @@ func (m Model) updatePlugin(i int, msg tea.Msg) (Model, tea.Cmd) {
 	p := &m.plugins[i]
 	var cmd tea.Cmd
 	p.tab, cmd = p.tab.Update(msg)
-	if ext.Failed(p.tab) {
-		m = m.gone(i, ext.GotoMsg{}) // it will not answer now
-	}
 	return m, wrapTab(p.id, cmd)
 }
 
@@ -196,8 +198,11 @@ func (m Model) toPlugins(msg tea.Msg) (Model, tea.Cmd) {
 func (m Model) replyToPlugin(msg tabMsg) (Model, tea.Cmd) {
 	for i, p := range m.plugins {
 		if p.id == msg.id {
-			if g, ok := msg.msg.(ext.GotoMsg); ok {
-				return m.gone(i, g), nil // the screen's
+			switch r := msg.msg.(type) { // the screen's
+			case ext.GotoMsg:
+				return m.gone(i, r), nil
+			case ext.DiffMsg:
+				return m.openTabDiff(i, r)
 			}
 			return m.updatePlugin(i, msg.msg)
 		}

@@ -50,7 +50,7 @@ type Tab struct{ t tab }
 
 func (t *tab) value() Tab { return Tab{t: *t} }
 
-// changedMsg: the mirrors changed, or may have (see signal.Signal).
+// changedMsg: the mirrors changed, or may have (see ext.Signal).
 type changedMsg struct{}
 
 // Init has the tab read, and wait for changes, as for a change.

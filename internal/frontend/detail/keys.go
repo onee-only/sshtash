@@ -57,8 +57,13 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m, nil // still opening, or failed to open
 	}
 	if m.uninitialized() {
-		// Nothing to browse, but the plugins' tabs and the Manage tab, if
-		// offered.
+		// Nothing to browse, but the plugins' tabs, a diff one asked for,
+		// and the Manage tab, if offered.
+		if m.diff.IsOpen() {
+			var cmd tea.Cmd
+			m.diff, cmd = m.diff.Update(msg)
+			return m, cmd
+		}
 		switch msg.String() {
 		case "tab":
 			return m.cycleTab(1)

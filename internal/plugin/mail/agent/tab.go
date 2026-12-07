@@ -40,13 +40,12 @@ func (m *Mail) tabs(ctx context.Context, tc ext.TabContext) []ext.Tab {
 	var out []ext.Tab
 	for _, kind := range []api.Kind{api.Issue, api.Patch} {
 		t := &tab{
-			m:        m,
-			ctx:      ctx,
-			repo:     tc.Repo,
-			admin:    tc.Viewer.Admin,
-			theme:    tc.Theme,
-			fileSize: tc.FileSize,
-			kind:     kind,
+			m:     m,
+			ctx:   ctx,
+			repo:  tc.Repo,
+			admin: tc.Viewer.Admin,
+			theme: tc.Theme,
+			kind:  kind,
 		}
 		out = append(out, t.value())
 	}
@@ -60,7 +59,6 @@ type tab struct {
 	repo          metadata.Repo
 	admin         bool
 	theme         ext.Theme
-	fileSize      int64 // the screen's (see ext.TabContext)
 	kind          api.Kind
 	width, height int
 
@@ -91,7 +89,7 @@ func (t *tab) value() Tab { return Tab{t: *t} }
 
 type (
 	// changedMsg: the repository's threads changed, or may have (see
-	// signal.Signal).
+	// ext.Signal).
 	changedMsg struct{}
 	// listedMsg is the list read from its top, or, numbered below
 	// before, its next page.
@@ -176,10 +174,6 @@ func (v Tab) SetSize(width, height int) ext.Tab {
 	v.t.width, v.t.height = width, height
 	if o := v.t.open; o != nil {
 		c := *o // a copy, as in Update
-		if c.diff != nil {
-			d := c.diff.SetSize(width, height)
-			c.diff = &d
-		}
 		v.t.open = &c
 	}
 	v.t.keepInView()
@@ -274,12 +268,6 @@ func (t *tab) update(msg tea.Msg) tea.Cmd {
 			return t.threadKey(msg)
 		}
 		return t.listKey(msg)
-	default:
-		if o := t.open; o != nil && o.diff != nil {
-			d, cmd := o.diff.Update(msg)
-			o.diff = &d
-			return cmd
-		}
 	}
 	return nil
 }
@@ -401,8 +389,6 @@ func (t *tab) hints() []keyhint.Binding {
 			h = append(h, keyhint.Bind("h", desc))
 		}
 		return h
-	case o.diff != nil:
-		return o.diff.Hints()
 	case o.confirm:
 		return []keyhint.Binding{keyhint.Bind("y", "mark spam"), keyhint.Bind("any", "keep")}
 	}

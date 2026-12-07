@@ -42,8 +42,6 @@ type thread struct {
 	raw     bool
 	// series are the versions' patches, by version.
 	series map[int]*series
-
-	diff *ext.DiffView
 }
 
 // series is a version of a series, and its diffs as they were sent.
@@ -258,15 +256,6 @@ func readSeries(s *api.Series) *series {
 func (t *tab) threadKey(msg tea.KeyPressMsg) tea.Cmd {
 	o := t.open
 	key := msg.String()
-	if o.diff != nil {
-		d, cmd := o.diff.Update(msg)
-		if !d.IsOpen() {
-			o.diff = nil
-			return nil
-		}
-		o.diff = &d
-		return cmd
-	}
 	if o.confirm {
 		o.confirm = false
 		if key == "y" {
@@ -341,7 +330,8 @@ func (t *tab) shownSeries() *series {
 	return t.open.series[v.N]
 }
 
-// openDiff shows the shown version's diffs, as they were sent.
+// openDiff has the screen show the shown version's diffs, as they were
+// sent.
 func (t *tab) openDiff() tea.Cmd {
 	o := t.open
 	s := t.shownSeries()
@@ -356,8 +346,9 @@ func (t *tab) openDiff() tea.Cmd {
 		return nil
 	}
 	v, _ := o.shownVersion()
-	d, cmd := ext.NewDiffView(t.ctx, t.theme, fmt.Sprintf("#%d v%d as sent", o.num, v.N), s.files, t.fileSize)
-	d = d.SetSize(t.width, t.height)
-	o.diff = &d
-	return cmd
+	diff := ext.DiffMsg{
+		Title: fmt.Sprintf("#%d v%d as sent", o.num, v.N),
+		Files: s.files,
+	}
+	return func() tea.Msg { return diff }
 }

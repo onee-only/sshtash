@@ -151,51 +151,32 @@ func TestTargetItem(t *testing.T) {
 	}
 }
 
-// brokenLinkTab is a fake tab that takes every item, and answers as reply
-// says: it may panic, or say nothing.
-type brokenLinkTab struct {
-	linkTab
-	reply func() tea.Cmd
-}
+// silentLinkTab is a fake tab that takes every item, and has nothing to
+// answer Goto with.
+type silentLinkTab struct{ linkTab }
 
-func (b brokenLinkTab) Goto(address.Item) (ext.Tab, tea.Cmd, bool) { return b, b.reply(), true }
+func (s silentLinkTab) Goto(address.Item) (ext.Tab, tea.Cmd, bool) { return s, nil, true }
 
-func (b brokenLinkTab) SetSize(w, h int) ext.Tab {
-	b.linkTab = b.linkTab.SetSize(w, h).(linkTab)
-	return b
+func (s silentLinkTab) SetSize(w, h int) ext.Tab {
+	s.linkTab = s.linkTab.SetSize(w, h).(linkTab)
+	return s
 }
 
 // TestTargetItemUnanswered checks the screen says nothing has the item when
-// a tab asked fails before it answers, or has no command to answer with.
+// a tab asked has no command to answer with.
 func TestTargetItemUnanswered(t *testing.T) {
 	repo := metadata.Repo{Name: "poem", Path: "repo"}
-	recover := func(_ string, fn func()) (panicked bool) {
-		defer func() {
-			if recover() != nil {
-				panicked = true
+	tabs := func(m *Model) {
+		*m = m.WithTabs(func(context.Context, ext.TabContext) []ext.Tab {
+			return []ext.Tab{
+				silentLinkTab{linkTab{fakeTab: fakeTab{title: "Alpha"}}},
+				linkTab{fakeTab: fakeTab{title: "Beta"}},
 			}
-		}()
-		fn()
-		return false
+		}, access.Viewer{})
 	}
-	no := func() tea.Msg { return ext.GotoMsg{} }
-	for name, reply := range map[string]func() tea.Cmd{
-		"panics":  func() tea.Cmd { return func() tea.Msg { panic("in Goto's command") } },
-		"nil":     func() tea.Cmd { return nil },
-		"batched": func() tea.Cmd { return tea.Batch(no, func() tea.Msg { panic("after") }) },
-	} {
-		tabs := func(m *Model) {
-			*m = m.WithTabs(func(_ context.Context, tc ext.TabContext) []ext.Tab {
-				return []ext.Tab{
-					ext.Guard(brokenLinkTab{linkTab: linkTab{fakeTab: fakeTab{title: "Alpha"}}, reply: reply}, tc, "Alpha", recover),
-					ext.Guard(linkTab{fakeTab: fakeTab{title: "Beta"}}, tc, "Beta", recover),
-				}
-			}, access.Viewer{})
-		}
-		m := newModel(t, builder(git_util.LinearHistory), repo, tabs, aimed(Target{Item: address.Item{Num: 3}}))
-		if !strings.Contains(plainView(m), "poem:3: nothing has that number") {
-			t.Errorf("%s: tab %v, notice %q", name, m.tab, m.notice)
-		}
+	m := newModel(t, builder(git_util.LinearHistory), repo, tabs, aimed(Target{Item: address.Item{Num: 3}}))
+	if !strings.Contains(plainView(m), "poem:3: nothing has that number") {
+		t.Errorf("tab %v, notice %q", m.tab, m.notice)
 	}
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 oneee
 
-package signal_test
+package ext_test
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/onee-only/sshtash/internal/frontend/utils/signal"
+	"github.com/onee-only/sshtash/internal/frontend/ext"
 )
 
 // replied is what cmd replies, run in a goroutine of its own, once it
@@ -33,7 +33,7 @@ func replied(cmd tea.Cmd) (tea.Msg, bool) {
 // nothing once its context is done.
 func TestSignal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var s signal.Signal
+		var s ext.Signal
 		s.Notify() // none waits: no one is told
 		early := s.Wait(t.Context(), "changed")
 		if _, ok := replied(early); ok {

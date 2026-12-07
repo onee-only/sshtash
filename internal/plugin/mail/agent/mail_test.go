@@ -304,8 +304,35 @@ index 1111111..2222222 100644
  }
 `
 
-// TestPatches checks a patch is shown as it was sent, and its diff opened
-// and closed again: whatever the repository has, which is not read.
+// diffAsked is the diff tab asks the screen to show (ext.DiffMsg) on key.
+func diffAsked(t *testing.T, tab ext.Tab, key string) ext.DiffMsg {
+	t.Helper()
+	if _, cmd := tab.Update(drive.Key(key)); cmd != nil {
+		if d, ok := cmd().(ext.DiffMsg); ok {
+			return d
+		}
+	}
+	t.Fatalf("%s asked for no diff", key)
+	return ext.DiffMsg{}
+}
+
+// diffText is d's files' hunks, as a diff's lines are.
+func diffText(d ext.DiffMsg) string {
+	var b strings.Builder
+	for _, f := range d.Files {
+		b.WriteString(f.Path + "\n")
+		for _, h := range f.Hunks {
+			fmt.Fprintf(&b, "@@ -%d,%d +%d,%d @@\n", h.OldStart+1, h.OldCount, h.NewStart+1, h.NewCount)
+			for _, l := range h.Lines {
+				b.WriteString([]string{" ", "+", "-"}[l.Op] + l.Text + "\n")
+			}
+		}
+	}
+	return b.String()
+}
+
+// TestPatches checks a patch is shown as it was sent, and has the screen
+// show its diff: whatever the repository has, which is not read.
 func TestPatches(t *testing.T) {
 	s := serve(t)
 	s.mail(t, patchMail)
@@ -327,17 +354,9 @@ func TestPatches(t *testing.T) {
 			t.Errorf("%q in\n%s", not, v)
 		}
 	}
-	tab = drive.Press(tab, "d")
-	if v := view(tab); !strings.Contains(v, "#1 v1 as sent") || !strings.Contains(v, "main.go") {
-		t.Fatalf("the diff:\n%s", v)
-	}
-	tab = drive.Press(tab, "enter")
-	if v := view(tab); !strings.Contains(v, "@@ -1,5 +1,5 @@") || !strings.Contains(v, `println("hi, world")`) {
-		t.Errorf("the file's diff:\n%s", v)
-	}
-	tab = drive.Press(tab, "esc", "esc")
-	if v := view(tab); !strings.Contains(v, "Versions [v1]") {
-		t.Errorf("out of the diff:\n%s", v)
+	d := diffAsked(t, tab, "d")
+	if text := diffText(d); d.Title != "#1 v1 as sent" || !strings.HasPrefix(text, "main.go\n@@ -1,5 +1,5 @@") || !strings.Contains(text, `+	println("hi, world")`) {
+		t.Errorf("the diff, %q:\n%s", d.Title, text)
 	}
 	tab = drive.Press(tab, "p")
 	if v := view(tab); !strings.Contains(v, "The greeting says whom it greets.") || !strings.Contains(v, "@@ -1,5 +1,5 @@") {
@@ -355,8 +374,8 @@ func TestPatches(t *testing.T) {
 	if v := view(tab); !strings.Contains(v, "1 file changed +1 −1") || !strings.Contains(v, "For master") {
 		t.Errorf("v2:\n%s", v)
 	}
-	if v := view(drive.Press(tab, "d", "enter")); !strings.Contains(v, "#1 v2 as sent") || !strings.Contains(v, `println("bye")`) {
-		t.Errorf("v2's diff:\n%s", v)
+	if d := diffAsked(t, tab, "d"); d.Title != "#1 v2 as sent" || !strings.Contains(diffText(d), `println("bye")`) {
+		t.Errorf("v2's diff, %q:\n%s", d.Title, diffText(d))
 	}
 	if v := view(drive.Press(tab, "[")); !strings.Contains(v, "[v1]") {
 		t.Errorf("back to v1:\n%s", v)

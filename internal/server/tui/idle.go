@@ -9,10 +9,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/ssh"
-	"charm.land/wish/v2"
-
-	"github.com/onee-only/sshtash/internal/utils/units"
 )
 
 // idleModel ends a TUI program that goes timeout without a key pressed, the
@@ -77,18 +73,3 @@ func checkIdle(ctx context.Context, d time.Duration) tea.Cmd {
 // idledKey is the session's context key for the *atomic.Bool set when its
 // TUI ended for being idle.
 type idledKey struct{}
-
-// IdleNotice tells a client whose TUI ended for being idle why, once the
-// terminal is back to what it was.
-func IdleNotice(timeout time.Duration) wish.Middleware {
-	return func(next ssh.Handler) ssh.Handler {
-		return func(sess ssh.Session) {
-			next(sess)
-			if idled, _ := sess.Context().Value(idledKey{}).(*atomic.Bool); idled != nil && idled.Load() {
-				// The terminal is the client's again, without the TUI's
-				// translation of newlines.
-				wish.Print(sess, "sshtash: closed after "+units.Duration(timeout).String()+" without a key pressed\r\n")
-			}
-		}
-	}
-}

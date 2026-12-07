@@ -25,7 +25,6 @@ import (
 	"time"
 
 	"github.com/onee-only/sshtash/internal/frontend/ext"
-	"github.com/onee-only/sshtash/internal/frontend/utils/signal"
 	"github.com/onee-only/sshtash/internal/plugin"
 	"github.com/onee-only/sshtash/internal/plugin/mail/internal/api"
 	"github.com/onee-only/sshtash/internal/plugin/utils/remote"
@@ -82,7 +81,7 @@ type Mail struct {
 	accepts map[metadata.RepoID]api.Accepts
 	// changes tells each repository's tabs of a kind of its events of
 	// that kind, to read again.
-	changes map[changeKey]*signal.Signal
+	changes map[changeKey]*ext.Signal
 	// events counts the events followed and what is set to be taken, and
 	// told and set are each repository's count as its last event was and
 	// as what it takes was last set: newer than a list asked for before
@@ -124,7 +123,7 @@ func (m *Mail) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 		return plugin.Hooks{}, err
 	}
 	m.host, m.sync = h, make(chan struct{}, 1)
-	m.counts, m.changes, m.told = map[metadata.RepoID]api.Counts{}, map[changeKey]*signal.Signal{}, map[metadata.RepoID]uint64{}
+	m.counts, m.changes, m.told = map[metadata.RepoID]api.Counts{}, map[changeKey]*ext.Signal{}, map[metadata.RepoID]uint64{}
 	m.accepts, m.set = map[metadata.RepoID]api.Accepts{}, map[metadata.RepoID]uint64{}
 	err = h.KV.View(func(b kv.Bucket) error {
 		m.domain = string(b.Get(keyDomain))
@@ -378,13 +377,13 @@ type changeKey struct {
 
 // signal is what tells the repository id's tabs of kind that its threads
 // of that kind changed: a thread's kind is its for good.
-func (m *Mail) signal(id metadata.RepoID, kind api.Kind) *signal.Signal {
+func (m *Mail) signal(id metadata.RepoID, kind api.Kind) *ext.Signal {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := changeKey{id, kind}
 	s, ok := m.changes[k]
 	if !ok {
-		s = &signal.Signal{}
+		s = &ext.Signal{}
 		m.changes[k] = s
 	}
 	return s

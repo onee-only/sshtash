@@ -2,18 +2,18 @@
 // Copyright (C) 2026 oneee
 
 // Package ext is what the screen opens to the plugins: their tabs on a
-// repository's screen, what they label repositories with and set of them
-// on the Manage tab, and the screen's own diff, for their tabs to show.
-// What else of the screen a tab may use is in internal/frontend/utils
-// (keyhint, job, cursor, signal and widget).
+// repository's screen, the diffs those have it show (DiffMsg), the changes
+// they wait for (Signal), and what plugins label repositories with and
+// set of them on the Manage tab. What else of the screen a tab may use is
+// in internal/frontend/utils (keyhint, job, cursor and widget).
 package ext
 
 import (
 	"context"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
-	"github.com/onee-only/sshtash/internal/frontend/detail/components/diff"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/server/conn/access"
 	"github.com/onee-only/sshtash/internal/storage/metadata"
@@ -28,22 +28,30 @@ type TabContext struct {
 	Viewer access.Viewer
 	// Theme is the screen's styles, for a tab to look of a piece with it.
 	Theme Theme
-	// FileSize is how large a file the screen reads to show, or diffs: 0
-	// for any. A DiffView is given it (see NewDiffView).
-	FileSize int64
 }
 
-// Theme is the styles of a repository's screen: its diff's (see
-// DiffView), of which Note is for muted text (notes, empty states,
-// labels), Subject a commit's subject, Hash its hash, Cursor a list's
-// cursor, Rule a rule across the screen, Add something added, or good, and
-// Delete something removed, or failed.
+// Theme is the styles of a repository's screen. The zero Theme is
+// unstyled.
 type Theme struct {
 	// Dark is whether the terminal's background is dark, as known when the
 	// tab was made; a tea.BackgroundColorMsg tells it of a change.
 	Dark bool
 
-	diff.Styles
+	// Note is muted text: notes, empty states, labels.
+	Note lipgloss.Style
+	// Subject is a commit's subject, or a heading.
+	Subject lipgloss.Style
+	// Hash is a commit's hash.
+	Hash lipgloss.Style
+	// Cursor is a list's cursor.
+	Cursor lipgloss.Style
+	// Rule is a rule across the screen.
+	Rule lipgloss.Style
+	// Add is something added, or good; Delete something removed, or
+	// failed.
+	Add, Delete lipgloss.Style
+	// Hunk is a diff's "@@" header.
+	Hunk lipgloss.Style
 }
 
 // Tab is a tab of a repository's screen, after its own (README, Code,
@@ -65,8 +73,8 @@ type Theme struct {
 // Its methods run on the screen's goroutine, and must not block: the
 // session waits on each, with no way to cut it short. What takes time is
 // done in its commands, which must return once the context it was made in
-// (the screen's, which ends as the screen closes) is done. A panic, in a method or a command, is caught
-// (see Guard), and stops the tab; nothing stops one that hangs.
+// (the screen's, which ends as the screen closes) is done. A panic, in a
+// method or a command, ends the session, as one of the screen's own does.
 type Tab interface {
 	// Init is the tab's first command, run as the screen opens.
 	Init() tea.Cmd

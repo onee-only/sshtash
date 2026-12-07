@@ -30,8 +30,8 @@
 //
 // What a plugin is given is sshtash's own: git's, repos' and storage's
 // (git.Repository, repos.Manager, metadata.Repo), and the screen's
-// (keyhint.Binding, ext.DiffView, the screen's own diff); a plugin uses
-// them as they are.
+// (keyhint.Binding, ext.Signal, ext.DiffMsg, which has the screen show its
+// own diff); a plugin uses them as they are.
 // They are no stable interface: as sshtash's change, so do they, and the
 // plugins with them. That is why the plugins live in this repository,
 // built with it: the compiler finds what a change of sshtash breaks in
@@ -126,8 +126,9 @@ type Host struct {
 
 // Hooks are what sshtash calls a plugin through. A nil hook is not called.
 // A hook that panics is recovered from, and logged: one that should have
-// returned a value is taken to have failed. So is a Tab that panics, in a
-// method or a command: it stops, saying it failed.
+// returned a value is taken to have failed. A Tab that panics, in a
+// method or a command, ends the session it is in, as the screen's own
+// views do: logged, and the client told.
 type Hooks struct {
 	// Changed tells the plugin a repository may have changed, and what of
 	// it: its refs (ChangedRefs), pushed to or fetched, or what the

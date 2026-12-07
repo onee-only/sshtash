@@ -23,7 +23,6 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/ext"
-	"github.com/onee-only/sshtash/internal/frontend/utils/signal"
 	"github.com/onee-only/sshtash/internal/git"
 	"github.com/onee-only/sshtash/internal/plugin"
 	"github.com/onee-only/sshtash/internal/repos"
@@ -68,7 +67,7 @@ type Host struct {
 	db      *kv.DB           // the plugins' database, once opened
 	started bool
 
-	relabels signal.Signal // a plugin's labels changed
+	relabels ext.Signal // a plugin's labels changed
 }
 
 // running is the agent of a plugin the configuration enables, as the
@@ -309,8 +308,9 @@ func (h *Host) PreReceive(ctx context.Context, repo metadata.Repo, u git.RefUpda
 	return nil
 }
 
-// Tabs is the plugins' tabs on a repository's screen, by plugin name: each
-// guarded, a panic in it recovered from as a hook's is (see ext.Guard).
+// Tabs is the plugins' tabs on a repository's screen, by plugin name. A
+// panic in the hook is recovered from, as any hook's is; one in a tab ends
+// the session, as one of the screen's own does.
 func (h *Host) Tabs(ctx context.Context, tc ext.TabContext) []ext.Tab {
 	var tabs []ext.Tab
 	for _, p := range h.enabled {
@@ -321,7 +321,7 @@ func (h *Host) Tabs(ctx context.Context, tc ext.TabContext) []ext.Tab {
 		p.recovered("Tabs", func() { theirs = p.hooks.Tabs(ctx, tc) })
 		for _, t := range theirs {
 			if t != nil {
-				tabs = append(tabs, ext.Guard(t, tc, p.name, p.recovered))
+				tabs = append(tabs, t)
 			}
 		}
 	}
@@ -413,7 +413,7 @@ func (h *Host) Labels(ctx context.Context, repos []metadata.Repo, v access.Viewe
 
 // Relabeled is a command replying msg once a plugin says its labels
 // changed (plugin.Host.Relabel), after it is called; nothing once ctx is
-// done. See signal.Signal.
+// done. See ext.Signal.
 func (h *Host) Relabeled(ctx context.Context, msg tea.Msg) tea.Cmd { return h.relabels.Wait(ctx, msg) }
 
 // recovered calls fn, recovering from a panic in it, which it logs as of
