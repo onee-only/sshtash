@@ -5,7 +5,8 @@
 # are relative to where sshtash runs, and make runs it at the root. Do NOT
 # serve this: behind a proxy on this machine, every client would come from
 # loopback and be the admin. For a real server, start from
-# sshtash.example.toml.
+# sshtash.example.toml. A plugin built in (PLUGINS=...) adds its own part,
+# internal/plugin/<name>/dev.toml, after this.
 
 [server]
 host_key = ".temp/.ssh/id_ed25519"

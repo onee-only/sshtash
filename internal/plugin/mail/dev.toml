@@ -1,0 +1,8 @@
+# The mail plugin's part of the development configuration: make local and
+# make serve add it to tests/sshtash.dev.toml when built with PLUGINS=mail
+# (or all). The daemon it asks is run apart, by make serve in this
+# directory, with sshtash-mail.dev.toml: both at the repository's root, so
+# the socket's relative path is one file to each. Until it answers, sshtash
+# only warns.
+[plugins.mail]
+endpoint = "unix:.temp/mail.sock"

@@ -1,0 +1,17 @@
+# Development configuration of sshtash-mail, for make serve in this
+# directory, which runs the daemon at the repository's root: the paths here
+# are relative to it, as sshtash's are under make serve PLUGINS=mail. The
+# mail is kept under .temp/, and taken over SMTP on loopback alone; nothing
+# is mailed out. For a real daemon, start from sshtash-mail.example.toml.
+#
+# Mail a repository (once it takes issues, on its Manage tab) with:
+#   curl smtp://127.0.0.1:2525 --mail-from me@localhost \
+#     --mail-rcpt <repo>@localhost -T message.eml
+
+socket = "unix:.temp/mail.sock"   # dev.toml's endpoint
+data = ".temp/mail"
+domain = "localhost"
+admins = ["admin@localhost"]
+
+[smtp]
+listen = "127.0.0.1:2525"

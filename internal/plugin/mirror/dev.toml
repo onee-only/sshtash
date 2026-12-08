@@ -1,0 +1,6 @@
+# The mirror plugin's part of the development configuration: make local
+# and make serve add it to tests/sshtash.dev.toml when built with
+# PLUGINS=mirror (or all). Its defaults do: known_hosts is kept with the
+# plugin's data, under .temp/. Credentials, if wanted, go in a
+# configuration of your own (CONFIG=file).
+[plugins.mirror]

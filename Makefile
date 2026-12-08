@@ -7,7 +7,7 @@ GOLANGCI_LINT := $(TOOLS_DIR)/golangci-lint
 GOCREDITS     := $(TOOLS_DIR)/gocredits
 GO_LICENSES   := $(TOOLS_DIR)/go-licenses
 
-.PHONY: build mail-daemon plugins-known local serve run test bench vet lint credits credits-check licenses-check tools tidy clean
+.PHONY: build mail-daemon plugins-known dev-config local serve run test bench vet lint credits credits-check licenses-check tools tidy clean
 
 # PLUGINS="a b" builds those plugins in (see package plugin); PLUGINS=all,
 # every one. Each is built with its tag, plugin_<name>.
@@ -31,16 +31,25 @@ plugins-known:
 
 # CONFIG=file runs with that configuration file, by default
 # tests/sshtash.dev.toml: the host key and the data under .temp/, and
-# loopback is the admin. DATA=dir keeps the repositories in dir, over what
-# the file says.
+# loopback is the admin. To it each plugin built in adds its own part,
+# internal/plugin/<name>/dev.toml, in .temp/sshtash.dev.toml. DATA=dir
+# keeps the repositories in dir, over what the file says.
 DEV_CONFIG := tests/sshtash.dev.toml
-RUN_FLAGS = --config $(or $(CONFIG),$(DEV_CONFIG)) $(if $(DATA),--data $(DATA))
+PLUGIN_NAMES = $(if $(filter all,$(PLUGINS)),$(patsubst internal/plugin/%/register.go,%,$(wildcard internal/plugin/*/register.go)),$(PLUGINS))
+DEV_PLUGIN_CONFIGS = $(if $(CONFIG),,$(wildcard $(patsubst %,internal/plugin/%/dev.toml,$(PLUGIN_NAMES))))
+RUN_CONFIG = $(or $(CONFIG),$(if $(DEV_PLUGIN_CONFIGS),.temp/sshtash.dev.toml,$(DEV_CONFIG)))
+RUN_FLAGS = --config $(RUN_CONFIG) $(if $(DATA),--data $(DATA))
 
-local: build ## Build and run the local TUI (CONFIG=file, default tests/sshtash.dev.toml; DATA=dir)
+local: build dev-config ## Build and run the local TUI (CONFIG=file, default tests/sshtash.dev.toml and the plugins'; DATA=dir)
 	./$(BIN_DIR)/$(BINARY) local $(RUN_FLAGS)
 
-serve: build ## Build and run the SSH server (CONFIG=file, default tests/sshtash.dev.toml; DATA=dir)
+serve: build dev-config ## Build and run the SSH server (CONFIG=file, default tests/sshtash.dev.toml and the plugins'; DATA=dir)
 	./$(BIN_DIR)/$(BINARY) serve $(RUN_FLAGS)
+
+# The plugins' parts each hold their own tables alone, so one after another
+# they are one file.
+dev-config:
+	$(if $(DEV_PLUGIN_CONFIGS),@mkdir -p .temp && cat $(DEV_CONFIG) $(DEV_PLUGIN_CONFIGS) > .temp/sshtash.dev.toml)
 
 run: plugins-known ## Run without producing a binary (pass ARGS=..., PLUGINS=...)
 	go run $(TAGS) $(PKG) $(ARGS)
