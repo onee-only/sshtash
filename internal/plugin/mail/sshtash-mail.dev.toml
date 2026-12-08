@@ -5,13 +5,21 @@
 # is mailed out. For a real daemon, start from sshtash-mail.example.toml.
 #
 # Mail a repository (once it takes issues, on its Manage tab) with:
-#   curl smtp://127.0.0.1:2525 --mail-from me@localhost \
-#     --mail-rcpt <repo>@localhost -T message.eml
+#   curl smtp://127.0.0.1:2525 --mail-from me@example.org \
+#     --mail-rcpt <repo>@127.0.0.1 -T message.eml
+#
+# or, a patch:
+#
+#   git send-email --smtp-server=127.0.0.1 --smtp-server-port=2525 \
+#     --to=<repo>@127.0.0.1 -1
+#
+# The domain is loopback's address, not localhost: git send-email takes
+# no address of a domain without a dot.
 
 socket = "unix:.temp/mail.sock"   # dev.toml's endpoint
 data = ".temp/mail"
-domain = "localhost"
-admins = ["admin@localhost"]
+domain = "127.0.0.1"
+admins = ["admin@127.0.0.1"]
 
 [smtp]
 listen = "127.0.0.1:2525"
