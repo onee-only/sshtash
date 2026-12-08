@@ -87,13 +87,9 @@ lmtp = "unix://` + filepath.Join(dir, "lmtp.sock") + `"
 	s := &served{h: h, lmtp: filepath.Join(dir, "lmtp.sock")}
 	// proj takes nothing new, until the admin says it takes all.
 	s.wait(t, func() bool {
-		st := h.Settings("proj")
-		v, err := st[0].Get(t.Context())
-		return err == nil && v == "none"
+		return strings.HasPrefix(view(mailSection(t, h)), "Closed\n")
 	}, "the plugin told the daemon of proj")
-	if err := h.Settings("proj")[0].Set(t.Context(), "all"); err != nil {
-		t.Fatal(err)
-	}
+	setAccepts(t, h, "Issues and patches")
 	s.wait(t, func() bool { return len(h.Labels("proj", access.Viewer{})) > 0 }, "proj was labelled")
 	return s
 }
@@ -140,7 +136,44 @@ func (s *served) mail(t *testing.T, raw string) {
 	}
 }
 
-func view(tab ext.Tab) string { return ansi.Strip(tab.View()) }
+func view(v interface{ View() string }) string { return ansi.Strip(v.View()) }
+
+// mailSection is proj's Mail section, read.
+func mailSection(t *testing.T, h *plugin_util.Harness) ext.Section {
+	t.Helper()
+	sections := h.Sections("proj")
+	if len(sections) != 1 || sections[0].Title() != "Mail" {
+		t.Fatalf("sections %v", sections)
+	}
+	s := sections[0].SetSize(120, 40)
+	return drive.Run(s, s.Init())
+}
+
+// setAccepts has proj take what the choice named name says, as the admin
+// does in its Mail section: selecting it, switching to the choice, and
+// saving it.
+func setAccepts(t *testing.T, h *plugin_util.Harness, name string) {
+	t.Helper()
+	s := drive.Send(mailSection(t, h), tea.Msg(ext.SelectMsg{Selected: true}))
+	for range choicesLen {
+		if strings.HasPrefix(view(s), "‹ "+name+" ›") {
+			break
+		}
+		s = drive.Press(s, "right")
+	}
+	if s = drive.Press(s, "enter"); s.Typing() || !strings.HasPrefix(view(s), "‹ "+name+" ›\n") {
+		t.Fatalf("set to %s: typing %v:\n%s", name, s.Typing(), view(s))
+	}
+}
+
+// choicesLen is how many choices the Mail section switches between.
+const choicesLen = 3
+
+// hidden reports whether proj's tab named title is hidden from v.
+func hidden(t *testing.T, h *plugin_util.Harness, title string, v access.Viewer) bool {
+	t.Helper()
+	return tabNamed(t, h, title, v).(ext.Hider).Hidden()
+}
 
 func tabNamed(t *testing.T, h *plugin_util.Harness, title string, v access.Viewer) ext.Tab {
 	t.Helper()
@@ -568,9 +601,6 @@ func TestTabWakes(t *testing.T) {
 // name, which its address is of, changed.
 func TestRenamed(t *testing.T) {
 	s := serve(t)
-	if err := s.h.Settings("proj")[0].Set(t.Context(), "all"); err != nil {
-		t.Fatal(err)
-	}
 	tab := drive.Press(tabNamed(t, s.h, "Issues", access.Viewer{}), "r")
 	if v := view(tab); !strings.Contains(v, "mail proj@forge.example to open one") {
 		t.Fatalf("the address before the rename:\n%s", v)
@@ -582,8 +612,9 @@ func TestRenamed(t *testing.T) {
 	}
 }
 
-// TestAccepts checks what a repository takes is read and set on its
-// Manage tab, and said where it is mailed: its note, and its tabs.
+// TestAccepts checks what a repository takes is read and set in its
+// Mail section, and said where it is mailed: its note, and its tabs, each
+// shown while it takes their kind.
 func TestAccepts(t *testing.T) {
 	s := serve(t)
 	admin := access.Viewer{Admin: true}
@@ -598,37 +629,74 @@ func TestAccepts(t *testing.T) {
 	opens := func(title string) bool {
 		return strings.Contains(view(tabNamed(t, s.h, title, admin)), "mail proj@forge.example to open one")
 	}
-	st := s.h.Settings("proj")
-	if len(st) != 1 || st[0].Name != "Mail" || len(st[0].Choices) != 3 || st[0].Choices[0].Value != "none" {
-		t.Fatalf("settings %+v", st)
-	}
 	for _, c := range []struct {
-		value, note     string
+		name, note      string
 		issues, patches bool
 	}{
-		{"issues", "Issues by mail: proj@forge.example", true, false},
-		{"none", "", false, false},
-		{"all", "Issues and patches by mail: proj@forge.example", true, true},
+		{"Issues only", "Issues by mail: proj@forge.example", true, false},
+		{"Closed", "", false, false},
+		{"Issues and patches", "Issues and patches by mail: proj@forge.example", true, true},
 	} {
-		if !s.h.Relabeled(func() {
-			if err := st[0].Set(t.Context(), c.value); err != nil {
-				t.Fatal(err)
-			}
-		}) {
-			t.Errorf("%s: not relabelled", c.value)
+		if !s.h.Relabeled(func() { setAccepts(t, s.h, c.name) }) {
+			t.Errorf("%s: not relabelled", c.name)
 		}
-		if v, err := st[0].Get(t.Context()); err != nil || v != c.value {
-			t.Errorf("%s: read %q %v", c.value, v, err)
+		if v := view(mailSection(t, s.h)); !strings.HasPrefix(v, c.name+"\n") {
+			t.Errorf("%s: read as\n%s", c.name, v)
 		}
 		if got := note(); got != c.note {
-			t.Errorf("%s: note %q, want %q", c.value, got, c.note)
+			t.Errorf("%s: note %q, want %q", c.name, got, c.note)
 		}
 		if opens("Issues") != c.issues || opens("Patches") != c.patches {
-			t.Errorf("%s: the tabs say mail opens issues %v, patches %v", c.value, opens("Issues"), opens("Patches"))
+			t.Errorf("%s: the tabs say mail opens issues %v, patches %v", c.name, opens("Issues"), opens("Patches"))
+		}
+		// With no thread open, a tab is shown to anyone or no one.
+		for _, v := range []access.Viewer{{}, admin} {
+			if hidden(t, s.h, "Issues", v) == c.issues || hidden(t, s.h, "Patches", v) == c.patches {
+				t.Errorf("%s: for %+v, Issues hidden %v, Patches hidden %v", c.name, v, hidden(t, s.h, "Issues", v), hidden(t, s.h, "Patches", v))
+			}
 		}
 	}
-	if err := st[0].Set(t.Context(), "some"); err == nil {
-		t.Error("set to what is not a choice")
+}
+
+// TestHiddenWithOpen checks a tab of a kind a repository does not take is
+// shown to the admin alone, while a thread of it is open.
+func TestHiddenWithOpen(t *testing.T) {
+	s := serve(t)
+	admin := access.Viewer{Admin: true}
+	s.mail(t, "From: A <a@elsewhere.example>\nSubject: Open\nMessage-ID: <o@x>\n\nx\n")
+	setAccepts(t, s.h, "Closed")
+	s.wait(t, func() bool { return !hidden(t, s.h, "Issues", admin) }, "the issue was counted")
+	if !hidden(t, s.h, "Issues", access.Viewer{}) || !hidden(t, s.h, "Patches", admin) {
+		t.Errorf("Issues hidden from anyone %v, Patches from the admin %v", hidden(t, s.h, "Issues", access.Viewer{}), hidden(t, s.h, "Patches", admin))
+	}
+}
+
+// TestMailSection checks the Mail section shows what proj takes and what
+// that means; that selected, ←/→ switch it, typing until it is saved,
+// esc taking it back, enter saving it; and that left, it is as saved.
+func TestMailSection(t *testing.T) {
+	s := serve(t)
+	sec := mailSection(t, s.h)
+	if v := view(sec); v != "Issues and patches\nIssues and patches are taken by mail." || len(sec.Hints()) != 1 {
+		t.Fatalf("read:\n%s", v)
+	}
+	sec = drive.Send(sec, tea.Msg(ext.SelectMsg{Selected: true}))
+	sec = drive.Press(sec, "right")
+	if v := view(sec); !sec.Typing() || !strings.HasPrefix(v, "‹ Closed ›  (was Issues and patches)\nNothing new is taken") {
+		t.Errorf("right: typing %v:\n%s", sec.Typing(), v)
+	}
+	if sec = drive.Press(sec, "esc"); sec.Typing() || !strings.HasPrefix(view(sec), "‹ Issues and patches ›\n") {
+		t.Errorf("esc: typing %v:\n%s", sec.Typing(), view(sec))
+	}
+	sec = drive.Press(sec, "left", "left")
+	sec = drive.Send(sec, tea.Msg(ext.SelectMsg{}))
+	if v := view(sec); sec.Typing() || !strings.HasPrefix(v, "Issues and patches\n") {
+		t.Errorf("left unsaved: typing %v:\n%s", sec.Typing(), v)
+	}
+	sec = drive.Send(sec, tea.Msg(ext.SelectMsg{Selected: true}))
+	sec = drive.Press(sec, "left", "enter")
+	if v := view(mailSection(t, s.h)); sec.Typing() || !strings.HasPrefix(v, "Issues only\n") {
+		t.Errorf("saved: typing %v, read again:\n%s", sec.Typing(), v)
 	}
 }
 

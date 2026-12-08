@@ -65,7 +65,7 @@ func (m Model) showReadme() bool {
 }
 
 // visibleTabs is the ordered list of tabs to show. README is dropped when the
-// revision has no README.
+// revision has no README, and a plugin tab while it is hidden (ext.Hider).
 func (m Model) visibleTabs() []tab {
 	var tabs []tab
 	switch {
@@ -77,7 +77,9 @@ func (m Model) visibleTabs() []tab {
 		tabs = []tab{tabCode, tabHistory}
 	}
 	for i := range m.plugins {
-		tabs = append(tabs, tabPlugin+tab(i))
+		if !m.pluginHidden(i) {
+			tabs = append(tabs, tabPlugin+tab(i))
+		}
 	}
 	if m.manage.Available() {
 		tabs = append(tabs, tabManage)

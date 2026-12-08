@@ -95,14 +95,16 @@ func local(t *testing.T, host plugin.Host, id metadata.RepoID) map[string]string
 	return refs
 }
 
-// adminTab is the one tab the admin is shown of the repository name.
-func adminTab(t *testing.T, h *plugin_util.Harness, name string) ext.Tab {
+// adminSection is the Mirror section of the repository name's Manage
+// tab, selected.
+func adminSection(t *testing.T, h *plugin_util.Harness, name string) ext.Section {
 	t.Helper()
-	tabs := h.Tabs(name, access.Viewer{Admin: true})
-	if len(tabs) != 1 {
-		t.Fatalf("tabs of %s: %v", name, tabs)
+	sections := h.Sections(name)
+	if len(sections) != 1 || sections[0].Title() != "Mirror" {
+		t.Fatalf("sections of %s: %v", name, sections)
 	}
-	return tabs[0]
+	s, _ := sections[0].Update(ext.SelectMsg{Selected: true})
+	return s
 }
 
 func same(a, b map[string]string) bool {
@@ -361,19 +363,15 @@ func TestConfig(t *testing.T) {
 	}
 }
 
-// TestTabAddPush checks the admin adds a push mirror on the tab: the
+// TestSectionAddPush checks the admin adds a push mirror in its section: the
 // remote checked, then saved.
-func TestTabAddPush(t *testing.T) {
+func TestSectionAddPush(t *testing.T) {
 	up := serve(t, git_util.Tagged, "u", "p")
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", plugin_util.Linear)
 	m, _ := started(t, h, pushTable(t, up))
 
-	tabs := h.Tabs("proj", access.Viewer{Admin: true})
-	if len(tabs) != 1 || tabs[0].Title() != "Mirror" {
-		t.Fatalf("tabs %v", tabs)
-	}
-	tab := drive.Press(tabs[0].SetSize(100, 30), "a")
+	tab := drive.Press(adminSection(t, h, "proj").SetSize(100, 30), "a")
 	if !tab.Typing() {
 		t.Fatal("the form does not take the keys")
 	}
@@ -408,19 +406,16 @@ func TestTabAddPush(t *testing.T) {
 	}
 }
 
-// TestTabPullConfirm checks making a repository with branches a mirror
+// TestSectionPullConfirm checks making a repository with branches a mirror
 // needs its name typed, and that anyone else sees what a public one is a
 // mirror of, when it needs no credentials.
-func TestTabPullConfirm(t *testing.T) {
+func TestSectionPullConfirm(t *testing.T) {
 	up := serve(t, git_util.Branched, "", "")
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", plugin_util.Linear)
 	m, _ := started(t, h, map[string]any{"ca_files": []any{up.CA}})
 
-	if tabs := h.Tabs("proj", access.Viewer{}); len(tabs) != 0 {
-		t.Errorf("a repository that is no mirror shows anyone a tab: %v", tabs)
-	}
-	tab := drive.Press(adminTab(t, h, "proj").SetSize(100, 30), "m")
+	tab := drive.Press(adminSection(t, h, "proj").SetSize(100, 30), "m")
 	tab = drive.Send(tab, tea.PasteMsg{Content: up.URL})
 	tab = drive.Press(tab, "enter")
 	if !strings.Contains(tab.View(), "Type its name, proj, to confirm") {
@@ -440,9 +435,6 @@ func TestTabPullConfirm(t *testing.T) {
 	}
 	if ms := require.Must(m.store.mirrors(repo.Path))(t); ms.Pull == nil || ms.Pull.URL != up.URL || tab.Typing() {
 		t.Fatalf("not saved: %+v\n%s", ms.Pull, tab.View())
-	}
-	if tabs := h.Tabs("proj", access.Viewer{}); len(tabs) != 0 {
-		t.Errorf("anyone has a tab: %v", tabs)
 	}
 	want := ext.Label{Tag: "mirror", Note: "Mirror of " + up.URL}
 	if labels := h.Labels("proj", access.Viewer{}); len(labels) != 1 || labels[0] != want {
@@ -467,9 +459,9 @@ func TestLabelsHideCredentialed(t *testing.T) {
 	}
 }
 
-// TestTabScrolls checks a tab too short for its mirrors shows the one
-// selected, saying what is above and below.
-func TestTabScrolls(t *testing.T) {
+// TestSectionScrolls checks a section too short for its mirrors shows the one
+// selected, saying what is above and below; and, left, none selected.
+func TestSectionScrolls(t *testing.T) {
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", nil)
 	m, _ := started(t, h, nil)
@@ -478,7 +470,7 @@ func TestTabScrolls(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tab := adminTab(t, h, "proj").SetSize(80, 8)
+	tab := adminSection(t, h, "proj").SetSize(80, 8)
 	view := func() string { return ansi.Strip(tab.View()) }
 	if v := view(); strings.Count(v, "\n") >= 8 || !strings.Contains(v, "Mirror of") || !strings.Contains(v, "more") {
 		t.Errorf("the top:\n%s", v)
@@ -487,6 +479,10 @@ func TestTabScrolls(t *testing.T) {
 	v := view()
 	if strings.Count(v, "\n") >= 8 || !strings.Contains(v, "> https://example.com/9.git") || !strings.Contains(v, "↑") {
 		t.Errorf("the last, selected:\n%s", v)
+	}
+	// Left, it shows no row selected.
+	if tab, _ = tab.Update(ext.SelectMsg{}); strings.Contains(view(), ">") {
+		t.Errorf("left:\n%s", view())
 	}
 }
 
@@ -550,16 +546,16 @@ func TestSSH(t *testing.T) {
 	}
 }
 
-// TestTabRefusesUnanswered checks no mirror, pull or push, is saved of a
+// TestSectionRefusesUnanswered checks no mirror, pull or push, is saved of a
 // remote that does not answer, however often enter is pressed: here one
 // whose certificate is not trusted.
-func TestTabRefusesUnanswered(t *testing.T) {
+func TestSectionRefusesUnanswered(t *testing.T) {
 	for _, key := range []string{"m", "a"} {
 		up := serve(t, git_util.Branched, "", "")
 		h := plugin_util.New(t)
 		repo := h.AddRepo("proj", nil)
 		m, _ := started(t, h, nil) // no ca_files: the remote is not trusted
-		tab := drive.Press(adminTab(t, h, "proj").SetSize(100, 30), key)
+		tab := drive.Press(adminSection(t, h, "proj").SetSize(100, 30), key)
 		tab = drive.Send(tab, tea.PasteMsg{Content: up.URL})
 		tab = drive.Press(tab, "enter", "enter", "enter")
 		if ms := require.Must(m.store.mirrors(repo.Path))(t); ms.Pull != nil || len(ms.Pushes) != 0 {
@@ -574,9 +570,9 @@ func TestTabRefusesUnanswered(t *testing.T) {
 	}
 }
 
-// TestTabPullTrustsHost checks a pull mirror over ssh, of a host not known,
+// TestSectionPullTrustsHost checks a pull mirror over ssh, of a host not known,
 // is made once the host is trusted from the form.
-func TestTabPullTrustsHost(t *testing.T) {
+func TestSectionPullTrustsHost(t *testing.T) {
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", nil)
 	key := filepath.Join(t.TempDir(), "mirror")
@@ -593,7 +589,7 @@ func TestTabPullTrustsHost(t *testing.T) {
 	}
 	addr := gitserver.New(t, git_util.Branched).SSH(t, pub)
 
-	tab := drive.Press(adminTab(t, h, "proj").SetSize(100, 30), "m")
+	tab := drive.Press(adminSection(t, h, "proj").SetSize(100, 30), "m")
 	tab = drive.Send(tab, tea.PasteMsg{Content: "ssh://git@" + addr + gitserver.Path})
 	tab = drive.Press(tab, "enter", "enter")
 	if require.Must(m.store.mirrors(repo.Path))(t).Pull != nil {
@@ -612,15 +608,15 @@ func TestTabPullTrustsHost(t *testing.T) {
 	}
 }
 
-// TestTabPullInterval checks the admin sets a pull mirror's own interval on
-// the tab, as a number and a unit.
-func TestTabPullInterval(t *testing.T) {
+// TestSectionPullInterval checks the admin sets a pull mirror's own interval on
+// its section, as a number and a unit.
+func TestSectionPullInterval(t *testing.T) {
 	up := serve(t, git_util.Branched, "", "")
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", nil) // no refs: no name to confirm
 	m, _ := started(t, h, map[string]any{"ca_files": []any{up.CA}})
 
-	tab := drive.Press(adminTab(t, h, "proj").SetSize(100, 30), "m")
+	tab := drive.Press(adminSection(t, h, "proj").SetSize(100, 30), "m")
 	tab = drive.Send(tab, tea.PasteMsg{Content: up.URL})
 	// To the interval: field 2 the number, field 3 the unit. Hours is the
 	// default, so one right makes it days.
@@ -636,7 +632,7 @@ func TestTabPullInterval(t *testing.T) {
 	// An interval under the minimum is refused. Minutes is first, one left
 	// from hours.
 	h.AddRepo("proj2", nil)
-	tab = drive.Press(adminTab(t, h, "proj2").SetSize(100, 30), "m")
+	tab = drive.Press(adminSection(t, h, "proj2").SetSize(100, 30), "m")
 	tab = drive.Send(tab, tea.PasteMsg{Content: up.URL})
 	tab = drive.Press(tab, "tab", "tab", "1", "tab", "left") // one minute, under the five
 	if v := ansi.Strip(tab.View()); !strings.Contains(v, "The interval is under") {
@@ -644,13 +640,13 @@ func TestTabPullInterval(t *testing.T) {
 	}
 }
 
-// TestTabWakes checks the tab waits for the mirrors to change, and reads
+// TestSectionWakes checks the section waits for the mirrors to change, and reads
 // them again once they have: no reading every while.
-func TestTabWakes(t *testing.T) {
+func TestSectionWakes(t *testing.T) {
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", plugin_util.Linear)
 	m, _ := started(t, h, map[string]any{})
-	tab := adminTab(t, h, "proj").SetSize(100, 30)
+	tab := adminSection(t, h, "proj").SetSize(100, 30)
 	tab, wait := tab.Update(tab.Init()())
 	woke := make(chan tea.Msg, 1)
 	go func() { woke <- wait() }()
@@ -714,11 +710,11 @@ func TestRemovePull(t *testing.T) {
 	}
 }
 
-// TestTabOnScreen checks the Mirror tab's form works on the screen a
-// session opens: while it is typing, it takes the keys the screen would
-// otherwise, q among them, and a paste; and the mirror it saves is listed
-// there.
-func TestTabOnScreen(t *testing.T) {
+// TestSectionOnScreen checks the Mirror section's form works on the
+// Manage tab of the screen a session opens: while it is typing, it takes
+// the keys the tab and the screen would otherwise, q among them, and a
+// paste; and the mirror it saves is listed there.
+func TestSectionOnScreen(t *testing.T) {
 	up := serve(t, git_util.Tagged, "u", "p")
 	h := plugin_util.New(t)
 	repo := h.AddRepo("proj", plugin_util.Linear)
@@ -732,10 +728,12 @@ func TestTabOnScreen(t *testing.T) {
 			t.Fatalf("waited in vain until %s:\n%s", what, plain())
 		}
 	}
-	until("the screen has loaded, Mirror in its tab bar", func() bool {
-		return strings.Contains(plain(), "README    Code    History    Mirror") && strings.Contains(plain(), "now with docs")
+	until("the screen has loaded", func() bool {
+		return strings.Contains(plain(), "README    Code    History    Manage") && strings.Contains(plain(), "now with docs")
 	})
-	l.Press("tab", "tab", "tab", "a")
+	l.Press("shift+tab", "s")
+	until("Mirror is selected, on Manage", func() bool { return strings.Contains(plain(), "a add push mirror") })
+	l.Press("a")
 	until("the form is shown", func() bool { return strings.Contains(plain(), "Add a push mirror") })
 	l.Press("q", "backspace")
 	l.Send(tea.PasteMsg{Content: up.URL})

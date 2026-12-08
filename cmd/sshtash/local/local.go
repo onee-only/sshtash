@@ -73,7 +73,7 @@ func NewCmd() *cobra.Command {
 				Tabs:       plugins.Tabs,
 				Labels:     plugins.Labels,
 				Relabeled:  plugins.Relabeled,
-				Settings:   plugins.Settings,
+				Sections:   plugins.Sections,
 				FileSize:   int64(cfg.Limits.FileSize),
 				RenderSize: int64(cfg.Limits.RenderSize),
 			})

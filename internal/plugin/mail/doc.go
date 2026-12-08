@@ -7,8 +7,9 @@
 // numbered #1, #2, … in one sequence, on its Issues and Patches tabs. What
 // a repository takes by mail, beyond replies to its threads, the admin says
 // on its Manage tab: nothing new, as it is at first; issues; or issues and
-// patches. A
-// patch is shown as it was sent, its diffs too: it is applied to nothing.
+// patches. Each tab is shown while it takes that kind; while it does not,
+// to the admin alone, if any of its threads are open. A patch is shown as
+// it was sent, its diffs too: it is applied to nothing.
 //
 // The mail is taken, kept and mailed on by the plugin's daemon,
 // sshtash-mail (internal/plugin/mail/cmd/sshtash-mail), which sshtash asks

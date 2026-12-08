@@ -96,7 +96,7 @@ func (j job) stateKey() []byte {
 // store is what the plugin keeps.
 type store struct {
 	kv kv.KV
-	// changed tells the tabs the store changed, as it does; relabel the
+	// changed tells the sections the store changed, as it does; relabel the
 	// screens that the labels did (see Mirror.labels), as the pull
 	// mirrors do.
 	changed *ext.Signal
@@ -117,7 +117,7 @@ func (s store) updateLabels(fn func(b kv.Bucket) error) error {
 	return err
 }
 
-// update changes the store, as kv.Update does, and tells the tabs if it
+// update changes the store, as kv.Update does, and tells the sections if it
 // did.
 func (s store) update(fn func(b kv.Bucket) error) error {
 	err := s.kv.Update(fn)

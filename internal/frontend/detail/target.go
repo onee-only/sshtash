@@ -177,7 +177,7 @@ func (m *Model) gotoItem() tea.Cmd {
 	var cmds []tea.Cmd
 	for i := range m.plugins {
 		l, ok := m.plugins[i].tab.(ext.Linker)
-		if !ok {
+		if !ok || m.pluginHidden(i) {
 			continue
 		}
 		t, cmd, ok := l.Goto(m.goal.item)

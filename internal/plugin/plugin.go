@@ -164,11 +164,10 @@ type Hooks struct {
 	// keeps; ctx is the screen's.
 	Labels func(ctx context.Context, repos []metadata.Repo, v access.Viewer) map[metadata.RepoID]ext.Label
 
-	// Settings are the plugin's settings of repo, on its Manage tab, which
-	// the admin alone has: asked for as the repository's screen opens, so
-	// it answers at once, leaving the reading to Setting.Get. ctx is the
-	// screen's.
-	Settings func(ctx context.Context, repo metadata.Repo) []ext.Setting
+	// Sections are the plugin's sections of a repository's Manage tab,
+	// which the admin alone has (see ext.Section), made each time the
+	// screen opens. ctx is the screen's, done when it is left.
+	Sections func(ctx context.Context, tc ext.TabContext) []ext.Section
 
 	// Export writes the item it of repo, as v may see it, to w, as it
 	// is: what "ssh host repo:3 --raw" asks for. It returns ErrNotMine if

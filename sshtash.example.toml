@@ -108,15 +108,16 @@ rename_limit = 1000
 # remote, fetched from every interval, its branches and tags made the
 # remote's, and pushes to it refused; and it may be mirrored to remotes,
 # pushed to as it changes. Both over https, http or ssh. The admin sets
-# them on a repository's Mirror tab; the credentials are here, each offered
-# to its hosts alone. Nothing of the user sshtash runs as is read: not
-# ~/.ssh/config, its known_hosts, an agent, or git's credentials.
+# them in Mirror, on a repository's Manage tab; the credentials are here,
+# each offered to its hosts alone. Nothing of the user sshtash runs as is
+# read: not ~/.ssh/config, its known_hosts, an agent, or git's
+# credentials.
 # [plugins.mirror]
 # interval = "1h"             # pull mirrors fetched; failed syncs retried up to it (at least 5m)
 # timeout = "10m"             # one sync, at most
 # workers = 2                 # syncs at once
 # max_fetch_size = "2GiB"     # one fetch, at most; 0 for no limit
-# known_hosts = "mirror/known_hosts"  # the ssh hosts trusted: added to from the tab
+# known_hosts = "mirror/known_hosts"  # the ssh hosts trusted: added to from Mirror
 # ca_files = ["certs/internal-ca.pem"] # trusted for https besides the system's
 #
 # A token for https (chmod 600 the file):
@@ -125,7 +126,7 @@ rename_limit = 1000
 # username = "x-access-token"
 # password_file = "secrets/github_token"
 #
-# An ssh key, made if missing; its public key is copied from the tab:
+# An ssh key, made if missing; its public key is copied from Mirror:
 # [plugins.mirror.credentials.deploy]
 # hosts = ["github.com", "codeberg.org"]
 # ssh_key = "keys/mirror_ed25519"
@@ -139,6 +140,8 @@ rename_limit = 1000
 # repository takes nothing new by mail until the admin says, on its Manage
 # tab, that it takes issues, or issues and patches; mail it does not take
 # is refused as it is sent, but replies to its threads it always takes.
+# Each tab is shown while the repository takes its kind; while it does
+# not, to the admin alone, and only if any of its threads are open.
 # The mail is taken and kept by the plugin's daemon, sshtash-mail, which
 # runs beside sshtash with a configuration of its own
 # (internal/plugin/mail/sshtash-mail.example.toml).

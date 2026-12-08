@@ -328,22 +328,21 @@ func (h *Host) Tabs(ctx context.Context, tc ext.TabContext) []ext.Tab {
 	return tabs
 }
 
-// Settings is the plugins' settings of repo, by plugin name: each one's
-// Get and Set guarded, a panic in them recovered from as a hook's is, and
-// an error.
-func (h *Host) Settings(ctx context.Context, repo metadata.Repo) []ext.Setting {
-	var out []ext.Setting
+// Sections is the plugins' sections of a repository's Manage tab, by
+// plugin name. A panic in the hook is recovered from, as any hook's is;
+// one in a section ends the session, as one in a tab does.
+func (h *Host) Sections(ctx context.Context, tc ext.TabContext) []ext.Section {
+	var out []ext.Section
 	for _, p := range h.enabled {
-		if p.hooks.Settings == nil {
+		if p.hooks.Sections == nil {
 			continue
 		}
-		var theirs []ext.Setting
-		p.recovered("Settings", func() { theirs = p.hooks.Settings(ctx, repo) })
-		for _, st := range theirs {
-			if st.Get == nil || st.Set == nil || len(st.Choices) == 0 {
-				continue
+		var theirs []ext.Section
+		p.recovered("Sections", func() { theirs = p.hooks.Sections(ctx, tc) })
+		for _, s := range theirs {
+			if s != nil {
+				out = append(out, s)
 			}
-			out = append(out, p.guardSetting(st))
 		}
 	}
 	return out
@@ -370,24 +369,6 @@ func (h *Host) Export(ctx context.Context, repo metadata.Repo, v access.Viewer, 
 
 // errFailed is what a plugin's call that panicked returns.
 var errFailed = errors.New("it failed: sshtash's log says why")
-
-// guardSetting is st, its Get and Set recovered from.
-func (p *running) guardSetting(st ext.Setting) ext.Setting {
-	get, set := st.Get, st.Set
-	st.Get = func(ctx context.Context) (v string, err error) {
-		if p.recovered("Setting.Get", func() { v, err = get(ctx) }) {
-			return "", errFailed
-		}
-		return v, err
-	}
-	st.Set = func(ctx context.Context, value string) (err error) {
-		if p.recovered("Setting.Set", func() { err = set(ctx, value) }) {
-			return errFailed
-		}
-		return err
-	}
-	return st
-}
 
 // Labels is the plugins' labels of repos, for v, by id: each plugin's in
 // turn, by name.

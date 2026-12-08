@@ -144,7 +144,7 @@ func (m *Mail) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 	}
 	h.Go("repos", m.tellRepos)
 	h.Go("follow", m.follow)
-	return plugin.Hooks{Changed: m.changed, Tabs: m.tabs, Labels: m.labels, Settings: m.settings, Export: m.export}, nil
+	return plugin.Hooks{Changed: m.changed, Tabs: m.tabs, Labels: m.labels, Sections: m.sections, Export: m.export}, nil
 }
 
 // export writes the thread it of repo, as v may see it, to w as an mbox
@@ -460,41 +460,6 @@ func (m *Mail) accepted(id metadata.RepoID) api.Accepts {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.accepts[id].OrNone()
-}
-
-// choices are what a repository may take by mail, as the Manage tab
-// switches between them.
-var choices = []ext.Choice{
-	{Value: string(api.AcceptsNone), Name: "Closed", Note: "Nothing new is taken by mail: replies to its issues and patches still are."},
-	{Value: string(api.AcceptsIssues), Name: "Issues only", Note: "Issues are taken by mail, patches refused; replies always are."},
-	{Value: string(api.AcceptsAll), Name: "Issues and patches", Note: "Issues and patches are taken by mail."},
-}
-
-// settings is what repo takes by mail, read from the daemon and set
-// there: while it is public, mail that it does not take is refused.
-func (m *Mail) settings(_ context.Context, repo metadata.Repo) []ext.Setting {
-	id := repo.Path
-	return []ext.Setting{{
-		Name:    "Mail",
-		Choices: choices,
-		Get: func(ctx context.Context) (string, error) {
-			var out api.RepoAccepts
-			err := m.client.JSON(ctx, http.MethodGet, api.PathAccepts+"?"+url.Values{"repo": {id}}.Encode(), nil, &out)
-			if err != nil {
-				return "", fmt.Errorf("sshtash-mail did not answer: %w", err)
-			}
-			m.setAccepts(id, out.Accepts.OrNone())
-			return string(out.Accepts.OrNone()), nil
-		},
-		Set: func(ctx context.Context, value string) error {
-			req := api.RepoAccepts{Repo: id, Accepts: api.Accepts(value)}
-			if err := m.client.JSON(ctx, http.MethodPost, api.PathAccepts, req, nil); err != nil {
-				return fmt.Errorf("sshtash-mail did not answer: %w", err)
-			}
-			m.setAccepts(id, req.Accepts)
-			return nil
-		},
-	}}
 }
 
 // setAccepts keeps what the repository id takes, as the daemon says, and

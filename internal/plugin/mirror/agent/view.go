@@ -32,7 +32,7 @@ func (t *tab) hints() []keyhint.Binding {
 	return hints
 }
 
-// view draws the tab: as much of it as fits, the selected mirror always
+// view draws the section: as much of it as fits, the selected mirror always
 // shown, and the last action's outcome under it.
 func (t *tab) view() string {
 	th := t.theme
@@ -124,7 +124,7 @@ func (t *tab) window(body []string, sel [2]int, reserved int) []string {
 }
 
 func (t *tab) marker(b *strings.Builder, row int) {
-	if row == t.cursor {
+	if t.focused && row == t.cursor {
 		b.WriteString(t.theme.Cursor.Render(">") + " ")
 	} else {
 		b.WriteString("  ")

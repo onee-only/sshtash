@@ -23,15 +23,21 @@ type TabMaker func(ctx context.Context, tc ext.TabContext) []ext.Tab
 // host.Host.Labels).
 type LabelMaker func(ctx context.Context, repos []metadata.Repo, v access.Viewer) map[string][]ext.Label
 
-// SettingMaker is the plugins' settings of a repository, on its Manage tab
-// (see host.Host.Settings).
-type SettingMaker func(ctx context.Context, repo metadata.Repo) []ext.Setting
+// SectionMaker makes the plugins' sections of a repository's Manage tab
+// (see host.Host.Sections).
+type SectionMaker func(ctx context.Context, tc ext.TabContext) []ext.Section
 
-// WithSettings shows the plugins' settings of the repository, as settings
-// makes them, on the Manage tab: if it is offered (WithEditor, first).
-func (m Model) WithSettings(settings SettingMaker) Model {
+// WithSections shows the plugins' sections of the repository, as sections
+// makes them, on the Manage tab: if it is offered (WithEditor, first), to
+// the admin.
+func (m Model) WithSections(sections SectionMaker) Model {
 	if m.manage.Available() {
-		m.manage = m.manage.WithSettings(settings(m.ctx, m.repo)).SetSize(m.maxWidth(), max(m.contentH, 1))
+		tc := ext.TabContext{
+			Repo:   m.repo,
+			Viewer: access.Viewer{Admin: true},
+			Theme:  m.theme(),
+		}
+		m.manage = m.manage.WithSections(sections(m.ctx, tc)).SetSize(m.maxWidth(), max(m.contentH, 1))
 	}
 	return m
 }
@@ -138,6 +144,29 @@ func (m Model) theme() ext.Theme {
 		Delete:  s.diffDelete,
 		Hunk:    s.diff.Hunk,
 	}
+}
+
+// pluginHidden reports whether the plugin tab i is hidden (ext.Hider).
+func (m Model) pluginHidden(i int) bool {
+	h, ok := m.plugins[i].tab.(ext.Hider)
+	return ok && h.Hidden()
+}
+
+// unhide shows another tab if the one shown is a plugin's that is
+// hidden: the one before it, or else the first.
+func (m Model) unhide() (Model, tea.Cmd) {
+	i := int(m.tab - tabPlugin)
+	if m.tab < tabPlugin || i >= len(m.plugins) || !m.pluginHidden(i) {
+		return m, nil
+	}
+	tabs := m.visibleTabs()
+	to := tabs[0]
+	for _, t := range tabs {
+		if t != tabManage && t < m.tab { // Manage is last, numbered first
+			to = t
+		}
+	}
+	return m.switchTab(to)
 }
 
 // pluginShown is the index of the plugin tab shown, if one is: active, with

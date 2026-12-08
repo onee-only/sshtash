@@ -4,8 +4,9 @@
 // Package agent is the mirror plugin, as sshtash runs it: a repository may
 // be a mirror of a remote (a pull mirror: fetched from, and not pushed to),
 // and mirrored to remotes (push mirrors: pushed to as it changes), over
-// https, http or ssh. The admin sets them on the repository's Mirror tab;
-// credentials are in the configuration, each offered to its hosts alone.
+// https, http or ssh. The admin sets them in the Mirror section of the
+// repository's Manage tab; credentials are in the configuration, each
+// offered to its hosts alone.
 package agent
 
 import (
@@ -73,7 +74,7 @@ func (m *Mirror) Start(_ context.Context, h plugin.Host) (plugin.Hooks, error) {
 		h.Go("sync", m.work)
 	}
 	h.Go("schedule", m.schedule)
-	return plugin.Hooks{Changed: m.changed, PreReceive: m.preReceive, Tabs: m.tabs, Labels: m.labels}, nil
+	return plugin.Hooks{Changed: m.changed, PreReceive: m.preReceive, Sections: m.sections, Labels: m.labels}, nil
 }
 
 // ensureKey makes an ed25519 key at path if there is none.
@@ -342,7 +343,7 @@ func (m *Mirror) settle(j job, repo metadata.Repo, st *State, interval time.Dura
 	case err == nil:
 		st.Err = ""
 	case errors.As(err, &unknown):
-		st.Err, st.Unknown = fmt.Sprintf("%s is an unknown host: trust it on the Mirror tab", unknown.Host), unknown.Host
+		st.Err, st.Unknown = fmt.Sprintf("%s is an unknown host: trust it in Mirror, on the Manage tab", unknown.Host), unknown.Host
 		if err := m.store.setPending(Pending{Host: unknown.Host, Fingerprint: unknown.Fingerprint, Line: unknown.Line, Seen: m.now()}); err != nil {
 			log.Error("Could not record an unknown host", "error", err)
 		}

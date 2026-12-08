@@ -210,10 +210,9 @@ func (m Model) SetRemoteAddr(addr string) Model {
 	return m
 }
 
-// Init opens the repository, starts the plugins' tabs, and reads their
-// settings. The ref lists
-// and HEAD are loaded once it is open, and the default revision once HEAD
-// resolves.
+// Init opens the repository, and starts the plugins' tabs and sections.
+// The ref lists and HEAD are loaded once it is open, and the default
+// revision once HEAD resolves.
 func (m *Model) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.openCmd(), m.relabelCmd(), m.labelsCmd(), m.manage.Init()}
 	for _, p := range m.plugins {
@@ -238,6 +237,8 @@ func (m Model) SetSize(width, height int) Model {
 // have, and the background renders the new state needs are started.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	m, cmd := m.update(msg)
+	m, shown := m.unhide()
+	cmd = tea.Batch(cmd, shown)
 	m.layout()
 	cmd = tea.Batch(cmd, m.renderCmds())
 	return m, cmd

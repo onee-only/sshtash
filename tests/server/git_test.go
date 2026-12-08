@@ -702,7 +702,7 @@ func (r *refusing) Changed(id string, what repos.Changes) {
 
 func (r *refusing) Tabs(context.Context, ext.TabContext) []ext.Tab { return nil }
 
-func (r *refusing) Settings(context.Context, metadata.Repo) []ext.Setting { return nil }
+func (r *refusing) Sections(context.Context, ext.TabContext) []ext.Section { return nil }
 
 func (r *refusing) Relabeled(context.Context, tea.Msg) tea.Cmd { return nil }
 

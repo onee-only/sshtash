@@ -5,6 +5,7 @@ package detail
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/go-git/go-billy/v6"
 
 	"github.com/onee-only/sshtash/internal/frontend/ext"
+	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/repos"
 	"github.com/onee-only/sshtash/internal/server/conn/access"
 	"github.com/onee-only/sshtash/internal/storage/metadata"
@@ -228,34 +230,62 @@ func TestManageFollowsWidth(t *testing.T) {
 	}
 }
 
-// TestManageSettings checks the plugins' settings are made for the
-// repository and read as the screen opens, shown on the Manage tab, and
-// s switches them there, taking every key; without the tab, none are made.
-func TestManageSettings(t *testing.T) {
-	var asked []string
-	settings := func(_ context.Context, repo metadata.Repo) []ext.Setting {
-		asked = append(asked, repo.Name)
-		return []ext.Setting{{
-			Name:    "Mail",
-			Choices: []ext.Choice{{Value: "none", Name: "Closed"}, {Value: "all", Name: "Everything"}},
-			Get:     func(context.Context) (string, error) { return "none", nil },
-			Set:     func(context.Context, string) error { return nil },
-		}}
+// fakeSection is a plugin's section of the Manage tab: it shows the keys
+// it was given, and whether it is selected and started.
+type fakeSection struct {
+	started, selected bool
+	keys              []string
+}
+
+func (f fakeSection) Init() tea.Cmd                { return func() tea.Msg { return started{} } }
+func (f fakeSection) Title() string                { return "Mail" }
+func (f fakeSection) SetSize(int, int) ext.Section { return f }
+func (f fakeSection) Typing() bool                 { return false }
+func (f fakeSection) Hints() []keyhint.Binding     { return nil }
+func (f fakeSection) View() string {
+	return fmt.Sprintf("started=%v selected=%v keys=%s", f.started, f.selected, strings.Join(f.keys, ","))
+}
+
+func (f fakeSection) Update(msg tea.Msg) (ext.Section, tea.Cmd) {
+	switch msg := msg.(type) {
+	case started:
+		f.started = true
+	case ext.SelectMsg:
+		f.selected = msg.Selected
+	case tea.KeyPressMsg:
+		f.keys = append(f.keys, msg.String())
+	}
+	return f, nil
+}
+
+// TestManageSections checks the plugins' sections are made for the
+// repository and the admin, started as the screen opens, shown on the
+// Manage tab, and s selects them there, which then take the keys, esc and
+// q stepping back out of them, not off the screen; without the tab, none
+// are made.
+func TestManageSections(t *testing.T) {
+	var asked []ext.TabContext
+	sections := func(_ context.Context, tc ext.TabContext) []ext.Section {
+		asked = append(asked, tc)
+		return []ext.Section{fakeSection{}}
 	}
 	repo := metadata.Repo{Name: "readme", Path: "repo"}
-	m := newModel(t, builder(git_util.FileTree), repo, withEditor(&fakeEditor{}), func(m *Model) { *m = m.WithSettings(settings) })
+	m := newModel(t, builder(git_util.FileTree), repo, withEditor(&fakeEditor{}), func(m *Model) { *m = m.WithSections(sections) })
 	m = switchTo(m, tabManage)
-	if len(asked) != 1 || asked[0] != "readme" || !strings.Contains(plainView(m), "Mail\n\nClosed") {
-		t.Fatalf("asked %v:\n%s", asked, plainView(m))
+	if len(asked) != 1 || asked[0].Repo.Name != "readme" || !asked[0].Viewer.Admin || !strings.Contains(plainView(m), "Mail\n\nstarted=true selected=false") {
+		t.Fatalf("asked %+v:\n%s", asked, plainView(m))
 	}
-	if m = drive.Press(m, "s", "right"); m.tab != tabManage || !strings.Contains(plainView(m), "‹ Everything ›") {
-		t.Errorf("s, right:\n%s", plainView(m))
+	if m = drive.Press(m, "s", "b", "x"); m.tab != tabManage || m.picker.IsOpen() || !strings.Contains(plainView(m), "selected=true keys=b,x") {
+		t.Errorf("s, b, x:\n%s", plainView(m))
 	}
-	if m = drive.Press(m, "q", "esc"); m.closed || m.tab != tabManage || !strings.Contains(plainView(m), "Mail\n\nClosed") {
-		t.Errorf("q, esc: closed %v:\n%s", m.closed, plainView(m))
+	if m = drive.Press(m, "q"); m.closed || m.tab != tabManage || !strings.Contains(plainView(m), "selected=false keys=b,x") {
+		t.Errorf("q: closed %v:\n%s", m.closed, plainView(m))
+	}
+	if m = drive.Press(m, "s", "esc"); m.closed || m.tab != tabManage || !strings.Contains(plainView(m), "selected=false keys=b,x") {
+		t.Errorf("s, esc: closed %v:\n%s", m.closed, plainView(m))
 	}
 
-	newModel(t, builder(git_util.FileTree), repo, func(m *Model) { *m = m.WithSettings(settings) })
+	newModel(t, builder(git_util.FileTree), repo, func(m *Model) { *m = m.WithSections(sections) })
 	if len(asked) != 1 {
 		t.Errorf("made without the Manage tab: %v", asked)
 	}

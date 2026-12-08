@@ -3,14 +3,12 @@
 
 // Package ext is what the screen opens to the plugins: their tabs on a
 // repository's screen, the diffs those have it show (DiffMsg), the changes
-// they wait for (Signal), and what plugins label repositories with and
-// set of them on the Manage tab. What else of the screen a tab may use is
+// they wait for (Signal), what plugins label repositories with, and their
+// sections of the Manage tab. What else of the screen a tab may use is
 // in internal/frontend/utils (keyhint, job, cursor and widget).
 package ext
 
 import (
-	"context"
-
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
@@ -101,6 +99,15 @@ type Nester interface {
 	Nested() bool
 }
 
+// Hider is a Tab that is not always shown: while it is Hidden, it is not
+// in the tab bar, nor opened by an address, and the screen showing it
+// shows another. It is asked as the screen is drawn, so it answers at
+// once.
+type Hider interface {
+	Tab
+	Hidden() bool
+}
+
 // Linker is a Tab with items an address names (see address.Item), which it
 // can open: "ssh -t host repo:3" opens the repository's screen, and on it
 // the tab whose item 3 is.
@@ -137,23 +144,34 @@ type Label struct {
 	Note string
 }
 
-// Setting is a plugin's setting of a repository, on its Manage tab: one of
-// some choices, which the admin switches between and saves.
-type Setting struct {
-	// Name is its heading, as "Mail".
-	Name string
-	// Choices are what it may be, in the order they are switched through.
-	Choices []Choice
-	// Get is the choice it is, by its Value. It is called off the screen,
-	// as the tab opens; until it answers, the setting is not changed.
-	Get func(ctx context.Context) (string, error)
-	// Set makes it the choice value; an error, shown, says why it was not.
-	// It is called off the screen.
-	Set func(ctx context.Context, value string) error
+// Section is a plugin's part of a repository's Manage tab, which the admin
+// alone has: drawn under its Title, after the repository's own, and given
+// the keys once the admin selects it. It is a value, as a Tab is, its
+// commands' replies its alone, its methods run as a Tab's do, and a panic
+// in them ends the session.
+//
+// It is told when it is selected, and when it is left (SelectMsg). While
+// selected it has the keys but the tab's: tab and shift+tab select the
+// next and previous section, and esc and q leave them; while it Typing,
+// it has every key.
+type Section interface {
+	// Init is the section's first command, run as the screen opens.
+	Init() tea.Cmd
+	// Title is the section's heading, as "Mail".
+	Title() string
+	// SetSize sets the size the section is drawn at: the tab's width, and
+	// as many lines as it shows at once.
+	SetSize(width, height int) Section
+	// Update handles a key, or a reply.
+	Update(msg tea.Msg) (Section, tea.Cmd)
+	// View draws the section, height lines of width cells at most.
+	View() string
+	// Hints are the section's key hints, while it is selected.
+	Hints() []keyhint.Binding
+	// Typing reports whether the section takes every key, esc and q, tab
+	// and shift+tab too.
+	Typing() bool
 }
 
-// Choice is one of what a Setting may be: Value is how Get and Set say it,
-// Name how the tab shows it, and Note what it means, shown under it.
-type Choice struct {
-	Value, Name, Note string
-}
+// SelectMsg tells a Section it was selected (Selected), or left.
+type SelectMsg struct{ Selected bool }

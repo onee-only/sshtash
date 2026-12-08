@@ -16,6 +16,7 @@ import (
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/server/conn/access"
 	"github.com/onee-only/sshtash/internal/storage/metadata"
+	"github.com/onee-only/sshtash/internal/utils/address"
 	"github.com/onee-only/sshtash/tests/utils/drive"
 	git_util "github.com/onee-only/sshtash/tests/utils/git"
 )
@@ -331,5 +332,71 @@ func TestPluginTabNoInput(t *testing.T) {
 	}
 	if _, ok := wrapTab(7, tea.SetClipboard("x"))().(tabMsg); ok {
 		t.Error("a clipboard to set was kept from the runtime")
+	}
+}
+
+// hiddenTab is a fake tab an address can open, hidden while *hidden.
+type hiddenTab struct {
+	linkTab
+	hidden *bool
+}
+
+func (h hiddenTab) Hidden() bool { return *h.hidden }
+
+func (h hiddenTab) Update(msg tea.Msg) (ext.Tab, tea.Cmd) {
+	t, cmd := h.linkTab.Update(msg)
+	h.linkTab = t.(linkTab)
+	return h, cmd
+}
+
+func (h hiddenTab) Goto(it address.Item) (ext.Tab, tea.Cmd, bool) {
+	t, cmd, ok := h.linkTab.Goto(it)
+	h.linkTab = t.(linkTab)
+	return h, cmd, ok
+}
+
+func (h hiddenTab) SetSize(w, ht int) ext.Tab {
+	h.linkTab = h.linkTab.SetSize(w, ht).(linkTab)
+	return h
+}
+
+// TestPluginTabHidden checks a tab hidden is not in the tab bar, nor
+// moved to, nor opened by an address; and that the screen showing a tab
+// as it is hidden shows the one before it, not Manage.
+func TestPluginTabHidden(t *testing.T) {
+	alpha, beta := false, true
+	tabs := func(m *Model) {
+		*m = m.WithTabs(func(context.Context, ext.TabContext) []ext.Tab {
+			return []ext.Tab{
+				hiddenTab{linkTab{fakeTab: fakeTab{title: "Alpha"}}, &alpha},
+				hiddenTab{linkTab{fakeTab: fakeTab{title: "Beta"}, has: true}, &beta},
+			}
+		}, access.Viewer{})
+	}
+	repo := metadata.Repo{Name: "poem", Path: "repo"}
+	m := newModel(t, builder(git_util.LinearHistory), repo, withEditor(&fakeEditor{}), tabs, aimed(Target{Item: address.Item{Num: 3}}))
+	if bar := lineWith(m, "History"); !strings.Contains(bar, "History    Alpha") || strings.Contains(bar, "Beta") {
+		t.Errorf("tab bar %q", bar)
+	}
+	if m.tab == tabPlugin+1 || m.notice != "poem:3: nothing has that number" {
+		t.Errorf("opened by an address: tab %v, notice %q", m.tab, m.notice)
+	}
+	if m = drive.Press(m, "tab", "tab", "tab", "tab"); m.tab != tabManage {
+		t.Errorf("tab past Alpha: %v", m.tab)
+	}
+	m = drive.Press(m, "tab")
+
+	beta = false
+	m = drive.Press(m, "shift+tab", "shift+tab")
+	if m.tab != tabPlugin+1 || !strings.Contains(lineWith(m, "History"), "Alpha    Beta") {
+		t.Fatalf("shown again: tab %v, bar %q", m.tab, lineWith(m, "History"))
+	}
+	beta = true
+	if m = drive.Send(m, pong{}); m.tab != tabPlugin {
+		t.Errorf("Beta hidden as it is shown: tab %v", m.tab)
+	}
+	alpha = true
+	if m = drive.Send(m, pong{}); m.tab != tabHistory {
+		t.Errorf("Alpha hidden as it is shown: tab %v", m.tab)
 	}
 }

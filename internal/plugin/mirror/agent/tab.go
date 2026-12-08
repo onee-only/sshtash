@@ -15,18 +15,16 @@ import (
 	"github.com/onee-only/sshtash/internal/storage/metadata"
 )
 
-// tabs is the Mirror tab, the admin's, to set the mirrors. Anyone else
-// sees what a repository is a mirror of by its name (see labels).
-func (m *Mirror) tabs(ctx context.Context, tc ext.TabContext) []ext.Tab {
-	if !tc.Viewer.Admin {
-		return nil
-	}
+// sections is the Mirror section of the Manage tab, the admin's, to set
+// the mirrors. Anyone else sees what a repository is a mirror of by its
+// name (see labels).
+func (m *Mirror) sections(ctx context.Context, tc ext.TabContext) []ext.Section {
 	t := &tab{m: m, ctx: ctx, repo: tc.Repo, theme: tc.Theme}
 	t.reload() // shown at once; read again as it starts waiting (Init)
-	return []ext.Tab{t.value()}
+	return []ext.Section{t.value()}
 }
 
-// tab is the Mirror tab's state; Tab is it as a value.
+// tab is the Mirror section's state; Section is it as a value.
 type tab struct {
 	m             *Mirror
 	ctx           context.Context
@@ -38,6 +36,7 @@ type tab struct {
 	pending map[string]Pending
 	loadErr error
 
+	focused bool   // the admin has the section: the cursor is shown
 	cursor  int    // 0 for the pull mirror's row, i+1 for push mirror i
 	note    string // the last action's outcome
 	confirm bool   // x was pressed: y removes the row's mirror
@@ -45,28 +44,29 @@ type tab struct {
 	form *form
 }
 
-// Tab is the tab, a value.
-type Tab struct{ t tab }
+// Section is the section, a value.
+type Section struct{ t tab }
 
-func (t *tab) value() Tab { return Tab{t: *t} }
+func (t *tab) value() Section { return Section{t: *t} }
 
 // changedMsg: the mirrors changed, or may have (see ext.Signal).
 type changedMsg struct{}
 
-// Init has the tab read, and wait for changes, as for a change.
-func (v Tab) Init() tea.Cmd { return func() tea.Msg { return changedMsg{} } }
-func (v Tab) Title() string { return "Mirror" }
-func (v Tab) SetSize(width, height int) ext.Tab {
+// Init has the section read, and wait for changes, as for a change.
+func (v Section) Init() tea.Cmd { return func() tea.Msg { return changedMsg{} } }
+func (v Section) Title() string { return "Mirror" }
+func (v Section) SetSize(width, height int) ext.Section {
 	v.t.width, v.t.height = width, height
 	return v
 }
 
-// Typing is a form open, or a removal to confirm: the tab has every key.
-func (v Tab) Typing() bool             { return v.t.form != nil || v.t.confirm }
-func (v Tab) View() string             { return v.t.view() }
-func (v Tab) Hints() []keyhint.Binding { return v.t.hints() }
+// Typing is a form open, or a removal to confirm: the section has every
+// key.
+func (v Section) Typing() bool             { return v.t.form != nil || v.t.confirm }
+func (v Section) View() string             { return v.t.view() }
+func (v Section) Hints() []keyhint.Binding { return v.t.hints() }
 
-func (v Tab) Update(msg tea.Msg) (ext.Tab, tea.Cmd) {
+func (v Section) Update(msg tea.Msg) (ext.Section, tea.Cmd) {
 	t := v.t
 	if t.form != nil {
 		// A copy, of this tab: the old value keeps its own.
@@ -79,6 +79,8 @@ func (v Tab) Update(msg tea.Msg) (ext.Tab, tea.Cmd) {
 		// Waiting first, then reading: no change is missed.
 		cmd = t.m.store.changed.Wait(t.ctx, changedMsg{})
 		t.reload()
+	case ext.SelectMsg:
+		t.focused, t.note = msg.Selected, ""
 	case checkedMsg:
 		if t.form != nil && t.form.checking.Is(msg.id) {
 			t.form.checked(msg)

@@ -138,7 +138,30 @@ type (
 	}
 )
 
-var _ ext.Linker = Tab{}
+var (
+	_ ext.Linker = Tab{}
+	_ ext.Hider  = Tab{}
+)
+
+// Hidden is whether the tab is not shown: the repository does not take
+// its kind by mail, and the viewer is not the admin, or it has no thread of
+// it open.
+func (v Tab) Hidden() bool {
+	t := v.t
+	t.m.mu.Lock()
+	a, c := t.m.accepts[t.repo.Path].OrNone(), t.m.counts[t.repo.Path]
+	t.m.mu.Unlock()
+	open := c.Issues
+	if t.kind == api.Patch {
+		open = c.Patches
+		if a == api.AcceptsAll {
+			return false
+		}
+	} else if a != api.AcceptsNone {
+		return false
+	}
+	return !t.admin || open == 0
+}
 
 // Goto reads the thread it, to open it if it is of the tab's kind: its
 // patches as sent, if it asks for its patches. An issue asked for so is

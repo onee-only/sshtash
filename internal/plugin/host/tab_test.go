@@ -17,6 +17,7 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/ext"
+	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/plugin"
 	"github.com/onee-only/sshtash/internal/plugin/host"
 	"github.com/onee-only/sshtash/internal/server/conn/access"
@@ -55,46 +56,41 @@ func TestLabels(t *testing.T) {
 	}
 }
 
-// TestSettings checks the plugins' settings are gathered in the plugins'
-// order, those without choices or calls dropped, a plugin whose hook
-// panics left out, and a Get or Set that panics an error.
-func TestSettings(t *testing.T) {
+// section is a plugin's section, named.
+type section struct{ name string }
+
+func (s section) Init() tea.Cmd                         { return nil }
+func (s section) Title() string                         { return s.name }
+func (s section) SetSize(int, int) ext.Section          { return s }
+func (s section) Update(tea.Msg) (ext.Section, tea.Cmd) { return s, nil }
+func (s section) View() string                          { return "" }
+func (s section) Hints() []keyhint.Binding              { return nil }
+func (s section) Typing() bool                          { return false }
+
+// TestSections checks the plugins' sections are made for the repository
+// and gathered in the plugins' order, nil ones dropped, and a plugin
+// whose hook panics left out.
+func TestSections(t *testing.T) {
 	w := newWorld(t)
-	choices := []ext.Choice{{Value: "on", Name: "On"}}
-	setter := func(name string, panics bool) *fake {
+	maker := func(name string) *fake {
 		return &fake{start: func(context.Context, plugin.Host) (plugin.Hooks, error) {
-			return plugin.Hooks{Settings: func(_ context.Context, repo metadata.Repo) []ext.Setting {
+			return plugin.Hooks{Sections: func(_ context.Context, tc ext.TabContext) []ext.Section {
 				if name == "" {
 					panic("oops")
 				}
-				get := func(context.Context) (string, error) { return repo.Path, nil }
-				set := func(context.Context, string) error { return nil }
-				if panics {
-					get = func(context.Context) (string, error) { panic("in Get") }
-					set = func(context.Context, string) error { panic("in Set") }
-				}
-				return []ext.Setting{
-					{Name: name, Choices: choices, Get: get, Set: set},
-					{Name: "no choices", Get: get, Set: set},
-					{Name: "no calls", Choices: choices},
-				}
+				return []ext.Section{section{name + " of " + tc.Repo.Path}, nil}
 			}}, nil
 		}}
 	}
 	h := start(t, w, map[string]any{"a": map[string]any{}, "b": map[string]any{}, "c": map[string]any{}},
-		manifest("a", setter("A", false)), manifest("b", setter("B", true)), manifest("c", setter("", false)))
-	got := h.Settings(t.Context(), metadata.Repo{Name: "x", Path: "x.git"})
-	if len(got) != 2 || got[0].Name != "A" || got[1].Name != "B" {
-		t.Fatalf("settings %+v", got)
+		manifest("a", maker("A")), manifest("b", maker("B")), manifest("c", maker("")))
+	got := h.Sections(t.Context(), ext.TabContext{Repo: metadata.Repo{Name: "x", Path: "x.git"}})
+	var names []string
+	for _, s := range got {
+		names = append(names, s.Title())
 	}
-	if v, err := got[0].Get(t.Context()); v != "x.git" || err != nil {
-		t.Errorf("A's Get: %q %v", v, err)
-	}
-	if _, err := got[1].Get(t.Context()); err == nil {
-		t.Error("a Get that panicked did not fail")
-	}
-	if err := got[1].Set(t.Context(), "on"); err == nil {
-		t.Error("a Set that panicked did not fail")
+	if !slices.Equal(names, []string{"A of x.git", "B of x.git"}) {
+		t.Errorf("sections %q", names)
 	}
 }
 

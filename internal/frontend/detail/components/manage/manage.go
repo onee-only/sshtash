@@ -3,25 +3,27 @@
 
 // Package manage is the detail screen's Manage tab: the repository's
 // name, description and visibility, changed in a form (e); the plugins'
-// settings of it, switched between their choices and saved (s); and the
-// repository deleted (D) once its name is typed to confirm.
+// sections of it, selected to be used (s); and the repository deleted (D)
+// once its name is typed to confirm.
 //
 // Changes are saved off the UI goroutine, through an Editor. The tab tells
 // the screen what was saved (UpdatedMsg) and what was deleted (DeletedMsg).
-// While a form or the confirmation takes keys (Typing) the screen sends
-// them all to the tab: esc and q are typed, or cancel.
+// While a form, a section or the confirmation takes keys (Typing) the
+// screen sends them all to the tab: esc and q are typed, or step back.
 package manage
 
 import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
 	"github.com/onee-only/sshtash/internal/frontend/components/repoform"
+	"github.com/onee-only/sshtash/internal/frontend/ext"
 	"github.com/onee-only/sshtash/internal/frontend/utils/cursor"
 	"github.com/onee-only/sshtash/internal/frontend/utils/keyhint"
 	"github.com/onee-only/sshtash/internal/frontend/utils/widget"
@@ -58,6 +60,10 @@ type Styles struct {
 	Form    repoform.Styles
 }
 
+// tabs numbers the tabs, process-wide, so that a reply for another
+// screen's tab is not this one's.
+var tabs atomic.Uint64
+
 // savedMsg is the Editor's answer to a save.
 type savedMsg struct {
 	tab  uint64 // the tab that saved it
@@ -77,17 +83,17 @@ type deletedMsg struct {
 type mode int
 
 const (
-	viewing  mode = iota
-	editing       // the form takes keys
-	choosing      // the settings' choices are switched between
-	deleting      // the confirmation takes keys
+	viewing   mode = iota
+	editing        // the form takes keys
+	selecting      // a section is selected, and has the keys
+	deleting       // the confirmation takes keys
 )
 
 // Model is the Manage tab. Its zero value is not usable; build it with
 // New.
 type Model struct {
 	ctx    context.Context
-	id     uint64 // the tab's, in its settings' replies
+	id     uint64 // the tab's, in its replies
 	styles Styles
 	editor Editor
 	width  int
@@ -98,11 +104,11 @@ type Model struct {
 	mode    mode
 	form    repoform.Model
 	confirm textinput.Model
-	busy    bool   // deleting or choosing: the delete, or the save, is under way
+	busy    bool   // deleting: the delete is under way
 	err     string // deleting: why it was not done
 
-	settings []setting // the plugins' (see WithSettings)
-	at       int       // choosing: the setting switched
+	sections []section // the plugins' (see WithSections)
+	at       int       // selecting: the section selected
 
 	lines int // how many lines the tab is, as last laid out (see follow)
 }
@@ -133,8 +139,8 @@ func New(ctx context.Context, st Styles, editor Editor, repo metadata.Repo) Mode
 // Editor to save through.
 func (m Model) Available() bool { return m.editor != nil }
 
-// Typing reports whether the tab takes every key: a form, the settings'
-// choices or the confirmation are.
+// Typing reports whether the tab takes every key: a form, a section or
+// the confirmation does.
 func (m Model) Typing() bool { return m.mode != viewing }
 
 // SetSize sets how many columns and lines the tab may take: it scrolls to
@@ -143,7 +149,7 @@ func (m Model) SetSize(width, height int) Model {
 	m.width, m.height = max(width, 1), max(height, 1)
 	m.form = m.form.SetWidth(m.width)
 	m.confirm.SetWidth(max(min(m.width, metadata.MaxNameLength), 1))
-	return m.follow()
+	return m.sized().follow()
 }
 
 // Update handles the tab's keys and the answers of its Editor, laying the
@@ -152,7 +158,7 @@ func (m Model) SetSize(width, height int) Model {
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg.(type) {
 	case repoform.SubmitMsg, repoform.CancelMsg, savedMsg, deletedMsg,
-		settingReadMsg, settingsSavedMsg, tea.KeyPressMsg, tea.PasteMsg:
+		sectionMsg, tea.KeyPressMsg, tea.PasteMsg:
 		m, cmd := m.update(msg)
 		return m.follow(), cmd
 	}
@@ -176,7 +182,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		m.repo, m.mode = msg.repo, viewing
 		repo := msg.repo
-		return m, func() tea.Msg { return UpdatedMsg{Repo: repo} }
+		// The sections hold the repository as it was.
+		m, told := m.toSections(ext.RenamedMsg{Repo: repo})
+		return m, tea.Batch(told, func() tea.Msg { return UpdatedMsg{Repo: repo} })
 	case deletedMsg:
 		if msg.tab != m.id || msg.repo.Name != m.repo.Name || !m.busy {
 			return m, nil
@@ -193,10 +201,8 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 				Err:  msg.err,
 			}
 		}
-	case settingReadMsg:
-		return m.settingRead(msg), nil
-	case settingsSavedMsg:
-		return m.settingsSaved(msg), nil
+	case sectionMsg:
+		return m.replied(msg)
 	case tea.KeyPressMsg:
 		return m.key(msg)
 	case tea.PasteMsg:
@@ -206,12 +212,14 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 }
 
 // paste types what was pasted into the field being typed in: the form's,
-// or the name confirming a deletion.
+// a section's, or the name confirming a deletion.
 func (m Model) paste(msg tea.PasteMsg) (Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch {
 	case m.mode == editing:
 		m.form, cmd = m.form.Update(msg)
+	case m.mode == selecting:
+		return m.updateSection(m.at, msg)
 	case m.mode == deleting && !m.busy:
 		msg.Content = widget.OneLine(msg.Content)
 		m.confirm, cmd = m.confirm.Update(msg)
@@ -226,14 +234,16 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.form, cmd = m.form.Update(msg)
 		return m, cmd
-	case choosing:
-		return m.chooseKey(msg)
+	case selecting:
+		return m.sectionKey(msg)
 	case deleting:
 		return m.confirmKey(msg)
 	}
 	switch msg.String() {
 	case "s":
-		return m.choose(), nil
+		if len(m.sections) > 0 {
+			return m.selectSection(0)
+		}
 	case "up", "k", "down", "j", "pgup", "pgdown", "ctrl+u", "ctrl+d", "g", "home", "G", "end":
 		m.offset, _ = cursor.Scroll(msg.String(), m.offset, m.lines, m.height)
 	case "e", "enter":
@@ -338,7 +348,7 @@ func (m Model) follow() Model {
 }
 
 // render is the whole tab, in lines: the repository's name, description
-// and visibility (or the form changing them), the plugins' settings, then
+// and visibility (or the form changing them), the plugins' sections, then
 // the section that deletes it (or its confirmation); and the lines start to
 // end of it that take keys, if any do.
 func (m Model) render() (lines []string, start, end int) {
@@ -364,7 +374,7 @@ func (m Model) render() (lines []string, start, end int) {
 	if m.mode == editing {
 		end = at()
 	}
-	if s, e, ok := m.settingsView(&b); ok {
+	if s, e, ok := m.sectionsView(&b); ok {
 		start, end = s, e
 	}
 	b.WriteString("\n\n\n")
@@ -391,8 +401,8 @@ func (m Model) Hints() []keyhint.Binding {
 	switch {
 	case m.mode == editing:
 		return m.form.Hints()
-	case m.mode == choosing:
-		return m.chooseHints()
+	case m.mode == selecting:
+		return m.sectionHints()
 	case m.mode == deleting && m.busy:
 		return nil
 	case m.mode == deleting:
@@ -403,8 +413,8 @@ func (m Model) Hints() []keyhint.Binding {
 		hints = append(hints, keyhint.Bind("↑/↓", "scroll").Dropped(2))
 	}
 	hints = append(hints, keyhint.Bind("e", "edit"))
-	if len(m.readable()) > 0 {
-		hints = append(hints, keyhint.Bind("s", "settings"))
+	if len(m.sections) > 0 {
+		hints = append(hints, keyhint.Bind("s", "plugins"))
 	}
 	return append(hints, keyhint.Bind("D", "delete").Dropped(1))
 }

@@ -224,7 +224,8 @@ type Screen struct {
 }
 
 // Screen opens the screen of the repository named name, for v: its own
-// tabs, then the plugin's, sized w by h. It is stopped as the test ends.
+// tabs, then the plugin's, and the admin's Manage tab, with the plugin's
+// sections, sized w by h. It is stopped as the test ends.
 func (h *Harness) Screen(name string, v access.Viewer, w, height int) *Screen {
 	h.t.Helper()
 	repo, err := h.svc.Get(context.Background(), name)
@@ -243,8 +244,11 @@ func (h *Harness) Screen(name string, v access.Viewer, w, height int) *Screen {
 		FileSize:   git_util.FileSize,
 		RenderSize: git_util.RenderSize,
 	}
-	m := detail.New(ctx, repo, open, "ssh://example/"+repo.Path, true, limits).
-		WithTabs(h.host.Tabs, v).
+	m := detail.New(ctx, repo, open, "ssh://example/"+repo.Path, true, limits)
+	if v.Admin {
+		m = m.WithEditor(h.host.Manager()).WithSections(h.host.Sections)
+	}
+	m = m.WithTabs(h.host.Tabs, v).
 		WithLabels(h.host.Labels, h.host.Relabeled, v)
 	m = m.SetSize(w, height)
 	s := &Screen{l: drive.Start(m, m.Init())}
@@ -300,15 +304,15 @@ func (h *Harness) Labels(name string, v access.Viewer) []ext.Label {
 	return h.host.Labels(context.Background(), []metadata.Repo{repo}, v)[repo.Path]
 }
 
-// Settings is the plugin's settings of the repository named name, as its
-// Manage tab has them.
-func (h *Harness) Settings(name string) []ext.Setting {
+// Sections is the plugin's sections of the Manage tab of the repository
+// named name, as the admin's screen makes them.
+func (h *Harness) Sections(name string) []ext.Section {
 	h.t.Helper()
 	repo, err := h.svc.Get(context.Background(), name)
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	return h.host.Settings(context.Background(), repo)
+	return h.host.Sections(context.Background(), ext.TabContext{Repo: repo, Viewer: access.Viewer{Admin: true}})
 }
 
 // Export is the item it of the repository named name, as the plugin writes
