@@ -25,53 +25,40 @@ func observeAll(t *testing.T, answers ...tea.Msg) probes {
 	return p
 }
 
-// TestCapabilitiesAtSentinel checks graphics and keyboard support are decided
-// by what the terminal answered before its device attributes, and stay
-// pending until those arrive.
-func TestCapabilitiesAtSentinel(t *testing.T) {
+// TestGraphicsAtSentinel checks graphics support is decided by what the
+// terminal answered before its device attributes, and stays pending until
+// those arrive.
+func TestGraphicsAtSentinel(t *testing.T) {
 	kittyGraphics := uv.KittyGraphicsEvent{}
-	kittyKeyboard := tea.KeyboardEnhancementsMsg{}
 	for _, tc := range []struct {
-		name               string
-		answers            []tea.Msg
-		graphics, keyboard string
+		name     string
+		answers  []tea.Msg
+		graphics string
 	}{
-		{"nothing yet", nil, "", ""},
-		{"no sentinel yet", []tea.Msg{kittyGraphics}, "", ""},
-		{"kitty both", []tea.Msg{kittyGraphics, kittyKeyboard, uv.PrimaryDeviceAttributesEvent{62, 4}}, "OK (kitty)", supported},
-		{"sixel", []tea.Msg{uv.PrimaryDeviceAttributesEvent{62, 4, 22}}, "OK (sixel)", unsupported},
-		{"neither", []tea.Msg{uv.PrimaryDeviceAttributesEvent{62, 22}}, unsupported, unsupported},
-		{"keyboard only", []tea.Msg{kittyKeyboard, uv.PrimaryDeviceAttributesEvent{1}}, unsupported, supported},
+		{"nothing yet", nil, ""},
+		{"no sentinel yet", []tea.Msg{kittyGraphics}, ""},
+		{"kitty", []tea.Msg{kittyGraphics, uv.PrimaryDeviceAttributesEvent{62, 4}}, "OK (kitty)"},
+		{"sixel", []tea.Msg{uv.PrimaryDeviceAttributesEvent{62, 4, 22}}, "OK (sixel)"},
+		{"neither", []tea.Msg{uv.PrimaryDeviceAttributesEvent{62, 22}}, unsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := observeAll(t, tc.answers...)
-			if p.graphics != tc.graphics || p.keyboard != tc.keyboard {
-				t.Errorf("graphics %q, keyboard %q; want %q, %q", p.graphics, p.keyboard, tc.graphics, tc.keyboard)
+			if p := observeAll(t, tc.answers...); p.graphics != tc.graphics {
+				t.Errorf("graphics %q, want %q", p.graphics, tc.graphics)
 			}
 		})
 	}
 }
 
-// TestKeyboardBeforeSentinel checks a keyboard answer is shown at once.
-func TestKeyboardBeforeSentinel(t *testing.T) {
-	if p := observeAll(t, tea.KeyboardEnhancementsMsg{}); p.keyboard != supported {
-		t.Errorf("keyboard %q after its answer, want %q", p.keyboard, supported)
-	}
-}
-
-func TestSyncOutput(t *testing.T) {
-	for setting, want := range map[ansi.ModeSetting]string{
-		ansi.ModeSet:           supported,
-		ansi.ModeReset:         supported, // known, merely off
-		ansi.ModeNotRecognized: unsupported,
+// TestDroppedQueriesIgnored checks the answers to what the screen no longer
+// shows, the keyboard and synchronized output, are not taken.
+func TestDroppedQueriesIgnored(t *testing.T) {
+	for _, msg := range []tea.Msg{
+		tea.KeyboardEnhancementsMsg{},
+		tea.ModeReportMsg{Mode: ansi.ModeSynchronizedOutput, Value: ansi.ModeSet},
 	} {
-		p := observeAll(t, tea.ModeReportMsg{Mode: ansi.ModeSynchronizedOutput, Value: setting})
-		if p.sync != want {
-			t.Errorf("sync for setting %d = %q, want %q", setting, p.sync, want)
+		if _, ok := (probes{}).observe(msg); ok {
+			t.Errorf("%T taken as an answer", msg)
 		}
-	}
-	if _, ok := (probes{}).observe(tea.ModeReportMsg{Mode: ansi.ModeFocusEvent, Value: ansi.ModeSet}); ok {
-		t.Error("a report on another mode was taken as the sync answer")
 	}
 }
 

@@ -30,7 +30,7 @@ func row(m Model, key string) string {
 // answers, and then show its answers.
 func TestAnswersShown(t *testing.T) {
 	m := New("xterm", 80, 24, "https://example.com/src")
-	for _, key := range []string{"Background", "Graphics", "Keyboard", "Sync output"} {
+	for _, key := range []string{"Background", "Graphics"} {
 		if !strings.Contains(row(m, key), pending) {
 			t.Errorf("%s row before any answer = %q, want pending", key, row(m, key))
 		}
@@ -45,19 +45,16 @@ func TestAnswersShown(t *testing.T) {
 		tea.BackgroundColorMsg{Color: color.White},
 		uv.KittyGraphicsEvent{},
 		uv.PrimaryDeviceAttributesEvent{62},
-		tea.ModeReportMsg{Mode: ansi.ModeSynchronizedOutput, Value: ansi.ModeReset},
 		tea.WindowSizeMsg{Width: 120, Height: 40},
 	} {
 		m = drive.Send(m, msg)
 	}
 	for key, want := range map[string]string{
-		"Terminal":    "xterm-kitty (kitty 0.40)",
-		"Size":        "120×40",
-		"Background":  "light",
-		"Graphics":    "OK (kitty)",
-		"Keyboard":    unsupported,
-		"Sync output": supported,
-		"Hyperlink":   supported,
+		"Terminal":   "xterm-kitty (kitty 0.40)",
+		"Size":       "120×40",
+		"Background": "light",
+		"Graphics":   "OK (kitty)",
+		"Hyperlink":  supported,
 	} {
 		if r := row(m, key); !strings.Contains(r, want) {
 			t.Errorf("%s row = %q, want %q", key, r, want)

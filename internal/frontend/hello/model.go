@@ -85,15 +85,13 @@ func New(term string, width, height int, source string) Model {
 // Init issues the terminal capability queries. Their answers arrive later as
 // messages handled in Update.
 //
-// The graphics/keyboard probes are written as one raw burst: a Kitty graphics
-// query, a Kitty keyboard query, then a primary device attributes (DA1) query.
-// A terminal answers each supported query in order, and every terminal answers
-// DA1, so the DA1 reply acts as a sentinel: whatever probe replies have arrived
-// by then tell us what is supported. (Synchronized-output mode 2026 is queried
-// automatically by Bubble Tea at startup and answered with a ModeReportMsg.)
+// The graphics probe is written as one raw burst: a Kitty graphics query,
+// then a primary device attributes (DA1) query. A terminal answers each
+// supported query in order, and every terminal answers DA1, so the DA1 reply
+// acts as a sentinel: if the Kitty answer has not arrived by then, the
+// terminal does not speak the protocol.
 func (m Model) Init() tea.Cmd {
 	probe := ansi.KittyGraphics([]byte("AAAA"), "i=31", "s=1", "v=1", "a=q", "t=d", "f=24") +
-		ansi.RequestKittyKeyboard +
 		ansi.RequestPrimaryDeviceAttributes
 	return tea.Batch(
 		tea.RequestBackgroundColor,
@@ -170,8 +168,6 @@ func (m Model) View() string {
 	lines = append(lines, "", "  "+m.styles.key.Render("Capabilities"))
 	lines = append(lines, m.table(
 		"Graphics", m.capValue(p.graphics),
-		"Keyboard", m.capValue(p.keyboard),
-		"Sync output", m.capValue(p.sync),
 		"Hyperlink", m.capValue(hyperlinks(p.version, p.term)),
 	)...)
 	lines = append(lines, "", m.styles.hint.Render("Press enter or space to continue, l for licenses, esc or q to quit."))

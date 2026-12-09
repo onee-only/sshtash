@@ -9,7 +9,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // Capability results, as the screen shows them. "" means still pending.
@@ -26,17 +25,13 @@ type probes struct {
 	background   string // "dark" | "light"
 	colorProfile string
 
-	// graphics and keyboard are decided when the primary device attributes
-	// report arrives (the sentinel that follows their queries); sync by the
-	// mode report.
+	// graphics is decided when the primary device attributes report
+	// arrives, the sentinel that follows its query.
 	graphics string // "OK (kitty)" | "OK (sixel)" | unsupported
-	keyboard string // supported | unsupported
-	sync     string // supported | unsupported
 
-	// kittyGraphics and kittyKeyboard record whether the terminal answered
-	// the respective query before the sentinel.
+	// kittyGraphics records whether the terminal answered the Kitty
+	// graphics query before the sentinel.
 	kittyGraphics bool
-	kittyKeyboard bool
 }
 
 // observe returns p updated by msg. ok is false when msg answers none of the
@@ -63,13 +58,9 @@ func (p probes) observe(msg tea.Msg) (_ probes, ok bool) {
 		// The terminal answered the Kitty graphics query: it speaks the
 		// Kitty graphics protocol.
 		p.kittyGraphics = true
-	case tea.KeyboardEnhancementsMsg:
-		// The terminal answered the Kitty keyboard query.
-		p.kittyKeyboard = true
-		p.keyboard = supported
 	case uv.PrimaryDeviceAttributesEvent:
-		// The sentinel: every probe sent before it has had its chance to
-		// reply.
+		// The sentinel: the graphics query, sent before it, has had its
+		// chance to reply.
 		switch {
 		case p.kittyGraphics:
 			p.graphics = "OK (kitty)"
@@ -78,17 +69,6 @@ func (p probes) observe(msg tea.Msg) (_ probes, ok bool) {
 		default:
 			p.graphics = unsupported
 		}
-		if !p.kittyKeyboard {
-			p.keyboard = unsupported
-		}
-	case tea.ModeReportMsg:
-		if msg.Mode != ansi.ModeSynchronizedOutput {
-			return p, false
-		}
-		p.sync = supported
-		if msg.Value.IsNotRecognized() {
-			p.sync = unsupported
-		}
 	default:
 		return p, false
 	}
@@ -96,7 +76,7 @@ func (p probes) observe(msg tea.Msg) (_ probes, ok bool) {
 }
 
 // hyperlinks guesses OSC 8 hyperlink support from the terminal's names: its
-// self-reported version and TERM. Unlike graphics or keyboard, OSC 8 has no
+// self-reported version and TERM. Unlike graphics, OSC 8 has no
 // query to probe, so this is a best-effort allowlist of terminals known to
 // render hyperlinks. A terminal absent from it is reported unsupported even
 // if it renders them, and one whose name is not known yet as still pending.
